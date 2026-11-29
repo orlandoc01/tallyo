@@ -28,6 +28,8 @@ const stubScopes = [
   'read:portfolio',
   'read:settings',
   'write:settings',
+  'read:taxes',
+  'write:taxes',
 ]
 
 const worker = setupWorker(...handlers)

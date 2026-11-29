@@ -32,7 +32,9 @@ pub use reviews::{
     upsert_balance_review, use_provider_balance_review,
 };
 pub use schedules::{balance_sync_schedule_cron, balance_sync_schedule_due, set_balance_sync_schedule_synced};
-pub use snapshot_editor::update_account_snapshots;
+#[cfg(test)]
+pub(super) use snapshot_editor::PENDING_REVIEW_MESSAGE;
+pub use snapshot_editor::{delete_account_snapshot, update_account_snapshots};
 pub use snapshot_queries::{
     account_balance_snapshot_day_count, account_balance_snapshot_timestamp_range, account_balance_snapshot_values,
     account_balance_snapshots_page, classifier_snapshot_values, latest_snapshot_for_account, latest_snapshot_in_window,

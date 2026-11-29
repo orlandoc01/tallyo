@@ -8,11 +8,14 @@ import { usePermissions } from '../../hooks/usePermissions'
 import { ALL_NAV_ITEMS, MAX_NAVBAR_ITEMS, navItemAllowed, navItemVisible, reviewRoute } from '../../hooks/navItems'
 import { isStickySection, sectionOf } from '../../hooks/sectionHistory'
 import { useNavLayout } from '../../hooks/useNavLayout'
+import { LLM_ATTENTION_TITLE, useLlmHealth } from '../../hooks/useLlmHealth'
 import { useReviewStatus } from '../../hooks/useReviewStatus'
 import { useSectionHistory } from '../../hooks/useSectionHistory'
 import { MobileHeaderProvider } from './MobileHeaderContext'
 import { useMobileHeader } from './useMobileHeader'
 import { Sidebar } from './Sidebar'
+import { AttentionBadge, AttentionDot } from '../common/AttentionBadge'
+import { attentionLabel } from '../common/attentionLabel'
 import { MobileFilterButton } from '../common/MobileFilterDropdown'
 import { IconButton } from '../common/Button'
 import { mobileHeaderActionClass } from '../common/mobileHeaderActionClass'
@@ -35,11 +38,11 @@ function loadSidebarCollapsed() {
   }
 }
 
-function MobileHeader({ hasReviewItems }: { hasReviewItems: boolean }) {
+function MobileHeader({ hasReviewItems, hasSettingsIssue }: { hasReviewItems: boolean; hasSettingsIssue: boolean }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
-  const { disableTransactionTracking, disableWealthTracking, logout } = useAuth()
+  const { disableTransactionTracking, disableWealthTracking, experimental, logout } = useAuth()
   const { canRead, canWrite } = usePermissions()
   const canWriteTransactions = canWrite('transactions')
   const canWriteAccounts = canWrite('accounts')
@@ -80,7 +83,7 @@ function MobileHeader({ hasReviewItems }: { hasReviewItems: boolean }) {
   const menuItems = ALL_NAV_ITEMS
     .filter((item) => layout.sidemenu.includes(item.id))
     .sort((a, b) => layout.sidemenu.indexOf(a.id) - layout.sidemenu.indexOf(b.id))
-    .filter((item) => navItemVisible(item, disableTransactionTracking, disableWealthTracking))
+    .filter((item) => navItemVisible(item, disableTransactionTracking, disableWealthTracking, experimental))
     .filter((item) => navItemAllowed(item, canRead, canWrite))
     .filter((item) => item.id !== 'review' || canWriteTransactions || canWriteAccounts || canReviewBalances || canReviewAssets)
 
@@ -93,8 +96,9 @@ function MobileHeader({ hasReviewItems }: { hasReviewItems: boolean }) {
             <ChevronLeft className="h-5 w-5" strokeWidth={1.8} />
           </IconButton>
         ) : (
-          <IconButton ariaLabel="Open menu" className="touch-manipulation" onClick={() => setMenuOpen(true)}>
+          <IconButton ariaLabel={hasSettingsIssue ? 'Open menu, settings need attention' : 'Open menu'} className="relative touch-manipulation" onClick={() => setMenuOpen(true)}>
             <Menu className="h-5 w-5" strokeWidth={1.8} />
+            {hasSettingsIssue ? <AttentionDot className="absolute -right-[3px] -top-[3px]" size="md" /> : null}
           </IconButton>
         )}
         <span className="flex-1 truncate text-base font-semibold tracking-[-0.2px] text-text-1">{mobileTitle(location.pathname)}</span>
@@ -149,9 +153,10 @@ function MobileHeader({ hasReviewItems }: { hasReviewItems: boolean }) {
             </nav>
 
             <div className="mx-0.5 my-1.5 border-t border-border" />
-            <NavLink className={menuNavLinkClass} onClick={closeMenu} to="/settings">
+            <NavLink aria-label={attentionLabel('Settings', hasSettingsIssue)} className={menuNavLinkClass} onClick={closeMenu} to="/settings">
               <Settings aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.6} />
               Settings
+              {hasSettingsIssue ? <AttentionBadge className="ml-auto" title={LLM_ATTENTION_TITLE} /> : null}
             </NavLink>
             <button
               className={clsx('w-full', menuNavLinkClass({ isActive: false }))}
@@ -190,7 +195,7 @@ export function AppShell() {
 
 function AppShellInner({ collapsed, onCollapsedChange }: { collapsed: boolean; onCollapsedChange: (value: boolean) => void }) {
   const { canRead, canWrite } = usePermissions()
-  const { disableTransactionTracking, disableWealthTracking } = useAuth()
+  const { disableTransactionTracking, disableWealthTracking, experimental } = useAuth()
   const { layout } = useNavLayout()
   const canWriteTransactions = canWrite('transactions')
   const canWriteAccounts = canWrite('accounts')
@@ -202,11 +207,12 @@ function AppShellInner({ collapsed, onCollapsedChange }: { collapsed: boolean; o
     balances: canReviewBalances,
     assets: canReviewAssets,
   })
+  const { hasIssue: hasSettingsIssue } = useLlmHealth({ poll: true })
 
   const navItems = ALL_NAV_ITEMS
     .filter((item) => layout.navbar.includes(item.id))
     .sort((a, b) => layout.navbar.indexOf(a.id) - layout.navbar.indexOf(b.id))
-    .filter((item) => navItemVisible(item, disableTransactionTracking, disableWealthTracking))
+    .filter((item) => navItemVisible(item, disableTransactionTracking, disableWealthTracking, experimental))
     .filter((item) => navItemAllowed(item, canRead, canWrite))
     .filter((item) => item.id !== 'review' || canWriteTransactions || canWriteAccounts || canReviewBalances || canReviewAssets)
     .slice(0, MAX_NAVBAR_ITEMS)
@@ -220,10 +226,10 @@ function AppShellInner({ collapsed, onCollapsedChange }: { collapsed: boolean; o
         Skip to main content
       </a>
       <div className="flex min-h-screen bg-paper">
-        <Sidebar collapsed={collapsed} hasReviewItems={hasReviewItems} onCollapsedChange={onCollapsedChange} />
+        <Sidebar collapsed={collapsed} hasReviewItems={hasReviewItems} hasSettingsIssue={hasSettingsIssue} onCollapsedChange={onCollapsedChange} />
 
         <div className="min-w-0 flex-1">
-          <MobileHeader hasReviewItems={hasReviewItems} />
+          <MobileHeader hasReviewItems={hasReviewItems} hasSettingsIssue={hasSettingsIssue} />
 
           <main className="mx-auto w-full max-w-[1600px] px-3 pb-[calc(102px+env(safe-area-inset-bottom,0px))] pt-[68px] lg:px-6 lg:pb-10 lg:pt-4" id="main-content">
             <DemoBanner />

@@ -1,22 +1,55 @@
+use anyhow::Context as _;
 use async_graphql::{Context, Error, Result};
 use chrono::{DateTime, Utc};
 
 use super::{
-    load,
+    Resolver, load,
     loaders::{
-        AccountKey, AccountLastSyncedAtKey, AccountLatestSnapshotKey, AssetKey, ConnectionKey, EvmWalletKey,
-        ItemAccountsKey, PlaidCredentialKey, PlaidItemKey, SimpleFinConnectionKey, SimpleFinConnectionsByTokenKey,
+        AccountKey, AccountLastSyncedAtKey, AccountLatestSnapshotKey, AssetKey, ConnectionKey, CreditCardDetailsKey,
+        EvmWalletKey, ItemAccountsKey, PlaidCredentialKey, PlaidItemKey, SimpleFinConnectionKey,
+        SimpleFinConnectionsByTokenKey,
     },
 };
 use crate::{
-    accounts::{Account, AccountType, Connection, PlaidItem, SimpleFinAccessToken, SourceTable},
+    accounts::{Account, AccountType, Connection, PlaidItem, SimpleFinAccessToken, SourceTable, store as accounts},
     admin::PlaidCredential,
     schema::{
-        AccountResolvers, AccountSnapshot, AccountWealthProperty, ConnectionProvider, ConnectionResolvers, EvmWallet,
-        PlaidItemResolvers, RealEstateAssetDetails, SimpleFinAccessTokenResolvers, SimpleFinConnection,
+        AccountDetails, AccountResolvers, AccountSnapshot, AccountWealthProperty, ConnectionProvider,
+        ConnectionResolvers, CreditCardDetails, EvmWallet, PlaidItemResolvers, RealEstateAssetDetails,
+        SimpleFinAccessTokenResolvers, SimpleFinConnection,
     },
     wealth::AssetType,
 };
+
+/// Account with the institution and card details the MCP projections flatten in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HydratedAccount {
+    pub account: Account,
+    pub institution_name: Option<String>,
+    pub credit_card: Option<CreditCardDetails>,
+}
+
+impl Resolver {
+    pub async fn hydrate_accounts(&self, accounts: Vec<Account>) -> anyhow::Result<Vec<HydratedAccount>> {
+        let account_ids = accounts.iter().map(|account| account.id).collect::<Vec<_>>();
+        let mut records = accounts::accounts_by_ids(&self.pool, &account_ids)
+            .await
+            .context("load account records")?;
+        let mut details = accounts::credit_card_details_by_account_ids(&self.pool, &account_ids)
+            .await
+            .context("load credit card details")?;
+        Ok(accounts
+            .into_iter()
+            .map(|account| HydratedAccount {
+                institution_name: records.remove(&account.id).and_then(|record| record.institution_name),
+                credit_card: (account.r#type == AccountType::Credit)
+                    .then(|| details.remove(&account.id))
+                    .flatten(),
+                account,
+            })
+            .collect())
+    }
+}
 
 impl AccountResolvers for Account {
     async fn connection(&self, ctx: &Context<'_>) -> Result<Option<Connection>> {
@@ -26,6 +59,15 @@ impl AccountResolvers for Account {
         Ok(load(ctx, ConnectionKey(connection_id))
             .await?
             .map(|record| record.connection))
+    }
+
+    async fn details(&self, ctx: &Context<'_>) -> Result<Option<AccountDetails>> {
+        if self.r#type != AccountType::Credit {
+            return Ok(None);
+        }
+        Ok(load(ctx, CreditCardDetailsKey(self.id))
+            .await?
+            .map(AccountDetails::CreditCardDetails))
     }
 
     async fn type_locked(&self, _ctx: &Context<'_>) -> Result<bool> {

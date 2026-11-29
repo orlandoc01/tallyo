@@ -23,12 +23,15 @@ function LabelText({ label, dirty, warning }: { label: string; dirty: boolean; w
   )
 }
 
-export type ToggleInputProps = { label: string; checked: boolean; dirty: boolean; disabled?: boolean; warning?: string; onChange: (value: boolean) => void }
+export type ToggleInputProps = { label: string; checked: boolean; dirty: boolean; disabled?: boolean; warning?: string; description?: string; onChange: (value: boolean) => void }
 
-export function ToggleInput({ label, checked, dirty, disabled, warning, onChange }: ToggleInputProps) {
+export function ToggleInput({ label, checked, dirty, disabled, warning, description, onChange }: ToggleInputProps) {
   return (
     <div className="flex items-center justify-between gap-3 text-[13px] text-text-2">
-      <LabelText dirty={dirty} label={label} warning={warning} />
+      <div>
+        <LabelText dirty={dirty} label={label} warning={warning} />
+        {description ? <p className="mt-0.5 text-xs text-text-muted">{description}</p> : null}
+      </div>
       <ToggleSwitch checked={checked} disabled={disabled} label={label} onChange={onChange} size="lg" />
     </div>
   )
@@ -107,13 +110,14 @@ export function ConfigCardFooter({ disabled }: { disabled: boolean }) {
   )
 }
 
-export function ConfigCard({ title, disabled, dirty, enabled, inactive, inactiveReason, onSubmit, children }: {
+export function ConfigCard({ title, disabled, dirty, enabled, inactive, inactiveReason, variant, onSubmit, children }: {
   title: string
   disabled: boolean
   dirty: boolean
   enabled?: ToggleInputProps
   inactive?: boolean
   inactiveReason?: string
+  variant?: 'warning'
   onSubmit: () => void
   children: ReactNode
 }) {
@@ -123,7 +127,7 @@ export function ConfigCard({ title, disabled, dirty, enabled, inactive, inactive
   }
 
   return (
-    <Card as="form" className="self-start" onSubmit={handleSubmit}>
+    <Card as="form" className="self-start" onSubmit={handleSubmit} variant={variant}>
       <div className="space-y-3.5 p-4">
         <div className="flex items-start justify-between gap-3">
           <div>

@@ -5,13 +5,10 @@ use sqlx::SqlitePool;
 use crate::{
     accounts::ConnectionUpdate,
     database::dbtest,
-    testutil::store::{create_owner, linked_account, seed_plaid_account, seed_plaid_item},
+    testutil::store::{account_update, create_owner, linked_account, seed_plaid_account, seed_plaid_item},
 };
 
-use super::{
-    test_support::{account_update, simplefin_connection},
-    *,
-};
+use super::{test_support::simplefin_connection, *};
 
 async fn row_exists(pool: &SqlitePool, table: &str, id: i64) -> Result<bool> {
     let count = sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {table} WHERE id = ?"))

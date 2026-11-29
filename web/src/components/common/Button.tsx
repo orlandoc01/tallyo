@@ -3,7 +3,7 @@ import { ArrowUpRight } from 'lucide-react'
 import type { ButtonHTMLAttributes, ComponentProps, ReactNode, Ref } from 'react'
 import { Link } from 'react-router'
 
-export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'danger-solid' | 'danger-tinted' | 'ghost' | 'ghost-muted' | 'outline-accent'
+export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'danger-solid' | 'danger-tinted' | 'ghost' | 'ghost-muted' | 'ghost-accent' | 'dashed-accent' | 'outline-accent'
 type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
 
 const variantClass: Record<ButtonVariant, string> = {
@@ -14,6 +14,8 @@ const variantClass: Record<ButtonVariant, string> = {
   'danger-tinted': 'bg-negative/10 font-semibold text-negative hover:bg-negative/15',
   ghost: 'font-medium text-text-1 hover:bg-raised',
   'ghost-muted': 'font-normal text-text-3 hover:bg-raised hover:text-text-1',
+  'ghost-accent': 'font-medium text-accent hover:bg-raised',
+  'dashed-accent': 'font-medium text-accent hover:border-text-muted hover:bg-surface',
   'outline-accent': 'bg-brand-600/[0.12] font-semibold text-accent',
 }
 
@@ -25,6 +27,8 @@ const variantBorderClass: Record<ButtonVariant, string> = {
   'danger-tinted': 'border-negative/40',
   ghost: 'border-transparent',
   'ghost-muted': 'border-transparent',
+  'ghost-accent': 'border-transparent',
+  'dashed-accent': 'border-dashed border-border-emph',
   'outline-accent': 'border-brand-600',
 }
 

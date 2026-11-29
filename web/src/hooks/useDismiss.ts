@@ -13,7 +13,10 @@ export function useDismiss(isOpen: boolean, onDismiss: () => void, insideRefs: A
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onDismiss()
+      if (event.key !== 'Escape') return
+      // Marks the Escape as consumed so an enclosing Modal stays open.
+      event.preventDefault()
+      onDismiss()
     }
 
     document.addEventListener('pointerdown', handlePointerDown)

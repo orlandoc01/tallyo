@@ -1,9 +1,17 @@
-use std::collections::HashMap;
+mod health;
 
-use anyhow::Result;
+use std::{
+    collections::HashMap,
+    sync::{Mutex as StdMutex, MutexGuard},
+};
+
+use anyhow::{Context, Result};
 use sqlx::SqlitePool;
 use tokio::sync::{Mutex, RwLock, RwLockReadGuard, mpsc};
 use tokio_util::sync::CancellationToken;
+
+use health::{HealthState, Run};
+pub use health::{LlmHealth, LlmHealthSnapshot};
 
 use crate::{
     apierror::ApiError,
@@ -18,6 +26,7 @@ const LLM_BATCH_LIMIT: i64 = 200;
 pub(super) struct LlmWorker {
     pool: SqlitePool,
     categorizer: RwLock<Option<OllamaCategorizer>>,
+    state: StdMutex<HealthState>,
     trigger: mpsc::Sender<()>,
     receiver: Mutex<Option<mpsc::Receiver<()>>>,
 }
@@ -28,6 +37,7 @@ impl LlmWorker {
         Self {
             pool,
             categorizer: RwLock::new(None),
+            state: StdMutex::default(),
             trigger,
             receiver: Mutex::new(Some(receiver)),
         }
@@ -45,11 +55,14 @@ impl LlmWorker {
         let mut current = self.categorizer.write().await;
         *current = Some(categorizer);
         drop(current);
+        self.state().start_generation(true, LlmHealth::clear_error);
         self.signal();
     }
 
     pub(super) async fn disable(&self) {
         let mut current = self.categorizer.write().await;
+        self.state()
+            .start_generation(false, |health| *health = LlmHealth::default());
         if current.take().is_none() {
             return;
         }
@@ -62,6 +75,17 @@ impl LlmWorker {
 
     pub(super) async fn enabled(&self) -> bool {
         self.categorizer.read().await.is_some()
+    }
+
+    pub(super) async fn health_snapshot(&self) -> LlmHealthSnapshot {
+        LlmHealthSnapshot {
+            enabled: self.enabled().await,
+            health: self.state().health.clone(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, HealthState> {
+        self.state.lock().expect("llm health lock poisoned")
     }
 
     pub(super) async fn staging_guard(&self) -> RwLockReadGuard<'_, Option<OllamaCategorizer>> {
@@ -113,21 +137,52 @@ impl LlmWorker {
 
     async fn drain(&self) {
         loop {
-            match self.categorize().await {
-                Ok(0) => return,
-                Ok(_) => {}
+            let generation = self.state().generation;
+            let outcome = match self.categorize().await {
+                Ok(Run::Idle) if self.state().unverified => self.probe().await,
+                outcome => outcome,
+            };
+            if !self.state().record(generation, &outcome) {
+                if let Err(error) = outcome {
+                    tracing::warn!(%error, "ignoring llm categorization result from a previous configuration");
+                }
+                if self.enabled().await {
+                    continue;
+                }
+                return;
+            }
+            match outcome {
+                Ok(Run::Categorized) => {}
+                Ok(_) => return,
                 Err(error) => {
                     tracing::error!(%error, "llm categorization failed");
+                    self.release_staged().await;
                     return;
                 }
             }
         }
     }
 
-    async fn categorize(&self) -> Result<usize> {
+    async fn release_staged(&self) {
+        match llm_store::clear_staged(&self.pool, None).await {
+            Ok(()) => tracing::warn!("llm categorization failed; released staged transactions uncategorized"),
+            Err(error) => tracing::error!(%error, "release staged transactions after llm failure"),
+        }
+    }
+
+    async fn probe(&self) -> Result<Run> {
+        let Some(categorizer) = self.categorizer.read().await.as_ref().cloned() else {
+            return Ok(Run::Idle);
+        };
+        categorizer.probe().await.context("llm connection check")?;
+        tracing::info!("llm connection check passed");
+        Ok(Run::Probed)
+    }
+
+    async fn categorize(&self) -> Result<Run> {
         let transactions = llm_store::uncategorized_for_llm(&self.pool, LLM_BATCH_LIMIT).await?;
         if transactions.is_empty() {
-            return Ok(0);
+            return Ok(Run::Idle);
         }
         let global_examples = llm_store::top_merchant_examples(&self.pool, 20)
             .await
@@ -137,7 +192,7 @@ impl LlmWorker {
             });
         let transactions = self.annotate_similar_examples(transactions).await;
         let Some(categorizer) = self.categorizer.read().await.as_ref().cloned() else {
-            return Ok(0);
+            return Ok(Run::Idle);
         };
         let pfc2_matches = transactions
             .iter()
@@ -170,7 +225,7 @@ impl LlmWorker {
             );
         }
         tracing::info!(submitted = total, categorized = applied, "llm categorization complete");
-        Ok(transactions.len())
+        Ok(Run::Categorized)
     }
 
     async fn annotate_similar_examples(&self, mut transactions: Vec<LlmTransaction>) -> Vec<LlmTransaction> {
@@ -216,168 +271,8 @@ impl LlmWorker {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::{sync::Arc, time::Duration};
-
-    use anyhow::Result;
-    use chrono::{TimeZone, Utc};
-
-    use super::LlmWorker;
-    use crate::{
-        clients::ollama::GenerationOptions,
-        database::{dbtest, queries},
-        money::Cents,
-        testutil::transactions,
-        transactions::llm::{Confidence, LlmResult, OllamaCategorizer},
-    };
-
-    #[tokio::test]
-    async fn requires_high_confidence_to_override_a_pfc2_match() -> Result<()> {
-        let pool = dbtest::open().await?;
-        let categories = queries::categories_for_llm(&pool).await?;
-        let original_category_id = categories[0].id;
-        let target_category_id = categories
-            .iter()
-            .find(|category| category.id != original_category_id)
-            .expect("seeded distinct category")
-            .id;
-        let account_id = transactions::account(&pool, "checking").await?;
-        let transaction_id = transactions::transaction(
-            &pool,
-            "Coffee",
-            account_id,
-            original_category_id,
-            Cents(500),
-            Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
-        )
-        .await?;
-        sqlx::query("UPDATE transactions SET pfc2_categorized = 1 WHERE id = ?")
-            .bind(transaction_id)
-            .execute(&pool)
-            .await?;
-        let worker = LlmWorker::new(pool.clone());
-        let pfc2_matches = [(transaction_id, true)].into_iter().collect();
-
-        worker
-            .apply_results(
-                vec![LlmResult {
-                    transaction_id,
-                    category_id: target_category_id,
-                    category_name: "Target".to_owned(),
-                    confidence: Confidence::Medium,
-                }],
-                &pfc2_matches,
-            )
-            .await?;
-        assert_eq!(transaction_category(&pool, transaction_id).await?, original_category_id);
-
-        worker
-            .apply_results(
-                vec![LlmResult {
-                    transaction_id,
-                    category_id: target_category_id,
-                    category_name: "Target".to_owned(),
-                    confidence: Confidence::High,
-                }],
-                &pfc2_matches,
-            )
-            .await?;
-        assert_eq!(transaction_category(&pool, transaction_id).await?, target_category_id);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn disabling_waits_for_in_flight_staging() -> Result<()> {
-        let pool = dbtest::open().await?;
-        let worker = configured_worker(&pool).await?;
-        let account_id = transactions::account(&pool, "checking").await?;
-        let transaction_id = transactions::transaction(
-            &pool,
-            "Coffee",
-            account_id,
-            0,
-            Cents(500),
-            Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
-        )
-        .await?;
-        sqlx::query("UPDATE transactions SET staged_for_llm = 1 WHERE id = ?")
-            .bind(transaction_id)
-            .execute(&pool)
-            .await?;
-
-        let staging = worker.staging_guard().await;
-        let mut disabling = tokio::spawn({
-            let worker = Arc::clone(&worker);
-            async move { worker.set_categorizer(None).await }
-        });
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), &mut disabling)
-                .await
-                .is_err()
-        );
-        drop(staging);
-
-        disabling.await??;
-        assert_eq!(staged_count(&pool).await?, 0);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn disabling_waits_for_reprocess_staging() -> Result<()> {
-        let pool = dbtest::open().await?;
-        let worker = configured_worker(&pool).await?;
-        let account_id = transactions::account(&pool, "checking").await?;
-        transactions::transaction(
-            &pool,
-            "Coffee",
-            account_id,
-            0,
-            Cents(500),
-            Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
-        )
-        .await?;
-
-        let connection = pool.acquire().await?;
-        let reprocess = tokio::spawn({
-            let worker = Arc::clone(&worker);
-            async move { worker.reprocess_uncategorized().await }
-        });
-        tokio::task::yield_now().await;
-        let mut disabling = tokio::spawn({
-            let worker = Arc::clone(&worker);
-            async move { worker.set_categorizer(None).await }
-        });
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), &mut disabling)
-                .await
-                .is_err()
-        );
-        drop(connection);
-
-        assert_eq!(reprocess.await??, 1);
-        disabling.await??;
-        assert_eq!(staged_count(&pool).await?, 0);
-        Ok(())
-    }
-
-    async fn configured_worker(pool: &sqlx::SqlitePool) -> Result<Arc<LlmWorker>> {
-        let worker = Arc::new(LlmWorker::new(pool.clone()));
-        worker
-            .set_categorizer(Some(
-                OllamaCategorizer::new(pool, "http://localhost:11434", "test", GenerationOptions::default()).await?,
-            ))
-            .await?;
-        Ok(worker)
-    }
-
-    async fn staged_count(pool: &sqlx::SqlitePool) -> Result<i64> {
-        crate::transactions::store::llm_store::count_staged(pool).await
-    }
-
-    async fn transaction_category(pool: &sqlx::SqlitePool, id: i64) -> Result<i64> {
-        Ok(sqlx::query_scalar("SELECT category_id FROM transactions WHERE id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await?)
-    }
-}
+mod generation_tests;
+#[cfg(test)]
+mod health_tests;
+#[cfg(test)]
+mod tests;

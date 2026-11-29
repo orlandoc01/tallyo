@@ -19,6 +19,8 @@ pub struct Accounts {
     pub subtype: Option<String>,
     pub r#type: String,
     pub updated_at: crate::database::Timestamp,
+    pub opened_at: Option<crate::ids::Date>,
+    pub closed_at: Option<crate::ids::Date>,
 }
 pub struct AssetAnalysisReports {
     pub asset_id: i64,
@@ -120,6 +122,54 @@ pub struct Tags {
     pub name: String,
     pub transaction_count: i64,
     pub updated_at: crate::database::Timestamp,
+}
+pub struct TaxDividends {
+    pub id: i64,
+    pub profile_id: i64,
+    pub fund: String,
+    pub institution: Option<String>,
+    pub gross_cents: crate::money::Cents,
+    pub qualified_cents: crate::money::Cents,
+    pub us_government_cents: crate::money::Cents,
+    pub foreign_tax_paid_cents: crate::money::Cents,
+    pub created_at: crate::database::Timestamp,
+    pub updated_at: crate::database::Timestamp,
+}
+pub struct TaxItems {
+    pub id: i64,
+    pub profile_id: i64,
+    pub item_group: String,
+    pub name: String,
+    pub amount_cents: crate::money::Cents,
+    pub created_at: crate::database::Timestamp,
+    pub updated_at: crate::database::Timestamp,
+}
+pub struct TaxPayStubs {
+    pub id: i64,
+    pub profile_id: i64,
+    pub employer: String,
+    pub medicare_wages_cents: crate::money::Cents,
+    pub k_401_deferrals_cents: crate::money::Cents,
+    pub other_pre_tax_cents: crate::money::Cents,
+    pub social_security_wages_cents: crate::money::Cents,
+    pub federal_withheld_cents: crate::money::Cents,
+    pub social_security_withheld_cents: crate::money::Cents,
+    pub medicare_withheld_cents: crate::money::Cents,
+    pub state_withheld_cents: crate::money::Cents,
+    pub sdi_withheld_cents: crate::money::Cents,
+    pub created_at: crate::database::Timestamp,
+    pub updated_at: crate::database::Timestamp,
+    pub hsa_contributions_cents: crate::money::Cents,
+}
+pub struct TaxProfiles {
+    pub id: i64,
+    pub owner_id: i64,
+    pub year: i64,
+    pub filing_status: String,
+    pub resident_state: String,
+    pub created_at: crate::database::Timestamp,
+    pub updated_at: crate::database::Timestamp,
+    pub partner_owner_id: Option<i64>,
 }
 pub mod dynfilter {
     use std::collections::{HashMap, HashSet};
@@ -1019,11 +1069,11 @@ pub struct UpdateSnapshotBalanceAndUnflagParams {
 pub async fn update_snapshot_balance_and_unflag<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     params: UpdateSnapshotBalanceAndUnflagParams,
-) -> Result<(), sqlx::Error> {
+) -> Result<u64, sqlx::Error> {
     let q = sqlx::query(UPDATE_SNAPSHOT_BALANCE_AND_UNFLAG);
     let q = q.bind(params.balance_usd_cents);
     let q = q.bind(params.id);
-    q.execute(executor).await.map(|_| ())
+    q.execute(executor).await.map(|result| result.rows_affected())
 }
 pub const GET_ACCOUNT_BALANCE_SNAPSHOT_BY_ID: &str = r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
 FROM account_balance_daily_snapshots s
@@ -1358,9 +1408,11 @@ FROM account_balance_daily_snapshots s
 JOIN accounts a ON a.id = s.account_id
 WHERE
   s.date < ?1 -- :if $1
-  AND s.account_id = ?2
+  AND s.synced_at >= ?2 -- :if $2
+  AND s.synced_at < ?3 -- :if $3
+  AND s.account_id = ?4
 ORDER BY s.date DESC
-LIMIT ?3";
+LIMIT ?5";
 pub const ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS: &[&str] = &[
     r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
 FROM account_balance_daily_snapshots s
@@ -1373,24 +1425,136 @@ LIMIT $2",
 FROM account_balance_daily_snapshots s
 JOIN accounts a ON a.id = s.account_id
 WHERE
+  s.synced_at < $1
+  AND s.account_id = $2
+ORDER BY s.date DESC
+LIMIT $3",
+    r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
+FROM account_balance_daily_snapshots s
+JOIN accounts a ON a.id = s.account_id
+WHERE
+  s.synced_at >= $1
+  AND s.account_id = $2
+ORDER BY s.date DESC
+LIMIT $3",
+    r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
+FROM account_balance_daily_snapshots s
+JOIN accounts a ON a.id = s.account_id
+WHERE
+  s.synced_at >= $1
+  AND s.synced_at < $2
+  AND s.account_id = $3
+ORDER BY s.date DESC
+LIMIT $4",
+    r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
+FROM account_balance_daily_snapshots s
+JOIN accounts a ON a.id = s.account_id
+WHERE
   s.date < $1
   AND s.account_id = $2
 ORDER BY s.date DESC
 LIMIT $3",
+    r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
+FROM account_balance_daily_snapshots s
+JOIN accounts a ON a.id = s.account_id
+WHERE
+  s.date < $1
+  AND s.synced_at < $2
+  AND s.account_id = $3
+ORDER BY s.date DESC
+LIMIT $4",
+    r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
+FROM account_balance_daily_snapshots s
+JOIN accounts a ON a.id = s.account_id
+WHERE
+  s.date < $1
+  AND s.synced_at >= $2
+  AND s.account_id = $3
+ORDER BY s.date DESC
+LIMIT $4",
+    r"SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
+FROM account_balance_daily_snapshots s
+JOIN accounts a ON a.id = s.account_id
+WHERE
+  s.date < $1
+  AND s.synced_at >= $2
+  AND s.synced_at < $3
+  AND s.account_id = $4
+ORDER BY s.date DESC
+LIMIT $5",
 ];
 pub const ACCOUNT_BALANCE_SNAPSHOTS_PAGE_STATES: &[dynfilter::State] = &[
     dynfilter::State {
         gates: 0,
         sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[0],
-        binds: &[dynfilter::Bind::Arg(1usize), dynfilter::Bind::Arg(2usize)],
+        binds: &[dynfilter::Bind::Arg(3usize), dynfilter::Bind::Arg(4usize)],
     },
     dynfilter::State {
         gates: 1,
+        sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[4],
+        binds: &[
+            dynfilter::Bind::Arg(0usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
+        ],
+    },
+    dynfilter::State {
+        gates: 2,
+        sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[2],
+        binds: &[
+            dynfilter::Bind::Arg(1usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
+        ],
+    },
+    dynfilter::State {
+        gates: 3,
+        sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[6],
+        binds: &[
+            dynfilter::Bind::Arg(0usize),
+            dynfilter::Bind::Arg(1usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
+        ],
+    },
+    dynfilter::State {
+        gates: 4,
         sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[1],
+        binds: &[
+            dynfilter::Bind::Arg(2usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
+        ],
+    },
+    dynfilter::State {
+        gates: 5,
+        sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[5],
+        binds: &[
+            dynfilter::Bind::Arg(0usize),
+            dynfilter::Bind::Arg(2usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
+        ],
+    },
+    dynfilter::State {
+        gates: 6,
+        sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[3],
+        binds: &[
+            dynfilter::Bind::Arg(1usize),
+            dynfilter::Bind::Arg(2usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
+        ],
+    },
+    dynfilter::State {
+        gates: 7,
+        sql: ACCOUNT_BALANCE_SNAPSHOTS_PAGE_VARIANTS[7],
         binds: &[
             dynfilter::Bind::Arg(0usize),
             dynfilter::Bind::Arg(1usize),
             dynfilter::Bind::Arg(2usize),
+            dynfilter::Bind::Arg(3usize),
+            dynfilter::Bind::Arg(4usize),
         ],
     },
 ];
@@ -1399,17 +1563,19 @@ static ACCOUNT_BALANCE_SNAPSHOTS_PAGE_DYN: std::sync::LazyLock<dynfilter::Compil
         ACCOUNT_BALANCE_SNAPSHOTS_PAGE,
         dynfilter::Placeholders::NumberedSqlite,
         dynfilter::Dialect::Sqlite,
-        &[1usize, 2usize, 3usize],
+        &[1usize, 2usize, 3usize, 4usize, 5usize],
         &[dynfilter::Clause {
             header: 3usize,
             connector: dynfilter::Connector::And,
-            items: &[4usize, 5usize],
+            items: &[4usize, 5usize, 6usize, 7usize],
         }],
     )
 });
 #[derive(Debug, Clone, Default)]
 pub struct AccountBalanceSnapshotsPageParams<'a> {
     pub after_date: Option<&'a str>,
+    pub start_time: Option<crate::database::Timestamp>,
+    pub end_time: Option<crate::database::Timestamp>,
     pub account_id: i64,
     pub row_limit: i64,
 }
@@ -1443,6 +1609,8 @@ pub async fn account_balance_snapshots_page<'e>(
 ) -> Result<Vec<AccountBalanceSnapshotsPageRow>, sqlx::Error> {
     let args = [
         dynfilter::Arg::from_option(&params.after_date),
+        dynfilter::Arg::from_option(&params.start_time),
+        dynfilter::Arg::from_option(&params.end_time),
         dynfilter::Arg::Active,
         dynfilter::Arg::Active,
     ];
@@ -1454,8 +1622,10 @@ pub async fn account_balance_snapshots_page<'e>(
     for bind in binds.iter().copied() {
         q = match bind {
             dynfilter::Bind::Arg(0usize) => q.bind(params.after_date.unwrap()),
-            dynfilter::Bind::Arg(1usize) => q.bind(params.account_id),
-            dynfilter::Bind::Arg(2usize) => q.bind(params.row_limit),
+            dynfilter::Bind::Arg(1usize) => q.bind(params.start_time.unwrap()),
+            dynfilter::Bind::Arg(2usize) => q.bind(params.end_time.unwrap()),
+            dynfilter::Bind::Arg(3usize) => q.bind(params.account_id),
+            dynfilter::Bind::Arg(4usize) => q.bind(params.row_limit),
             _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
         };
     }
@@ -1469,9 +1639,76 @@ pub async fn prepare_account_balance_snapshots_page(conn: &mut sqlx::SqliteConne
 }
 pub const ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT: &str = r"SELECT CAST(COUNT(*) AS INTEGER) AS count
 FROM account_balance_daily_snapshots
-WHERE account_id = ?1";
+WHERE
+  synced_at >= ?1 -- :if $1
+  AND synced_at < ?2 -- :if $2
+  AND account_id = ?3";
+pub const ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_VARIANTS: &[&str] = &[
+    r"SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM account_balance_daily_snapshots
+WHERE
+  account_id = $1",
+    r"SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM account_balance_daily_snapshots
+WHERE
+  synced_at < $1
+  AND account_id = $2",
+    r"SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM account_balance_daily_snapshots
+WHERE
+  synced_at >= $1
+  AND account_id = $2",
+    r"SELECT CAST(COUNT(*) AS INTEGER) AS count
+FROM account_balance_daily_snapshots
+WHERE
+  synced_at >= $1
+  AND synced_at < $2
+  AND account_id = $3",
+];
+pub const ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_STATES: &[dynfilter::State] = &[
+    dynfilter::State {
+        gates: 0,
+        sql: ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_VARIANTS[0],
+        binds: &[dynfilter::Bind::Arg(2usize)],
+    },
+    dynfilter::State {
+        gates: 1,
+        sql: ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_VARIANTS[2],
+        binds: &[dynfilter::Bind::Arg(0usize), dynfilter::Bind::Arg(2usize)],
+    },
+    dynfilter::State {
+        gates: 2,
+        sql: ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_VARIANTS[1],
+        binds: &[dynfilter::Bind::Arg(1usize), dynfilter::Bind::Arg(2usize)],
+    },
+    dynfilter::State {
+        gates: 3,
+        sql: ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_VARIANTS[3],
+        binds: &[
+            dynfilter::Bind::Arg(0usize),
+            dynfilter::Bind::Arg(1usize),
+            dynfilter::Bind::Arg(2usize),
+        ],
+    },
+];
+static ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_DYN: std::sync::LazyLock<dynfilter::Compiled> =
+    std::sync::LazyLock::new(|| {
+        dynfilter::compile_with_arg_order(
+            ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT,
+            dynfilter::Placeholders::NumberedSqlite,
+            dynfilter::Dialect::Sqlite,
+            &[1usize, 2usize, 3usize],
+            &[dynfilter::Clause {
+                header: 2usize,
+                connector: dynfilter::Connector::And,
+                items: &[3usize, 4usize, 5usize],
+            }],
+        )
+    });
 #[derive(Debug, Clone, Default)]
 pub struct AccountBalanceSnapshotDayCountParams {
+    pub start_time: Option<crate::database::Timestamp>,
+    pub end_time: Option<crate::database::Timestamp>,
     pub account_id: i64,
 }
 pub struct AccountBalanceSnapshotDayCountRow {
@@ -1488,17 +1725,69 @@ pub async fn account_balance_snapshot_day_count<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     params: AccountBalanceSnapshotDayCountParams,
 ) -> Result<AccountBalanceSnapshotDayCountRow, sqlx::Error> {
-    let q = sqlx::query_as::<_, AccountBalanceSnapshotDayCountRow>(ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT);
-    let q = q.bind(params.account_id);
+    let args = [
+        dynfilter::Arg::from_option(&params.start_time),
+        dynfilter::Arg::from_option(&params.end_time),
+        dynfilter::Arg::Active,
+    ];
+    let state = ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_DYN
+        .state(ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_STATES, &args)
+        .expect("every control state of a prepared dynamic query is enumerated");
+    let (sql, binds) = (state.sql, state.binds);
+    let mut q = sqlx::query_as::<_, AccountBalanceSnapshotDayCountRow>(sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Arg(0usize) => q.bind(params.start_time.unwrap()),
+            dynfilter::Bind::Arg(1usize) => q.bind(params.end_time.unwrap()),
+            dynfilter::Bind::Arg(2usize) => q.bind(params.account_id),
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
     q.fetch_one(executor).await
 }
 pub async fn account_balance_snapshot_day_count_opt<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     params: AccountBalanceSnapshotDayCountParams,
 ) -> Result<Option<AccountBalanceSnapshotDayCountRow>, sqlx::Error> {
-    let q = sqlx::query_as::<_, AccountBalanceSnapshotDayCountRow>(ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT);
-    let q = q.bind(params.account_id);
+    let args = [
+        dynfilter::Arg::from_option(&params.start_time),
+        dynfilter::Arg::from_option(&params.end_time),
+        dynfilter::Arg::Active,
+    ];
+    let state = ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_DYN
+        .state(ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_STATES, &args)
+        .expect("every control state of a prepared dynamic query is enumerated");
+    let (sql, binds) = (state.sql, state.binds);
+    let mut q = sqlx::query_as::<_, AccountBalanceSnapshotDayCountRow>(sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Arg(0usize) => q.bind(params.start_time.unwrap()),
+            dynfilter::Bind::Arg(1usize) => q.bind(params.end_time.unwrap()),
+            dynfilter::Bind::Arg(2usize) => q.bind(params.account_id),
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
     q.fetch_optional(executor).await
+}
+pub async fn prepare_account_balance_snapshot_day_count(conn: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
+    for sql in ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT_VARIANTS {
+        sqlx::Executor::prepare(&mut *conn, sql).await?;
+    }
+    Ok(())
+}
+pub const DELETE_ACCOUNT_BALANCE_SNAPSHOT_BY_ID: &str = r"DELETE FROM account_balance_daily_snapshots
+WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteAccountBalanceSnapshotByIdParams {
+    pub id: i64,
+}
+pub async fn delete_account_balance_snapshot_by_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteAccountBalanceSnapshotByIdParams,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(DELETE_ACCOUNT_BALANCE_SNAPSHOT_BY_ID);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|result| result.rows_affected())
 }
 pub const SNAPSHOT_HOLDINGS_BY_SNAPSHOT_IDS: &str = r"SELECT
   h.snapshot_id,
@@ -1708,7 +1997,7 @@ pub async fn delete_asset_daily_holdings_by_snapshot_id<'e>(
     q.execute(executor).await.map(|_| ())
 }
 pub const LIST_LATEST_LIABILITY_ACCOUNT_BALANCES: &str = r"SELECT
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name,
   s.balance_usd_cents
 FROM accounts a
@@ -1773,9 +2062,11 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListLatestLiabilityAccou
                 subtype: sqlx::Row::try_get(row, 13)?,
                 r#type: sqlx::Row::try_get(row, 14)?,
                 updated_at: sqlx::Row::try_get(row, 15)?,
+                opened_at: sqlx::Row::try_get(row, 16)?,
+                closed_at: sqlx::Row::try_get(row, 17)?,
             },
-            owner_name: sqlx::Row::try_get(row, 16)?,
-            balance_usd_cents: sqlx::Row::try_get(row, 17)?,
+            owner_name: sqlx::Row::try_get(row, 18)?,
+            balance_usd_cents: sqlx::Row::try_get(row, 19)?,
         })
     }
 }
@@ -1810,7 +2101,7 @@ pub async fn list_latest_liability_account_balances<'e>(
     q.fetch_all(executor).await
 }
 pub const LIST_CURRENT_ACCOUNT_HOLDINGS: &str = r"SELECT
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name,
   assets.additional, assets.asset_type, assets.classifier, assets.created_at, assets.forced_usd_price, assets.id, assets.identifier, assets.investment_connectivity, assets.last_price, assets.last_price_at, assets.name, assets.price_connectivity, assets.tracking_multiplier, assets.tracking_ticker, assets.updated_at, assets.user_created, assets.user_edited,
   h.quantity,
@@ -1897,31 +2188,33 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListCurrentAccountHoldin
                 subtype: sqlx::Row::try_get(row, 13)?,
                 r#type: sqlx::Row::try_get(row, 14)?,
                 updated_at: sqlx::Row::try_get(row, 15)?,
+                opened_at: sqlx::Row::try_get(row, 16)?,
+                closed_at: sqlx::Row::try_get(row, 17)?,
             },
-            owner_name: sqlx::Row::try_get(row, 16)?,
+            owner_name: sqlx::Row::try_get(row, 18)?,
             assets: Assets {
-                additional: sqlx::Row::try_get(row, 17)?,
-                asset_type: sqlx::Row::try_get(row, 18)?,
-                classifier: sqlx::Row::try_get(row, 19)?,
-                created_at: sqlx::Row::try_get(row, 20)?,
-                forced_usd_price: sqlx::Row::try_get(row, 21)?,
-                id: sqlx::Row::try_get(row, 22)?,
-                identifier: sqlx::Row::try_get(row, 23)?,
-                investment_connectivity: sqlx::Row::try_get(row, 24)?,
-                last_price: sqlx::Row::try_get(row, 25)?,
-                last_price_at: sqlx::Row::try_get(row, 26)?,
-                name: sqlx::Row::try_get(row, 27)?,
-                price_connectivity: sqlx::Row::try_get(row, 28)?,
-                tracking_multiplier: sqlx::Row::try_get(row, 29)?,
-                tracking_ticker: sqlx::Row::try_get(row, 30)?,
-                updated_at: sqlx::Row::try_get(row, 31)?,
-                user_created: sqlx::Row::try_get(row, 32)?,
-                user_edited: sqlx::Row::try_get(row, 33)?,
+                additional: sqlx::Row::try_get(row, 19)?,
+                asset_type: sqlx::Row::try_get(row, 20)?,
+                classifier: sqlx::Row::try_get(row, 21)?,
+                created_at: sqlx::Row::try_get(row, 22)?,
+                forced_usd_price: sqlx::Row::try_get(row, 23)?,
+                id: sqlx::Row::try_get(row, 24)?,
+                identifier: sqlx::Row::try_get(row, 25)?,
+                investment_connectivity: sqlx::Row::try_get(row, 26)?,
+                last_price: sqlx::Row::try_get(row, 27)?,
+                last_price_at: sqlx::Row::try_get(row, 28)?,
+                name: sqlx::Row::try_get(row, 29)?,
+                price_connectivity: sqlx::Row::try_get(row, 30)?,
+                tracking_multiplier: sqlx::Row::try_get(row, 31)?,
+                tracking_ticker: sqlx::Row::try_get(row, 32)?,
+                updated_at: sqlx::Row::try_get(row, 33)?,
+                user_created: sqlx::Row::try_get(row, 34)?,
+                user_edited: sqlx::Row::try_get(row, 35)?,
             },
-            quantity: sqlx::Row::try_get(row, 34)?,
-            value_usd_cents: sqlx::Row::try_get(row, 35)?,
-            manual: sqlx::Row::try_get(row, 36)?,
-            date: sqlx::Row::try_get(row, 37)?,
+            quantity: sqlx::Row::try_get(row, 36)?,
+            value_usd_cents: sqlx::Row::try_get(row, 37)?,
+            manual: sqlx::Row::try_get(row, 38)?,
+            date: sqlx::Row::try_get(row, 39)?,
         })
     }
 }
@@ -2248,10 +2541,12 @@ pub async fn account_balance_snapshot_timestamp_range_opt<'e>(
     q.fetch_optional(executor).await
 }
 pub const ACCOUNT_RECORDS: &str = r"SELECT
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
-  o.name AS owner_name
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
+  o.name AS owner_name,
+  c.name AS connection_name
 FROM accounts a
 JOIN owners o ON o.id = a.owner_id
+LEFT JOIN connections c ON c.id = a.connection_id
 WHERE
   a.id = ?1 -- :if $1
   AND EXISTS (SELECT 1 FROM connections c WHERE c.id = a.connection_id AND c.source_id = ?2 AND c.source_table = 'plaid_items') -- :if $2
@@ -2265,9 +2560,9 @@ static ACCOUNT_RECORDS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync
         dynfilter::Dialect::Sqlite,
         &[1usize, 2usize, 3usize, 4usize],
         &[dynfilter::Clause {
-            header: 5usize,
+            header: 7usize,
             connector: dynfilter::Connector::And,
-            items: &[6usize, 7usize, 8usize, 9usize],
+            items: &[8usize, 9usize, 10usize, 11usize],
         }],
     )
 });
@@ -2281,6 +2576,7 @@ pub struct AccountRecordsParams<'a> {
 pub struct AccountRecordsRow {
     pub accounts: Accounts,
     pub owner_name: String,
+    pub connection_name: Option<String>,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for AccountRecordsRow {
     fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
@@ -2302,8 +2598,11 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for AccountRecordsRow {
                 subtype: sqlx::Row::try_get(row, 13)?,
                 r#type: sqlx::Row::try_get(row, 14)?,
                 updated_at: sqlx::Row::try_get(row, 15)?,
+                opened_at: sqlx::Row::try_get(row, 16)?,
+                closed_at: sqlx::Row::try_get(row, 17)?,
             },
-            owner_name: sqlx::Row::try_get(row, 16)?,
+            owner_name: sqlx::Row::try_get(row, 18)?,
+            connection_name: sqlx::Row::try_get(row, 19)?,
         })
     }
 }
@@ -2339,7 +2638,7 @@ pub async fn account_records<'e>(
 }
 pub const ACCOUNTS_BY_CONNECTION_SOURCES: &str = r"SELECT
   c.source_id,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM accounts a
 JOIN owners o ON o.id = a.owner_id
@@ -2387,8 +2686,10 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for AccountsByConnectionSour
                 subtype: sqlx::Row::try_get(row, 14)?,
                 r#type: sqlx::Row::try_get(row, 15)?,
                 updated_at: sqlx::Row::try_get(row, 16)?,
+                opened_at: sqlx::Row::try_get(row, 17)?,
+                closed_at: sqlx::Row::try_get(row, 18)?,
             },
-            owner_name: sqlx::Row::try_get(row, 17)?,
+            owner_name: sqlx::Row::try_get(row, 19)?,
         })
     }
 }
@@ -2488,8 +2789,8 @@ pub async fn upsert_account_opt<'e>(
     let q = q.bind(params.needs_review);
     q.fetch_optional(executor).await
 }
-pub const INSERT_MANUAL_ACCOUNT: &str = r"INSERT INTO accounts (external_id, connection_id, owner_id, name, type, subtype, mask, notes, is_closed, is_hidden, manual)
-VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7, ?8, 1)
+pub const INSERT_MANUAL_ACCOUNT: &str = r"INSERT INTO accounts (external_id, connection_id, owner_id, name, type, subtype, mask, notes, is_closed, is_hidden, opened_at, closed_at, manual)
+VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, ?6, ?7, ?8, ?9, ?10, 1)
 ON CONFLICT(external_id) DO NOTHING
 RETURNING id";
 #[derive(Debug, Clone, Default)]
@@ -2502,6 +2803,8 @@ pub struct InsertManualAccountParams<'a> {
     pub notes: Option<&'a str>,
     pub is_closed: bool,
     pub is_hidden: bool,
+    pub opened_at: Option<crate::ids::Date>,
+    pub closed_at: Option<crate::ids::Date>,
 }
 pub struct InsertManualAccountRow {
     pub id: i64,
@@ -2526,6 +2829,8 @@ pub async fn insert_manual_account<'e>(
     let q = q.bind(params.notes);
     let q = q.bind(params.is_closed);
     let q = q.bind(params.is_hidden);
+    let q = q.bind(params.opened_at);
+    let q = q.bind(params.closed_at);
     q.fetch_one(executor).await
 }
 pub async fn insert_manual_account_opt<'e>(
@@ -2541,6 +2846,8 @@ pub async fn insert_manual_account_opt<'e>(
     let q = q.bind(params.notes);
     let q = q.bind(params.is_closed);
     let q = q.bind(params.is_hidden);
+    let q = q.bind(params.opened_at);
+    let q = q.bind(params.closed_at);
     q.fetch_optional(executor).await
 }
 pub const INSERT_LINKED_ACCOUNT: &str = r"INSERT INTO accounts (external_id, connection_id, owner_id, name, type, is_closed, is_hidden, manual)
@@ -2596,10 +2903,12 @@ SET name = CASE WHEN CAST(?1 AS BOOLEAN) = 1 THEN ?2 ELSE name END,
     notes = CASE WHEN CAST(?9 AS BOOLEAN) = 1 THEN ?10 ELSE notes END,
     is_closed = CASE WHEN CAST(?11 AS BOOLEAN) = 1 THEN ?12 ELSE is_closed END,
     is_hidden = CASE WHEN CAST(?13 AS BOOLEAN) = 1 THEN ?14 ELSE is_hidden END,
+    opened_at = CASE WHEN CAST(?15 AS BOOLEAN) = 1 THEN ?16 ELSE opened_at END,
+    closed_at = CASE WHEN CAST(?17 AS BOOLEAN) = 1 THEN ?18 ELSE closed_at END,
     needs_review = CASE WHEN CAST(?5 AS BOOLEAN) = 1 THEN 0 ELSE needs_review END,
     review_reason = CASE WHEN CAST(?5 AS BOOLEAN) = 1 THEN NULL ELSE review_reason END,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-WHERE id = ?15";
+WHERE id = ?19";
 #[derive(Debug, Clone, Default)]
 pub struct UpdateAccountFieldsParams<'a> {
     pub set_name: bool,
@@ -2616,6 +2925,10 @@ pub struct UpdateAccountFieldsParams<'a> {
     pub is_closed: bool,
     pub set_hidden: bool,
     pub is_hidden: bool,
+    pub set_opened_at: bool,
+    pub opened_at: Option<crate::ids::Date>,
+    pub set_closed_at: bool,
+    pub closed_at: Option<crate::ids::Date>,
     pub id: i64,
 }
 pub async fn update_account_fields<'e>(
@@ -2637,6 +2950,10 @@ pub async fn update_account_fields<'e>(
     let q = q.bind(params.is_closed);
     let q = q.bind(params.set_hidden);
     let q = q.bind(params.is_hidden);
+    let q = q.bind(params.set_opened_at);
+    let q = q.bind(params.opened_at);
+    let q = q.bind(params.set_closed_at);
+    let q = q.bind(params.closed_at);
     let q = q.bind(params.id);
     q.execute(executor).await.map(|result| result.rows_affected())
 }
@@ -2699,6 +3016,117 @@ pub async fn hidden_account_ids_by_connection<'e>(
     let q = sqlx::query_as::<_, HiddenAccountIDsByConnectionRow>(HIDDEN_ACCOUNT_IDS_BY_CONNECTION);
     let q = q.bind(params.connection_id);
     q.fetch_all(executor).await
+}
+pub const UPSERT_CREDIT_CARD_DETAILS: &str = r"INSERT INTO credit_card_details (account_id, credit_limit_cents, annual_fee_cents, annual_fee_date, is_business)
+VALUES (?1, ?2, ?3, ?4, ?5)
+ON CONFLICT(account_id) DO UPDATE SET
+  credit_limit_cents = excluded.credit_limit_cents,
+  annual_fee_cents = excluded.annual_fee_cents,
+  annual_fee_date = excluded.annual_fee_date,
+  is_business = excluded.is_business,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+#[derive(Debug, Clone, Default)]
+pub struct UpsertCreditCardDetailsParams {
+    pub account_id: i64,
+    pub credit_limit_cents: Option<crate::money::Cents>,
+    pub annual_fee_cents: Option<crate::money::Cents>,
+    pub annual_fee_date: Option<crate::ids::Date>,
+    pub is_business: bool,
+}
+pub async fn upsert_credit_card_details<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpsertCreditCardDetailsParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UPSERT_CREDIT_CARD_DETAILS);
+    let q = q.bind(params.account_id);
+    let q = q.bind(params.credit_limit_cents);
+    let q = q.bind(params.annual_fee_cents);
+    let q = q.bind(params.annual_fee_date);
+    let q = q.bind(params.is_business);
+    q.execute(executor).await.map(|_| ())
+}
+pub const DELETE_CREDIT_CARD_DETAILS: &str = r"DELETE FROM credit_card_details
+WHERE account_id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteCreditCardDetailsParams {
+    pub account_id: i64,
+}
+pub async fn delete_credit_card_details<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteCreditCardDetailsParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(DELETE_CREDIT_CARD_DETAILS);
+    let q = q.bind(params.account_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const CREDIT_CARD_DETAILS_BY_ACCOUNT_IDS: &str = r"SELECT account_id, annual_fee_cents, annual_fee_date, created_at, credit_limit_cents, is_business, updated_at
+FROM credit_card_details
+WHERE account_id IN (/*SLICE:account_ids*/?1)";
+static CREDIT_CARD_DETAILS_BY_ACCOUNT_IDS_DYN: std::sync::LazyLock<dynfilter::Compiled> =
+    std::sync::LazyLock::new(|| {
+        dynfilter::compile_with_arg_order(
+            CREDIT_CARD_DETAILS_BY_ACCOUNT_IDS,
+            dynfilter::Placeholders::NumberedSqlite,
+            dynfilter::Dialect::Sqlite,
+            &[1usize],
+            &[],
+        )
+    });
+#[derive(Debug, Clone, Default)]
+pub struct CreditCardDetailsByAccountIdsParams<'a> {
+    pub account_ids: &'a [i64],
+}
+pub struct CreditCardDetailsByAccountIdsRow {
+    pub account_id: i64,
+    pub annual_fee_cents: Option<crate::money::Cents>,
+    pub annual_fee_date: Option<crate::ids::Date>,
+    pub created_at: crate::database::Timestamp,
+    pub credit_limit_cents: Option<crate::money::Cents>,
+    pub is_business: bool,
+    pub updated_at: crate::database::Timestamp,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CreditCardDetailsByAccountIdsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            account_id: sqlx::Row::try_get(row, 0)?,
+            annual_fee_cents: sqlx::Row::try_get(row, 1)?,
+            annual_fee_date: sqlx::Row::try_get(row, 2)?,
+            created_at: sqlx::Row::try_get(row, 3)?,
+            credit_limit_cents: sqlx::Row::try_get(row, 4)?,
+            is_business: sqlx::Row::try_get(row, 5)?,
+            updated_at: sqlx::Row::try_get(row, 6)?,
+        })
+    }
+}
+pub async fn credit_card_details_by_account_ids<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreditCardDetailsByAccountIdsParams<'_>,
+) -> Result<Vec<CreditCardDetailsByAccountIdsRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(Some(params.account_ids.len()))];
+    let (sql, binds) = CREDIT_CARD_DETAILS_BY_ACCOUNT_IDS_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, CreditCardDetailsByAccountIdsRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.account_ids[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const ROLL_ANNUAL_FEE_DATES: &str = r"UPDATE credit_card_details
+SET annual_fee_date = date(annual_fee_date, '+1 year'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE annual_fee_date < date('now')
+  AND account_id IN (SELECT id FROM accounts WHERE is_closed = 0)";
+pub async fn roll_annual_fee_dates<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(ROLL_ANNUAL_FEE_DATES);
+    q.execute(executor).await.map(|result| result.rows_affected())
 }
 pub const UPSERT_ASSET_ROW: &str = r"INSERT INTO assets (
   asset_type,
@@ -9039,7 +9467,7 @@ pub const LIST_IN_REVIEW_BALANCE_REVIEWS: &str = r"SELECT
   r.flag_reason,
   r.created_at,
   r.updated_at,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM account_balance_snapshot_reviews r
 JOIN accounts a ON a.id = r.account_id
@@ -9061,7 +9489,7 @@ pub const LIST_IN_REVIEW_BALANCE_REVIEWS_VARIANTS: &[&str] = &[
   r.flag_reason,
   r.created_at,
   r.updated_at,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM account_balance_snapshot_reviews r
 JOIN accounts a ON a.id = r.account_id
@@ -9079,7 +9507,7 @@ ORDER BY r.latest_flagged_date DESC",
   r.flag_reason,
   r.created_at,
   r.updated_at,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM account_balance_snapshot_reviews r
 JOIN accounts a ON a.id = r.account_id
@@ -9099,7 +9527,7 @@ ORDER BY r.latest_flagged_date DESC",
   r.flag_reason,
   r.created_at,
   r.updated_at,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM account_balance_snapshot_reviews r
 JOIN accounts a ON a.id = r.account_id
@@ -9119,7 +9547,7 @@ ORDER BY r.latest_flagged_date DESC",
   r.flag_reason,
   r.created_at,
   r.updated_at,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM account_balance_snapshot_reviews r
 JOIN accounts a ON a.id = r.account_id
@@ -9215,8 +9643,10 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListInReviewBalanceRevie
                 subtype: sqlx::Row::try_get(row, 24)?,
                 r#type: sqlx::Row::try_get(row, 25)?,
                 updated_at: sqlx::Row::try_get(row, 26)?,
+                opened_at: sqlx::Row::try_get(row, 27)?,
+                closed_at: sqlx::Row::try_get(row, 28)?,
             },
-            owner_name: sqlx::Row::try_get(row, 27)?,
+            owner_name: sqlx::Row::try_get(row, 29)?,
         })
     }
 }
@@ -10846,6 +11276,93 @@ pub async fn delete_connection_by_id<'e>(
     let q = sqlx::query(DELETE_CONNECTION_BY_ID);
     let q = q.bind(params.id);
     q.execute(executor).await.map(|_| ())
+}
+pub const LIST_CREDIT_CARDS: &str = r"SELECT
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
+  o.name AS owner_name,
+  c.name AS connection_name,
+  d.credit_limit_cents,
+  d.annual_fee_date
+FROM accounts a
+JOIN owners o ON o.id = a.owner_id
+LEFT JOIN connections c ON c.id = a.connection_id
+LEFT JOIN credit_card_details d ON d.account_id = a.id
+WHERE
+  a.type = 'CREDIT'
+  AND a.owner_id IN (/*SLICE:owner_ids*/?1) -- :if $1
+ORDER BY o.name, a.name";
+static LIST_CREDIT_CARDS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        LIST_CREDIT_CARDS,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[dynfilter::Clause {
+            header: 10usize,
+            connector: dynfilter::Connector::And,
+            items: &[11usize, 12usize],
+        }],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct ListCreditCardsParams<'a> {
+    pub owner_ids: Option<&'a [i64]>,
+}
+pub struct ListCreditCardsRow {
+    pub accounts: Accounts,
+    pub owner_name: String,
+    pub connection_name: Option<String>,
+    pub credit_limit_cents: Option<crate::money::Cents>,
+    pub annual_fee_date: Option<crate::ids::Date>,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListCreditCardsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            accounts: Accounts {
+                connection_id: sqlx::Row::try_get(row, 0)?,
+                created_at: sqlx::Row::try_get(row, 1)?,
+                external_id: sqlx::Row::try_get(row, 2)?,
+                id: sqlx::Row::try_get(row, 3)?,
+                is_closed: sqlx::Row::try_get(row, 4)?,
+                is_hidden: sqlx::Row::try_get(row, 5)?,
+                manual: sqlx::Row::try_get(row, 6)?,
+                mask: sqlx::Row::try_get(row, 7)?,
+                name: sqlx::Row::try_get(row, 8)?,
+                needs_review: sqlx::Row::try_get(row, 9)?,
+                notes: sqlx::Row::try_get(row, 10)?,
+                owner_id: sqlx::Row::try_get(row, 11)?,
+                review_reason: sqlx::Row::try_get(row, 12)?,
+                subtype: sqlx::Row::try_get(row, 13)?,
+                r#type: sqlx::Row::try_get(row, 14)?,
+                updated_at: sqlx::Row::try_get(row, 15)?,
+                opened_at: sqlx::Row::try_get(row, 16)?,
+                closed_at: sqlx::Row::try_get(row, 17)?,
+            },
+            owner_name: sqlx::Row::try_get(row, 18)?,
+            connection_name: sqlx::Row::try_get(row, 19)?,
+            credit_limit_cents: sqlx::Row::try_get(row, 20)?,
+            annual_fee_date: sqlx::Row::try_get(row, 21)?,
+        })
+    }
+}
+pub async fn list_credit_cards<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ListCreditCardsParams<'_>,
+) -> Result<Vec<ListCreditCardsRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(params.owner_ids.map(<[_]>::len))];
+    let (sql, binds) = LIST_CREDIT_CARDS_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, ListCreditCardsRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.owner_ids.unwrap()[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
 }
 pub const INSERT_EVM_WALLET: &str = r"INSERT INTO evm_wallets (address, label, chain_ids)
 VALUES (?1, ?2, ?3)
@@ -13444,7 +13961,7 @@ pub async fn tags_by_rule_ids<'e>(
 }
 pub const ACCOUNTS_BY_RULE_IDS: &str = r"SELECT
   ra.rule_id,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name
 FROM accounts a
 JOIN owners o ON o.id = a.owner_id
@@ -13490,8 +14007,10 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for AccountsByRuleIDsRow {
                 subtype: sqlx::Row::try_get(row, 14)?,
                 r#type: sqlx::Row::try_get(row, 15)?,
                 updated_at: sqlx::Row::try_get(row, 16)?,
+                opened_at: sqlx::Row::try_get(row, 17)?,
+                closed_at: sqlx::Row::try_get(row, 18)?,
             },
-            owner_name: sqlx::Row::try_get(row, 17)?,
+            owner_name: sqlx::Row::try_get(row, 19)?,
         })
     }
 }
@@ -14890,6 +15409,849 @@ pub async fn delete_transaction_tags_by_transaction_ids<'e>(
     let q = q.persistent(false);
     q.execute(executor).await.map(|_| ())
 }
+pub const UPSERT_TAX_PROFILE: &str = r"INSERT INTO tax_profiles (owner_id, year, filing_status, resident_state, partner_owner_id)
+VALUES (?1, ?2, ?3, ?4, ?5)
+ON CONFLICT(owner_id, year) DO UPDATE SET
+  filing_status = excluded.filing_status,
+  resident_state = excluded.resident_state,
+  partner_owner_id = excluded.partner_owner_id,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct UpsertTaxProfileParams<'a> {
+    pub owner_id: i64,
+    pub year: i64,
+    pub filing_status: &'a str,
+    pub resident_state: &'a str,
+    pub partner_owner_id: Option<i64>,
+}
+pub struct UpsertTaxProfileRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for UpsertTaxProfileRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn upsert_tax_profile<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpsertTaxProfileParams<'_>,
+) -> Result<UpsertTaxProfileRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, UpsertTaxProfileRow>(UPSERT_TAX_PROFILE);
+    let q = q.bind(params.owner_id);
+    let q = q.bind(params.year);
+    let q = q.bind(params.filing_status);
+    let q = q.bind(params.resident_state);
+    let q = q.bind(params.partner_owner_id);
+    q.fetch_one(executor).await
+}
+pub async fn upsert_tax_profile_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpsertTaxProfileParams<'_>,
+) -> Result<Option<UpsertTaxProfileRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, UpsertTaxProfileRow>(UPSERT_TAX_PROFILE);
+    let q = q.bind(params.owner_id);
+    let q = q.bind(params.year);
+    let q = q.bind(params.filing_status);
+    let q = q.bind(params.resident_state);
+    let q = q.bind(params.partner_owner_id);
+    q.fetch_optional(executor).await
+}
+pub const TAX_PROFILE_BY_ID: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, o.name AS owner_name, partner.name AS partner_name
+FROM tax_profiles p
+JOIN owners o ON o.id = p.owner_id
+LEFT JOIN owners partner ON partner.id = p.partner_owner_id
+WHERE p.id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct TaxProfileByIdParams {
+    pub id: i64,
+}
+pub struct TaxProfileByIdRow {
+    pub tax_profiles: TaxProfiles,
+    pub owner_name: String,
+    pub partner_name: Option<String>,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxProfileByIdRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_profiles: TaxProfiles {
+                id: sqlx::Row::try_get(row, 0)?,
+                owner_id: sqlx::Row::try_get(row, 1)?,
+                year: sqlx::Row::try_get(row, 2)?,
+                filing_status: sqlx::Row::try_get(row, 3)?,
+                resident_state: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+                partner_owner_id: sqlx::Row::try_get(row, 7)?,
+            },
+            owner_name: sqlx::Row::try_get(row, 8)?,
+            partner_name: sqlx::Row::try_get(row, 9)?,
+        })
+    }
+}
+pub async fn tax_profile_by_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxProfileByIdParams,
+) -> Result<TaxProfileByIdRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxProfileByIdRow>(TAX_PROFILE_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_one(executor).await
+}
+pub async fn tax_profile_by_id_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxProfileByIdParams,
+) -> Result<Option<TaxProfileByIdRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxProfileByIdRow>(TAX_PROFILE_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_optional(executor).await
+}
+pub const TAX_PROFILE_BY_OWNER_YEAR: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, o.name AS owner_name, partner.name AS partner_name
+FROM tax_profiles p
+JOIN owners o ON o.id = p.owner_id
+LEFT JOIN owners partner ON partner.id = p.partner_owner_id
+WHERE p.owner_id = ?1 AND p.year = ?2";
+#[derive(Debug, Clone, Default)]
+pub struct TaxProfileByOwnerYearParams {
+    pub owner_id: i64,
+    pub year: i64,
+}
+pub struct TaxProfileByOwnerYearRow {
+    pub tax_profiles: TaxProfiles,
+    pub owner_name: String,
+    pub partner_name: Option<String>,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxProfileByOwnerYearRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_profiles: TaxProfiles {
+                id: sqlx::Row::try_get(row, 0)?,
+                owner_id: sqlx::Row::try_get(row, 1)?,
+                year: sqlx::Row::try_get(row, 2)?,
+                filing_status: sqlx::Row::try_get(row, 3)?,
+                resident_state: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+                partner_owner_id: sqlx::Row::try_get(row, 7)?,
+            },
+            owner_name: sqlx::Row::try_get(row, 8)?,
+            partner_name: sqlx::Row::try_get(row, 9)?,
+        })
+    }
+}
+pub async fn tax_profile_by_owner_year<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxProfileByOwnerYearParams,
+) -> Result<TaxProfileByOwnerYearRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxProfileByOwnerYearRow>(TAX_PROFILE_BY_OWNER_YEAR);
+    let q = q.bind(params.owner_id);
+    let q = q.bind(params.year);
+    q.fetch_one(executor).await
+}
+pub async fn tax_profile_by_owner_year_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxProfileByOwnerYearParams,
+) -> Result<Option<TaxProfileByOwnerYearRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxProfileByOwnerYearRow>(TAX_PROFILE_BY_OWNER_YEAR);
+    let q = q.bind(params.owner_id);
+    let q = q.bind(params.year);
+    q.fetch_optional(executor).await
+}
+pub const LIST_TAX_PROFILES: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, o.name AS owner_name, partner.name AS partner_name
+FROM tax_profiles p
+JOIN owners o ON o.id = p.owner_id
+LEFT JOIN owners partner ON partner.id = p.partner_owner_id
+WHERE
+  p.owner_id IN (/*SLICE:owner_ids*/?1) -- :if $1
+ORDER BY p.year DESC, o.name, p.id";
+static LIST_TAX_PROFILES_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        LIST_TAX_PROFILES,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[dynfilter::Clause {
+            header: 4usize,
+            connector: dynfilter::Connector::And,
+            items: &[5usize],
+        }],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct ListTaxProfilesParams<'a> {
+    pub owner_ids: Option<&'a [i64]>,
+}
+pub struct ListTaxProfilesRow {
+    pub tax_profiles: TaxProfiles,
+    pub owner_name: String,
+    pub partner_name: Option<String>,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListTaxProfilesRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_profiles: TaxProfiles {
+                id: sqlx::Row::try_get(row, 0)?,
+                owner_id: sqlx::Row::try_get(row, 1)?,
+                year: sqlx::Row::try_get(row, 2)?,
+                filing_status: sqlx::Row::try_get(row, 3)?,
+                resident_state: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+                partner_owner_id: sqlx::Row::try_get(row, 7)?,
+            },
+            owner_name: sqlx::Row::try_get(row, 8)?,
+            partner_name: sqlx::Row::try_get(row, 9)?,
+        })
+    }
+}
+pub async fn list_tax_profiles<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ListTaxProfilesParams<'_>,
+) -> Result<Vec<ListTaxProfilesRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(params.owner_ids.map(<[_]>::len))];
+    let (sql, binds) = LIST_TAX_PROFILES_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, ListTaxProfilesRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.owner_ids.unwrap()[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const DELETE_TAX_PROFILE: &str = r"DELETE FROM tax_profiles WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteTaxProfileParams {
+    pub id: i64,
+}
+pub async fn delete_tax_profile<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteTaxProfileParams,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(DELETE_TAX_PROFILE);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|result| result.rows_affected())
+}
+pub const UNPAIR_TAX_PROFILES: &str = r"UPDATE tax_profiles
+SET partner_owner_id = NULL,
+    filing_status = 'SINGLE',
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE (partner_owner_id = ?1 OR partner_owner_id = ?2)
+  AND owner_id <> ?1
+  AND (owner_id <> ?2 OR ?2 IS NULL)
+  AND (year = ?3 OR ?3 IS NULL)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct UnpairTaxProfilesParams {
+    pub owner_id: Option<i64>,
+    pub new_partner_owner_id: Option<i64>,
+    pub year: Option<i64>,
+}
+pub struct UnpairTaxProfilesRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for UnpairTaxProfilesRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn unpair_tax_profiles<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UnpairTaxProfilesParams,
+) -> Result<Vec<UnpairTaxProfilesRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, UnpairTaxProfilesRow>(UNPAIR_TAX_PROFILES);
+    let q = q.bind(params.owner_id);
+    let q = q.bind(params.new_partner_owner_id);
+    let q = q.bind(params.year);
+    q.fetch_all(executor).await
+}
+pub const CREATE_TAX_PAY_STUB: &str = r"INSERT INTO tax_pay_stubs (
+  profile_id, employer, medicare_wages_cents, k401_deferrals_cents, other_pre_tax_cents,
+  social_security_wages_cents, federal_withheld_cents, social_security_withheld_cents,
+  medicare_withheld_cents, state_withheld_cents, sdi_withheld_cents, hsa_contributions_cents
+)
+VALUES (
+  ?1, ?2, ?3, ?4, ?5,
+  ?6, ?7, ?8,
+  ?9, ?10, ?11, ?12
+)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct CreateTaxPayStubParams<'a> {
+    pub profile_id: i64,
+    pub employer: &'a str,
+    pub medicare_wages_cents: crate::money::Cents,
+    pub k_401_deferrals_cents: crate::money::Cents,
+    pub other_pre_tax_cents: crate::money::Cents,
+    pub social_security_wages_cents: crate::money::Cents,
+    pub federal_withheld_cents: crate::money::Cents,
+    pub social_security_withheld_cents: crate::money::Cents,
+    pub medicare_withheld_cents: crate::money::Cents,
+    pub state_withheld_cents: crate::money::Cents,
+    pub sdi_withheld_cents: crate::money::Cents,
+    pub hsa_contributions_cents: crate::money::Cents,
+}
+pub struct CreateTaxPayStubRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CreateTaxPayStubRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn create_tax_pay_stub<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxPayStubParams<'_>,
+) -> Result<CreateTaxPayStubRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxPayStubRow>(CREATE_TAX_PAY_STUB);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.employer);
+    let q = q.bind(params.medicare_wages_cents);
+    let q = q.bind(params.k_401_deferrals_cents);
+    let q = q.bind(params.other_pre_tax_cents);
+    let q = q.bind(params.social_security_wages_cents);
+    let q = q.bind(params.federal_withheld_cents);
+    let q = q.bind(params.social_security_withheld_cents);
+    let q = q.bind(params.medicare_withheld_cents);
+    let q = q.bind(params.state_withheld_cents);
+    let q = q.bind(params.sdi_withheld_cents);
+    let q = q.bind(params.hsa_contributions_cents);
+    q.fetch_one(executor).await
+}
+pub async fn create_tax_pay_stub_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxPayStubParams<'_>,
+) -> Result<Option<CreateTaxPayStubRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxPayStubRow>(CREATE_TAX_PAY_STUB);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.employer);
+    let q = q.bind(params.medicare_wages_cents);
+    let q = q.bind(params.k_401_deferrals_cents);
+    let q = q.bind(params.other_pre_tax_cents);
+    let q = q.bind(params.social_security_wages_cents);
+    let q = q.bind(params.federal_withheld_cents);
+    let q = q.bind(params.social_security_withheld_cents);
+    let q = q.bind(params.medicare_withheld_cents);
+    let q = q.bind(params.state_withheld_cents);
+    let q = q.bind(params.sdi_withheld_cents);
+    let q = q.bind(params.hsa_contributions_cents);
+    q.fetch_optional(executor).await
+}
+pub const UPDATE_TAX_PAY_STUB: &str = r"UPDATE tax_pay_stubs
+SET employer = ?1,
+    medicare_wages_cents = ?2,
+    k401_deferrals_cents = ?3,
+    other_pre_tax_cents = ?4,
+    social_security_wages_cents = ?5,
+    federal_withheld_cents = ?6,
+    social_security_withheld_cents = ?7,
+    medicare_withheld_cents = ?8,
+    state_withheld_cents = ?9,
+    sdi_withheld_cents = ?10,
+    hsa_contributions_cents = ?11,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?12";
+#[derive(Debug, Clone, Default)]
+pub struct UpdateTaxPayStubParams<'a> {
+    pub employer: &'a str,
+    pub medicare_wages_cents: crate::money::Cents,
+    pub k_401_deferrals_cents: crate::money::Cents,
+    pub other_pre_tax_cents: crate::money::Cents,
+    pub social_security_wages_cents: crate::money::Cents,
+    pub federal_withheld_cents: crate::money::Cents,
+    pub social_security_withheld_cents: crate::money::Cents,
+    pub medicare_withheld_cents: crate::money::Cents,
+    pub state_withheld_cents: crate::money::Cents,
+    pub sdi_withheld_cents: crate::money::Cents,
+    pub hsa_contributions_cents: crate::money::Cents,
+    pub id: i64,
+}
+pub async fn update_tax_pay_stub<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpdateTaxPayStubParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UPDATE_TAX_PAY_STUB);
+    let q = q.bind(params.employer);
+    let q = q.bind(params.medicare_wages_cents);
+    let q = q.bind(params.k_401_deferrals_cents);
+    let q = q.bind(params.other_pre_tax_cents);
+    let q = q.bind(params.social_security_wages_cents);
+    let q = q.bind(params.federal_withheld_cents);
+    let q = q.bind(params.social_security_withheld_cents);
+    let q = q.bind(params.medicare_withheld_cents);
+    let q = q.bind(params.state_withheld_cents);
+    let q = q.bind(params.sdi_withheld_cents);
+    let q = q.bind(params.hsa_contributions_cents);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const TAX_PAY_STUB_BY_ID: &str = r"SELECT s.id, s.profile_id, s.employer, s.medicare_wages_cents, s.k401_deferrals_cents, s.other_pre_tax_cents, s.social_security_wages_cents, s.federal_withheld_cents, s.social_security_withheld_cents, s.medicare_withheld_cents, s.state_withheld_cents, s.sdi_withheld_cents, s.created_at, s.updated_at, s.hsa_contributions_cents, p.year, p.filing_status, p.owner_id, o.name AS owner_name
+FROM tax_pay_stubs s
+JOIN tax_profiles p ON p.id = s.profile_id
+JOIN owners o ON o.id = p.owner_id
+WHERE s.id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct TaxPayStubByIdParams {
+    pub id: i64,
+}
+pub struct TaxPayStubByIdRow {
+    pub tax_pay_stubs: TaxPayStubs,
+    pub year: i64,
+    pub filing_status: String,
+    pub owner_id: i64,
+    pub owner_name: String,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxPayStubByIdRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_pay_stubs: TaxPayStubs {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                employer: sqlx::Row::try_get(row, 2)?,
+                medicare_wages_cents: sqlx::Row::try_get(row, 3)?,
+                k_401_deferrals_cents: sqlx::Row::try_get(row, 4)?,
+                other_pre_tax_cents: sqlx::Row::try_get(row, 5)?,
+                social_security_wages_cents: sqlx::Row::try_get(row, 6)?,
+                federal_withheld_cents: sqlx::Row::try_get(row, 7)?,
+                social_security_withheld_cents: sqlx::Row::try_get(row, 8)?,
+                medicare_withheld_cents: sqlx::Row::try_get(row, 9)?,
+                state_withheld_cents: sqlx::Row::try_get(row, 10)?,
+                sdi_withheld_cents: sqlx::Row::try_get(row, 11)?,
+                created_at: sqlx::Row::try_get(row, 12)?,
+                updated_at: sqlx::Row::try_get(row, 13)?,
+                hsa_contributions_cents: sqlx::Row::try_get(row, 14)?,
+            },
+            year: sqlx::Row::try_get(row, 15)?,
+            filing_status: sqlx::Row::try_get(row, 16)?,
+            owner_id: sqlx::Row::try_get(row, 17)?,
+            owner_name: sqlx::Row::try_get(row, 18)?,
+        })
+    }
+}
+pub async fn tax_pay_stub_by_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxPayStubByIdParams,
+) -> Result<TaxPayStubByIdRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxPayStubByIdRow>(TAX_PAY_STUB_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_one(executor).await
+}
+pub async fn tax_pay_stub_by_id_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxPayStubByIdParams,
+) -> Result<Option<TaxPayStubByIdRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxPayStubByIdRow>(TAX_PAY_STUB_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_optional(executor).await
+}
+pub const LIST_TAX_PAY_STUBS: &str = r"SELECT s.id, s.profile_id, s.employer, s.medicare_wages_cents, s.k401_deferrals_cents, s.other_pre_tax_cents, s.social_security_wages_cents, s.federal_withheld_cents, s.social_security_withheld_cents, s.medicare_withheld_cents, s.state_withheld_cents, s.sdi_withheld_cents, s.created_at, s.updated_at, s.hsa_contributions_cents
+FROM tax_pay_stubs s
+WHERE s.profile_id = ?1
+ORDER BY s.id";
+#[derive(Debug, Clone, Default)]
+pub struct ListTaxPayStubsParams {
+    pub profile_id: i64,
+}
+pub struct ListTaxPayStubsRow {
+    pub tax_pay_stubs: TaxPayStubs,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListTaxPayStubsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_pay_stubs: TaxPayStubs {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                employer: sqlx::Row::try_get(row, 2)?,
+                medicare_wages_cents: sqlx::Row::try_get(row, 3)?,
+                k_401_deferrals_cents: sqlx::Row::try_get(row, 4)?,
+                other_pre_tax_cents: sqlx::Row::try_get(row, 5)?,
+                social_security_wages_cents: sqlx::Row::try_get(row, 6)?,
+                federal_withheld_cents: sqlx::Row::try_get(row, 7)?,
+                social_security_withheld_cents: sqlx::Row::try_get(row, 8)?,
+                medicare_withheld_cents: sqlx::Row::try_get(row, 9)?,
+                state_withheld_cents: sqlx::Row::try_get(row, 10)?,
+                sdi_withheld_cents: sqlx::Row::try_get(row, 11)?,
+                created_at: sqlx::Row::try_get(row, 12)?,
+                updated_at: sqlx::Row::try_get(row, 13)?,
+                hsa_contributions_cents: sqlx::Row::try_get(row, 14)?,
+            },
+        })
+    }
+}
+pub async fn list_tax_pay_stubs<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ListTaxPayStubsParams,
+) -> Result<Vec<ListTaxPayStubsRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, ListTaxPayStubsRow>(LIST_TAX_PAY_STUBS);
+    let q = q.bind(params.profile_id);
+    q.fetch_all(executor).await
+}
+pub const DELETE_TAX_PAY_STUB: &str = r"DELETE FROM tax_pay_stubs WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteTaxPayStubParams {
+    pub id: i64,
+}
+pub async fn delete_tax_pay_stub<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteTaxPayStubParams,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(DELETE_TAX_PAY_STUB);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|result| result.rows_affected())
+}
+pub const CREATE_TAX_DIVIDEND: &str = r"INSERT INTO tax_dividends (profile_id, fund, institution, gross_cents, qualified_cents, us_government_cents, foreign_tax_paid_cents)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct CreateTaxDividendParams<'a> {
+    pub profile_id: i64,
+    pub fund: &'a str,
+    pub institution: Option<&'a str>,
+    pub gross_cents: crate::money::Cents,
+    pub qualified_cents: crate::money::Cents,
+    pub us_government_cents: crate::money::Cents,
+    pub foreign_tax_paid_cents: crate::money::Cents,
+}
+pub struct CreateTaxDividendRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CreateTaxDividendRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn create_tax_dividend<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxDividendParams<'_>,
+) -> Result<CreateTaxDividendRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxDividendRow>(CREATE_TAX_DIVIDEND);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.fund);
+    let q = q.bind(params.institution);
+    let q = q.bind(params.gross_cents);
+    let q = q.bind(params.qualified_cents);
+    let q = q.bind(params.us_government_cents);
+    let q = q.bind(params.foreign_tax_paid_cents);
+    q.fetch_one(executor).await
+}
+pub async fn create_tax_dividend_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxDividendParams<'_>,
+) -> Result<Option<CreateTaxDividendRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxDividendRow>(CREATE_TAX_DIVIDEND);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.fund);
+    let q = q.bind(params.institution);
+    let q = q.bind(params.gross_cents);
+    let q = q.bind(params.qualified_cents);
+    let q = q.bind(params.us_government_cents);
+    let q = q.bind(params.foreign_tax_paid_cents);
+    q.fetch_optional(executor).await
+}
+pub const UPDATE_TAX_DIVIDEND: &str = r"UPDATE tax_dividends
+SET fund = ?1,
+    institution = ?2,
+    gross_cents = ?3,
+    qualified_cents = ?4,
+    us_government_cents = ?5,
+    foreign_tax_paid_cents = ?6,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?7";
+#[derive(Debug, Clone, Default)]
+pub struct UpdateTaxDividendParams<'a> {
+    pub fund: &'a str,
+    pub institution: Option<&'a str>,
+    pub gross_cents: crate::money::Cents,
+    pub qualified_cents: crate::money::Cents,
+    pub us_government_cents: crate::money::Cents,
+    pub foreign_tax_paid_cents: crate::money::Cents,
+    pub id: i64,
+}
+pub async fn update_tax_dividend<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpdateTaxDividendParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UPDATE_TAX_DIVIDEND);
+    let q = q.bind(params.fund);
+    let q = q.bind(params.institution);
+    let q = q.bind(params.gross_cents);
+    let q = q.bind(params.qualified_cents);
+    let q = q.bind(params.us_government_cents);
+    let q = q.bind(params.foreign_tax_paid_cents);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const TAX_DIVIDEND_BY_ID: &str = r"SELECT d.id, d.profile_id, d.fund, d.institution, d.gross_cents, d.qualified_cents, d.us_government_cents, d.foreign_tax_paid_cents, d.created_at, d.updated_at, p.owner_id, o.name AS owner_name
+FROM tax_dividends d
+JOIN tax_profiles p ON p.id = d.profile_id
+JOIN owners o ON o.id = p.owner_id
+WHERE d.id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct TaxDividendByIdParams {
+    pub id: i64,
+}
+pub struct TaxDividendByIdRow {
+    pub tax_dividends: TaxDividends,
+    pub owner_id: i64,
+    pub owner_name: String,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxDividendByIdRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_dividends: TaxDividends {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                fund: sqlx::Row::try_get(row, 2)?,
+                institution: sqlx::Row::try_get(row, 3)?,
+                gross_cents: sqlx::Row::try_get(row, 4)?,
+                qualified_cents: sqlx::Row::try_get(row, 5)?,
+                us_government_cents: sqlx::Row::try_get(row, 6)?,
+                foreign_tax_paid_cents: sqlx::Row::try_get(row, 7)?,
+                created_at: sqlx::Row::try_get(row, 8)?,
+                updated_at: sqlx::Row::try_get(row, 9)?,
+            },
+            owner_id: sqlx::Row::try_get(row, 10)?,
+            owner_name: sqlx::Row::try_get(row, 11)?,
+        })
+    }
+}
+pub async fn tax_dividend_by_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxDividendByIdParams,
+) -> Result<TaxDividendByIdRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxDividendByIdRow>(TAX_DIVIDEND_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_one(executor).await
+}
+pub async fn tax_dividend_by_id_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxDividendByIdParams,
+) -> Result<Option<TaxDividendByIdRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxDividendByIdRow>(TAX_DIVIDEND_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_optional(executor).await
+}
+pub const LIST_TAX_DIVIDENDS: &str = r"SELECT d.id, d.profile_id, d.fund, d.institution, d.gross_cents, d.qualified_cents, d.us_government_cents, d.foreign_tax_paid_cents, d.created_at, d.updated_at
+FROM tax_dividends d
+WHERE d.profile_id = ?1
+ORDER BY d.id";
+#[derive(Debug, Clone, Default)]
+pub struct ListTaxDividendsParams {
+    pub profile_id: i64,
+}
+pub struct ListTaxDividendsRow {
+    pub tax_dividends: TaxDividends,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListTaxDividendsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_dividends: TaxDividends {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                fund: sqlx::Row::try_get(row, 2)?,
+                institution: sqlx::Row::try_get(row, 3)?,
+                gross_cents: sqlx::Row::try_get(row, 4)?,
+                qualified_cents: sqlx::Row::try_get(row, 5)?,
+                us_government_cents: sqlx::Row::try_get(row, 6)?,
+                foreign_tax_paid_cents: sqlx::Row::try_get(row, 7)?,
+                created_at: sqlx::Row::try_get(row, 8)?,
+                updated_at: sqlx::Row::try_get(row, 9)?,
+            },
+        })
+    }
+}
+pub async fn list_tax_dividends<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ListTaxDividendsParams,
+) -> Result<Vec<ListTaxDividendsRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, ListTaxDividendsRow>(LIST_TAX_DIVIDENDS);
+    let q = q.bind(params.profile_id);
+    q.fetch_all(executor).await
+}
+pub const DELETE_TAX_DIVIDEND: &str = r"DELETE FROM tax_dividends WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteTaxDividendParams {
+    pub id: i64,
+}
+pub async fn delete_tax_dividend<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteTaxDividendParams,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(DELETE_TAX_DIVIDEND);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|result| result.rows_affected())
+}
+pub const CREATE_TAX_ITEM: &str = r"INSERT INTO tax_items (profile_id, item_group, name, amount_cents)
+VALUES (?1, ?2, ?3, ?4)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct CreateTaxItemParams<'a> {
+    pub profile_id: i64,
+    pub item_group: &'a str,
+    pub name: &'a str,
+    pub amount_cents: crate::money::Cents,
+}
+pub struct CreateTaxItemRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CreateTaxItemRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn create_tax_item<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxItemParams<'_>,
+) -> Result<CreateTaxItemRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxItemRow>(CREATE_TAX_ITEM);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.item_group);
+    let q = q.bind(params.name);
+    let q = q.bind(params.amount_cents);
+    q.fetch_one(executor).await
+}
+pub async fn create_tax_item_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxItemParams<'_>,
+) -> Result<Option<CreateTaxItemRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxItemRow>(CREATE_TAX_ITEM);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.item_group);
+    let q = q.bind(params.name);
+    let q = q.bind(params.amount_cents);
+    q.fetch_optional(executor).await
+}
+pub const UPDATE_TAX_ITEM: &str = r"UPDATE tax_items
+SET item_group = ?1,
+    name = ?2,
+    amount_cents = ?3,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?4";
+#[derive(Debug, Clone, Default)]
+pub struct UpdateTaxItemParams<'a> {
+    pub item_group: &'a str,
+    pub name: &'a str,
+    pub amount_cents: crate::money::Cents,
+    pub id: i64,
+}
+pub async fn update_tax_item<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpdateTaxItemParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UPDATE_TAX_ITEM);
+    let q = q.bind(params.item_group);
+    let q = q.bind(params.name);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const TAX_ITEM_BY_ID: &str = r"SELECT i.id, i.profile_id, i.item_group, i.name, i.amount_cents, i.created_at, i.updated_at, p.owner_id, o.name AS owner_name
+FROM tax_items i
+JOIN tax_profiles p ON p.id = i.profile_id
+JOIN owners o ON o.id = p.owner_id
+WHERE i.id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct TaxItemByIdParams {
+    pub id: i64,
+}
+pub struct TaxItemByIdRow {
+    pub tax_items: TaxItems,
+    pub owner_id: i64,
+    pub owner_name: String,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxItemByIdRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_items: TaxItems {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                item_group: sqlx::Row::try_get(row, 2)?,
+                name: sqlx::Row::try_get(row, 3)?,
+                amount_cents: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+            },
+            owner_id: sqlx::Row::try_get(row, 7)?,
+            owner_name: sqlx::Row::try_get(row, 8)?,
+        })
+    }
+}
+pub async fn tax_item_by_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxItemByIdParams,
+) -> Result<TaxItemByIdRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxItemByIdRow>(TAX_ITEM_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_one(executor).await
+}
+pub async fn tax_item_by_id_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxItemByIdParams,
+) -> Result<Option<TaxItemByIdRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxItemByIdRow>(TAX_ITEM_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_optional(executor).await
+}
+pub const LIST_TAX_ITEMS: &str = r"SELECT i.id, i.profile_id, i.item_group, i.name, i.amount_cents, i.created_at, i.updated_at
+FROM tax_items i
+WHERE i.profile_id = ?1
+ORDER BY i.id";
+#[derive(Debug, Clone, Default)]
+pub struct ListTaxItemsParams {
+    pub profile_id: i64,
+}
+pub struct ListTaxItemsRow {
+    pub tax_items: TaxItems,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListTaxItemsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_items: TaxItems {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                item_group: sqlx::Row::try_get(row, 2)?,
+                name: sqlx::Row::try_get(row, 3)?,
+                amount_cents: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+            },
+        })
+    }
+}
+pub async fn list_tax_items<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ListTaxItemsParams,
+) -> Result<Vec<ListTaxItemsRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, ListTaxItemsRow>(LIST_TAX_ITEMS);
+    let q = q.bind(params.profile_id);
+    q.fetch_all(executor).await
+}
+pub const DELETE_TAX_ITEM: &str = r"DELETE FROM tax_items WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteTaxItemParams {
+    pub id: i64,
+}
+pub async fn delete_tax_item<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteTaxItemParams,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(DELETE_TAX_ITEM);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|result| result.rows_affected())
+}
 pub const DELETE_SYNCED_TRANSACTION: &str = r"DELETE FROM transactions
 WHERE source = ?1
   AND external_id = ?2";
@@ -15207,7 +16569,7 @@ pub const TRANSACTION_RECORDS: &str = r"SELECT
   t.datetime, t.posted_datetime, t.merchant_name, t.original_name, t.logo_url,
   t.plaid_category, t.is_recurring, t.is_reviewed, t.is_hidden, t.pending,
   t.notes, t.created_at, t.updated_at,
-  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at,
+  a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name,
   cr.cat_id, cr.cat_name, cr.cat_emoji, cr.group_name, cr.group_emoji, cr.group_kind, cr.sort_order, cr.group_id, cr.group_sort_order, cr.plaid_pfc2_codes
 FROM transactions t
@@ -15389,19 +16751,21 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TransactionRecordsRow {
                 subtype: sqlx::Row::try_get(row, 30)?,
                 r#type: sqlx::Row::try_get(row, 31)?,
                 updated_at: sqlx::Row::try_get(row, 32)?,
+                opened_at: sqlx::Row::try_get(row, 33)?,
+                closed_at: sqlx::Row::try_get(row, 34)?,
             },
-            owner_name: sqlx::Row::try_get(row, 33)?,
+            owner_name: sqlx::Row::try_get(row, 35)?,
             category_rows: CategoryRows {
-                cat_id: sqlx::Row::try_get(row, 34)?,
-                cat_name: sqlx::Row::try_get(row, 35)?,
-                cat_emoji: sqlx::Row::try_get(row, 36)?,
-                group_name: sqlx::Row::try_get(row, 37)?,
-                group_emoji: sqlx::Row::try_get(row, 38)?,
-                group_kind: sqlx::Row::try_get(row, 39)?,
-                sort_order: sqlx::Row::try_get(row, 40)?,
-                group_id: sqlx::Row::try_get(row, 41)?,
-                group_sort_order: sqlx::Row::try_get(row, 42)?,
-                plaid_pfc_2_codes: sqlx::Row::try_get(row, 43)?,
+                cat_id: sqlx::Row::try_get(row, 36)?,
+                cat_name: sqlx::Row::try_get(row, 37)?,
+                cat_emoji: sqlx::Row::try_get(row, 38)?,
+                group_name: sqlx::Row::try_get(row, 39)?,
+                group_emoji: sqlx::Row::try_get(row, 40)?,
+                group_kind: sqlx::Row::try_get(row, 41)?,
+                sort_order: sqlx::Row::try_get(row, 42)?,
+                group_id: sqlx::Row::try_get(row, 43)?,
+                group_sort_order: sqlx::Row::try_get(row, 44)?,
+                plaid_pfc_2_codes: sqlx::Row::try_get(row, 45)?,
             },
         })
     }
@@ -16336,6 +17700,10 @@ pub const QUERIES: &[(&str, &str)] = &[
     ),
     ("AccountBalanceSnapshotsPage", ACCOUNT_BALANCE_SNAPSHOTS_PAGE),
     ("AccountBalanceSnapshotDayCount", ACCOUNT_BALANCE_SNAPSHOT_DAY_COUNT),
+    (
+        "DeleteAccountBalanceSnapshotByID",
+        DELETE_ACCOUNT_BALANCE_SNAPSHOT_BY_ID,
+    ),
     ("SnapshotHoldingsBySnapshotIDs", SNAPSHOT_HOLDINGS_BY_SNAPSHOT_IDS),
     ("LatestUnflaggedSnapshotHoldings", LATEST_UNFLAGGED_SNAPSHOT_HOLDINGS),
     ("InsertAssetDailyHolding", INSERT_ASSET_DAILY_HOLDING),
@@ -16366,6 +17734,10 @@ pub const QUERIES: &[(&str, &str)] = &[
     ),
     ("DeleteManualAccountByID", DELETE_MANUAL_ACCOUNT_BY_ID),
     ("HiddenAccountIDsByConnection", HIDDEN_ACCOUNT_IDS_BY_CONNECTION),
+    ("UpsertCreditCardDetails", UPSERT_CREDIT_CARD_DETAILS),
+    ("DeleteCreditCardDetails", DELETE_CREDIT_CARD_DETAILS),
+    ("CreditCardDetailsByAccountIds", CREDIT_CARD_DETAILS_BY_ACCOUNT_IDS),
+    ("RollAnnualFeeDates", ROLL_ANNUAL_FEE_DATES),
     ("UpsertAssetRow", UPSERT_ASSET_ROW),
     ("UpdateAssetAdditional", UPDATE_ASSET_ADDITIONAL),
     ("UpdateAssetPrice", UPDATE_ASSET_PRICE),
@@ -16503,6 +17875,7 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("DeletePlaidItem", DELETE_PLAID_ITEM),
     ("DeleteEVMWallet", DELETE_EVM_WALLET),
     ("DeleteConnectionByID", DELETE_CONNECTION_BY_ID),
+    ("ListCreditCards", LIST_CREDIT_CARDS),
     ("InsertEVMWallet", INSERT_EVM_WALLET),
     ("EVMWallets", EVM_WALLETS),
     ("SetEVMWalletBalanceSynced", SET_EVM_WALLET_BALANCE_SYNCED),
@@ -16609,6 +17982,27 @@ pub const QUERIES: &[(&str, &str)] = &[
         "DeleteTransactionTagsByTransactionIDs",
         DELETE_TRANSACTION_TAGS_BY_TRANSACTION_IDS,
     ),
+    ("UpsertTaxProfile", UPSERT_TAX_PROFILE),
+    ("TaxProfileByID", TAX_PROFILE_BY_ID),
+    ("TaxProfileByOwnerYear", TAX_PROFILE_BY_OWNER_YEAR),
+    ("ListTaxProfiles", LIST_TAX_PROFILES),
+    ("DeleteTaxProfile", DELETE_TAX_PROFILE),
+    ("UnpairTaxProfiles", UNPAIR_TAX_PROFILES),
+    ("CreateTaxPayStub", CREATE_TAX_PAY_STUB),
+    ("UpdateTaxPayStub", UPDATE_TAX_PAY_STUB),
+    ("TaxPayStubByID", TAX_PAY_STUB_BY_ID),
+    ("ListTaxPayStubs", LIST_TAX_PAY_STUBS),
+    ("DeleteTaxPayStub", DELETE_TAX_PAY_STUB),
+    ("CreateTaxDividend", CREATE_TAX_DIVIDEND),
+    ("UpdateTaxDividend", UPDATE_TAX_DIVIDEND),
+    ("TaxDividendByID", TAX_DIVIDEND_BY_ID),
+    ("ListTaxDividends", LIST_TAX_DIVIDENDS),
+    ("DeleteTaxDividend", DELETE_TAX_DIVIDEND),
+    ("CreateTaxItem", CREATE_TAX_ITEM),
+    ("UpdateTaxItem", UPDATE_TAX_ITEM),
+    ("TaxItemByID", TAX_ITEM_BY_ID),
+    ("ListTaxItems", LIST_TAX_ITEMS),
+    ("DeleteTaxItem", DELETE_TAX_ITEM),
     ("DeleteSyncedTransaction", DELETE_SYNCED_TRANSACTION),
     ("DeleteTransactionsByIDs", DELETE_TRANSACTIONS_BY_IDS),
     ("UpdateTransactionFieldsByIDs", UPDATE_TRANSACTION_FIELDS_BY_IDS),
@@ -16634,6 +18028,7 @@ pub const QUERIES: &[(&str, &str)] = &[
 pub async fn prepare_dynfilter_variants(conn: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
     self::prepare_latest_account_balance_snapshot_in_window(conn).await?;
     self::prepare_account_balance_snapshots_page(conn).await?;
+    self::prepare_account_balance_snapshot_day_count(conn).await?;
     self::prepare_asset_records(conn).await?;
     self::prepare_login_sessions(conn).await?;
     self::prepare_auth_code(conn).await?;
@@ -16652,4 +18047,4 @@ pub async fn prepare_dynfilter_variants(conn: &mut sqlx::SqliteConnection) -> Re
     self::prepare_list_tags(conn).await?;
     Ok(())
 }
-pub const DYNFILTER_VARIANT_COUNT: usize = 176;
+pub const DYNFILTER_VARIANT_COUNT: usize = 186;

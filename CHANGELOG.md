@@ -4,10 +4,25 @@ All notable changes to Tallyo. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
-Merged on the private main line after the 0.3.8 snapshot; ships in the next public release.
+## [0.4.0] - 2026-11-28
 
 ### Added
-- **Credit card details** (0efbffdf, e31b968a, 4b8d45c5, 1b823c0c). CREDIT accounts can record a credit limit, annual fee, annual fee date, and a business-card flag, and every account can record opened and closed dates, from the desktop account editor or the mobile account sheet. A daily job rolls past annual fee dates forward a year on open cards. API: `Account.openedAt`, `Account.closedAt`, `Account.details` (a union with `CreditCardDetails`), `creditCard` and the two dates on `UpdateAccountInput` and `CreateManualAccountInput`, and `Query.creditCardStats` (open cards, cards per institution, total credit limit, annual fees due within 60 days). MCP: a new `credit_card_stats` tool, and `list_accounts` now returns mask, institution name, dates, and card details. Migration 0005 adds the `credit_card_details` table and the two date columns.
+- **Experimental settings.** A new `experimental` configuration section holds instance-wide switches for features still in development, `taxes` and `creditCardsExtended`, all off by default. Admins toggle them at Settings › Experimental (or through `updateConfiguration`); any signed-in user can read them through `Query.experimentalConfiguration`. A switch that is off hides the feature in the web app and withholds its MCP tools; GraphQL, scopes, and stored data are unaffected. Before downgrading to a build without this section, run `DELETE FROM configurations WHERE section = 'EXPERIMENTAL';`.
+- **Taxes (experimental, off by default).** Per-owner federal + state estimate for a tax year from manually entered pay stubs, dividends, and line items (interest, other wages, capital gains, estimated payments). 2026 federal and California rate tables are compiled into the server for Single, Married Filing Jointly, Married Filing Separately, and Head of Household; California is the only supported state, its 2026 table uses the 2025 FTB figures, and head of household uses the single-filer brackets for now (noted in `StateTaxRates.note`). A married profile can name the owner it files with; a Married Filing Jointly pair gets one joint estimate over both owners' sources. The estimate caps Social Security at the wage base per person across pay stubs, applies the foreign tax credit and the California exemption credit, and adds payroll HSA contributions back to California AGI. Sources are edited inline on the desktop Taxes page; mobile is read-only. API: `Query.taxEstimate`, `Query.taxProfiles`, `Query.taxRates`, `setTaxProfile` / `deleteTaxProfile`, and create/update/delete for pay stubs, dividends and items, behind the new `read:taxes` / `write:taxes` scopes. MCP: `tax_estimate`, `list_tax_profiles`, `tax_rates`, `set_tax_profile`, the create/update tools per entry type, and `delete_tax_entry`. Migrations 0007–0009 add the `tax_profiles`, `tax_pay_stubs`, `tax_dividends`, and `tax_items` tables.
+- **Credit card details (experimental, off by default).** CREDIT accounts can record a credit limit, annual fee, annual fee date, and a business-card flag; a daily job rolls past annual fee dates forward a year on open cards. API: `Account.details` (a union with `CreditCardDetails`), `creditCard` on `UpdateAccountInput` and `CreateManualAccountInput`, and `Query.creditCardStats`. MCP: a new `credit_card_stats` tool and `creditCard` on the account tools. Migration 0005 adds the `credit_card_details` table and the two account date columns below.
+- **Opened and closed dates on accounts** (not gated), from the desktop account editor or the mobile account sheet: `Account.openedAt`, `Account.closedAt`. MCP `list_accounts` now returns mask, institution name, and the two dates.
+- **LLM categorizer health.** `Query.llmCategorizationStatus` (`read:settings`) reports whether the last categorization run succeeded. When it failed, the web app shows an amber marker on Settings and AI Integration and a warning in the LLM Categorization card. The server sends one small request to the model on startup and after each LLM settings save, so a broken endpoint is noticed before any transaction needs it.
+- **MCP snapshot tools.** `list_snapshots` (`read:wealth`), and `update_snapshot_holdings`, `delete_snapshot_holdings`, `copy_snapshot`, `delete_snapshot` (`write:wealth`; the destructive three require `confirm: true`) inspect and repair one account's snapshot for one day. Dates are household-timezone days, as in the UI.
+
+### Changed
+- Escape closes the topmost dismissible dialog everywhere in the web app.
+- Editing a past snapshot on a manual account no longer overwrites later days whose value-only holdings were given a different value.
+- An unparseable LLM response fails the run instead of being skipped, and Ollama error messages no longer include the host.
+
+### Fixed
+- Passkey registration and sign-in work again when Tallyo is served on a non-default port (for example `https://tallyo.example.com:8443`). Since 0.3.0 the server dropped the port from WebAuthn RP origins, whether derived from the issuer URL or set under Settings › Security › Passkeys, so the browser's origin never matched. Before upgrading, check that any RP origin set under Passkeys (or, when none is set, the issuer URL) names the port the browser actually uses: a wrong port was ignored until now, and after the upgrade it makes passkey registration and sign-in fail. Existing passkeys stay valid. Thanks to @vivekrathod for the fix in #11.
+- Transactions no longer stay hidden while the LLM endpoint is down. A failed categorization run releases every staged transaction with the category sync gave it; uncategorized ones land in Review. They are not re-sent to the LLM after recovery unless Reprocess is run.
+- A snapshot edit that races a sync now fails with "no snapshot for the account on that date" instead of merging its lines into the new snapshot.
 
 ## [0.3.8] - 2026-10-20
 
@@ -153,7 +168,14 @@ Parity with 0.2.x was verified against a copy of a production database, the full
 
 First public release.
 
-[Unreleased]: https://github.com/orlandoc01/tallyo/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/orlandoc01/tallyo/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/orlandoc01/tallyo/compare/v0.3.8...v0.4.0
+[0.3.8]: https://github.com/orlandoc01/tallyo/compare/v0.3.7...v0.3.8
+[0.3.7]: https://github.com/orlandoc01/tallyo/compare/v0.3.6...v0.3.7
+[0.3.6]: https://github.com/orlandoc01/tallyo/compare/v0.3.5...v0.3.6
+[0.3.5]: https://github.com/orlandoc01/tallyo/compare/v0.3.4...v0.3.5
+[0.3.4]: https://github.com/orlandoc01/tallyo/compare/v0.3.3...v0.3.4
+[0.3.3]: https://github.com/orlandoc01/tallyo/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/orlandoc01/tallyo/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/orlandoc01/tallyo/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/orlandoc01/tallyo/compare/v0.2.1...v0.3.0

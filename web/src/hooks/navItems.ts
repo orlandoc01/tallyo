@@ -1,5 +1,6 @@
-import { BarChart3, ClipboardCheck, CreditCard, Landmark, PieChart, Repeat2, Target, TrendingUp, WalletCards } from 'lucide-react'
+import { BarChart3, ClipboardCheck, CreditCard, Landmark, Percent, PieChart, Repeat2, Target, TrendingUp, WalletCards } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import type { ExperimentalFlags } from '../auth/authContextValue'
 import { currentBudgetPath } from '../utils/dates'
 
 export type NavItemId =
@@ -7,6 +8,7 @@ export type NavItemId =
   | 'net-worth'
   | 'portfolio'
   | 'cash-flow'
+  | 'taxes'
   | 'transactions'
   | 'review'
   | 'recurring'
@@ -23,6 +25,7 @@ export interface NavItemDef {
   requiresAnyWrite?: string[]
   requiresRead?: string
   feature?: 'transactions' | 'wealth'
+  experimental?: keyof ExperimentalFlags
 }
 
 export const MAX_NAVBAR_ITEMS = 4
@@ -32,6 +35,7 @@ export const ALL_NAV_ITEMS: NavItemDef[] = [
   { id: 'portfolio', to: '/portfolio', label: 'Portfolio', icon: PieChart, requiresRead: 'portfolio', feature: 'wealth' },
   { id: 'expenses', to: '/expenses/breakdown', label: 'Expenses', icon: BarChart3, requiresRead: 'spending', feature: 'transactions' },
   { id: 'cash-flow', to: '/cash-flow', label: 'Cash Flow', icon: WalletCards, requiresRead: 'cashflow', feature: 'transactions' },
+  { id: 'taxes', to: '/taxes', label: 'Taxes', icon: Percent, requiresRead: 'taxes', experimental: 'taxes' },
   { id: 'budgets', to: currentBudgetPath(), label: 'Budget', icon: Target, requiresRead: 'budgets', feature: 'transactions' },
   { id: 'transactions', to: '/transactions', label: 'Transactions', icon: CreditCard, requiresRead: 'transactions', feature: 'transactions' },
   { id: 'review', to: '/review/transactions', label: 'Review', icon: ClipboardCheck, requiresAnyWrite: ['transactions', 'accounts', 'wealth', 'assets'] },
@@ -39,7 +43,12 @@ export const ALL_NAV_ITEMS: NavItemDef[] = [
   { id: 'accounts', to: '/accounts', label: 'Accounts', icon: Landmark, requiresRead: 'accounts' },
 ]
 
-export function navItemVisible(item: NavItemDef, disableTransactionTracking: boolean, disableWealthTracking: boolean) {
+export function navItemExperimentOn(item: NavItemDef, experimental: ExperimentalFlags | null) {
+  return !item.experimental || (experimental?.[item.experimental] ?? false)
+}
+
+export function navItemVisible(item: NavItemDef, disableTransactionTracking: boolean, disableWealthTracking: boolean, experimental: ExperimentalFlags | null) {
+  if (!navItemExperimentOn(item, experimental)) return false
   if (item.feature === 'transactions' && disableTransactionTracking) return false
   if (item.feature === 'wealth' && disableWealthTracking) return false
   return true

@@ -37,7 +37,7 @@ describe('Expenses filter create-rule flows', () => {
     const createRule = createRuleResponse()
     renderWithProviders(
       <ExpensesFilterPanel accounts={accounts} categoryGroups={categoryGroups} clearable dateFiltered filter={filter} now={now} onChange={vi.fn()} onClear={vi.fn()} onRuleCreated={onRuleCreated} owners={owners} showDate />,
-      { auth: {}, withGraphql: true },
+      { withGraphql: true },
     )
 
     await user.click(screen.getByRole('button', { name: 'Create rule from filters' }))
@@ -53,7 +53,7 @@ describe('Expenses filter create-rule flows', () => {
     const createRule = createRuleResponse()
     renderWithProviders(
       <ExpensesMobileFilters filter={filter} isDateFiltered={() => true} now={now} onApply={vi.fn()} onClear={vi.fn()} onClose={vi.fn()} onRuleCreated={onRuleCreated} showDate />,
-      { auth: {}, withGraphql: true },
+      { withGraphql: true },
     )
 
     await user.click(screen.getByRole('button', { name: 'Create rule' }))
@@ -66,7 +66,7 @@ describe('Expenses filter create-rule flows', () => {
   it('omits the Date section from the mobile sheet on Comparison', () => {
     renderWithProviders(
       <ExpensesMobileFilters filter={filter} isDateFiltered={() => false} now={now} onApply={vi.fn()} onClear={vi.fn()} onClose={vi.fn()} onRuleCreated={vi.fn()} showDate={false} />,
-      { auth: {}, withGraphql: true },
+      { withGraphql: true },
     )
 
     expect(screen.queryByRole('button', { name: /^Date/ })).not.toBeInTheDocument()

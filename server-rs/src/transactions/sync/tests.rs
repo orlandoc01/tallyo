@@ -29,6 +29,7 @@ use crate::{
         plaid_mock,
         simplefin_mock::{self, access_url},
         store::{create_owner, linked_account, plaid_item, seed_plaid_item},
+        wait_for,
     },
     transactions::{
         llm::OllamaCategorizer,
@@ -708,16 +709,15 @@ async fn categorizes_staged_transactions_with_ollama() -> Result<()> {
             OllamaCategorizer::new(&pool, server.uri(), "model", GenerationOptions::default()).await?,
         ))
         .await?;
-    for _ in 0..50 {
-        let categorized = sqlx::query_scalar::<_, bool>("SELECT is_reviewed FROM transactions WHERE id = ?")
-            .bind(transaction_id)
-            .fetch_one(&pool)
-            .await?;
-        if categorized {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_for("the staged transaction to be categorized", async || {
+        Ok(
+            sqlx::query_scalar::<_, bool>("SELECT is_reviewed FROM transactions WHERE id = ?")
+                .bind(transaction_id)
+                .fetch_one(&pool)
+                .await?,
+        )
+    })
+    .await?;
     cancel.cancel();
     worker.await?;
 

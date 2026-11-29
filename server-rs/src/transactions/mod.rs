@@ -13,9 +13,9 @@ pub use reports::{
     CategorySpendingPeriod, SpendingAggregatePeriod, SpendingByCategoryReport,
 };
 pub use sync::{
-    AccountDraft, ItemCounts, ItemReport, ItemSyncResult, LlmSettings, Persister, PlaidSync, RecurringChargeDraft,
-    RemovedTransaction, SimpleFinSync, SyncAdapter, SyncBatchApi, SyncBatchLog, SyncReport, SyncResult,
-    SyncedTransaction, Syncer,
+    AccountDraft, ItemCounts, ItemReport, ItemSyncResult, LlmHealth, LlmHealthSnapshot, LlmSettings, Persister,
+    PlaidSync, RecurringChargeDraft, RemovedTransaction, SimpleFinSync, SyncAdapter, SyncBatchApi, SyncBatchLog,
+    SyncReport, SyncResult, SyncedTransaction, Syncer,
 };
 pub use types::{
     Category, CategoryGroup, ExportTransaction, ImportResult, ImportRow, ImportRowError, PageInfo, RecurringCharge,

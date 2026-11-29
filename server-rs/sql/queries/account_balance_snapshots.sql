@@ -31,7 +31,7 @@ SELECT CAST(EXISTS(
 ) AS INTEGER) AS has_flagged_snapshot;
 
 -- Used by internal/wealth's balance-review approval flow and manual snapshot editor to restore the provider-reported balance and clear the flag.
--- name: UpdateSnapshotBalanceAndUnflag :exec
+-- name: UpdateSnapshotBalanceAndUnflag :execrows
 UPDATE account_balance_daily_snapshots
 SET balance_usd_cents = @balance_usd_cents,
     flagged = 0,
@@ -93,22 +93,32 @@ WHERE s.account_id IN (sqlc.slice('account_ids'))
     WHERE s2.account_id = s.account_id
   );
 
--- Used by GraphQL query accountSnapshots (wealth.graphql) via internal/wealth's snapshot editor for cursor-paginated snapshot history.
+-- Used by GraphQL query accountSnapshots (wealth.graphql) and the MCP list_snapshots tool via internal/wealth's snapshot editor for cursor-paginated snapshot history, optionally scoped to a sync-time window.
 -- name: AccountBalanceSnapshotsPage :many
 SELECT s.id, s.account_id, s.source, s.date, s.synced_at, s.balance_usd_cents, s.flagged, a.type AS account_type
 FROM account_balance_daily_snapshots s
 JOIN accounts a ON a.id = s.account_id
 WHERE
   s.date < @after_date -- :if @after_date
+  AND s.synced_at >= @start_time -- :if @start_time
+  AND s.synced_at < @end_time -- :if @end_time
   AND s.account_id = @account_id
 ORDER BY s.date DESC
 LIMIT @row_limit;
 
--- Used by GraphQL query accountSnapshots (wealth.graphql) to compute the total day count for pagination.
+-- Used by GraphQL query accountSnapshots (wealth.graphql) and the MCP list_snapshots tool to compute the total day count for pagination, and by snapshot deletion to keep an account's last snapshot.
 -- name: AccountBalanceSnapshotDayCount :one
 SELECT CAST(COUNT(*) AS INTEGER) AS count
 FROM account_balance_daily_snapshots
-WHERE account_id = @account_id;
+WHERE
+  synced_at >= @start_time -- :if @start_time
+  AND synced_at < @end_time -- :if @end_time
+  AND account_id = @account_id;
+
+-- Used by the MCP delete_snapshot tool via internal/wealth's snapshot editor; holdings and provider state go with the row (ON DELETE CASCADE).
+-- name: DeleteAccountBalanceSnapshotByID :execrows
+DELETE FROM account_balance_daily_snapshots
+WHERE id = @id;
 
 -- Used by internal/wealth to load holdings for one or more snapshots, including the AccountSnapshot.holdings GraphQL field's dataloader.
 -- name: SnapshotHoldingsBySnapshotIDs :many

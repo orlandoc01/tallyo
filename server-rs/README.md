@@ -86,6 +86,8 @@ server-rs/
     │   ├── adapters/       #   Plaid, SimpleFIN, DeBank, manual, real estate sync adapters
     │   └── balancesync/    #   scheduled balance snapshot loop
     ├── budgets/            # budget CRUD + reports
+    ├── credit_cards/       # per-owner credit card statistics over CREDIT accounts
+    ├── taxes/              # per-owner tax estimate: rate tables, calculator, manual sources
     ├── portfolio/          # analysis reports (composition/Morningstar/sectors)
     ├── admin/              # user management, Plaid credentials, runtime configuration
     ├── mcpserver/          # MCP tool registrations, delegates to graph::Resolver
@@ -108,6 +110,7 @@ Table groups at a glance:
 | Accounts & connections | `accounts`, `owners`, `plaid_credentials`, `plaid_items`, `simplefin_*`, EVM wallet tables |
 | Wealth & portfolio | `assets`, holdings, balance/valuation snapshots, `analysis_reports` |
 | Budgets | budgets + monthly report data |
+| Taxes | `tax_profiles`, `tax_pay_stubs`, `tax_dividends`, `tax_items` |
 | Auth & config | `users`, `login_sessions`, `oauth_clients`, `oauth_refresh_tokens`, `signing_keys`, `configurations` |
 
 [Full Production Schema](./src/database/schema_snapshot.sql)
@@ -216,7 +219,7 @@ Both binaries read the same settings: `DB_PATH` (default `/data/tallyo.db`), `DB
 
 ## Configuration
 
-Env vars cover only what's needed before the database opens: `DB_PATH`, `DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY_FILE`, `PORT`, `SYNC_OFF`, `MASTER_PASSWORD`, `DISABLE_ALL_AUTH`, and `CONFIG_FILE_PATH` (a YAML file carrying the same keys in snake_case; see the [root README](../README.md#environment-variables)). Everything else is runtime configuration in the `configurations` table, edited through the setup wizard, **Settings → Configuration** / **Settings → AI Integration**, or the `updateConfiguration` mutation. Every section applies live — no restart for any of them:
+Env vars cover only what's needed before the database opens: `DB_PATH`, `DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY_FILE`, `PORT`, `SYNC_OFF`, `MASTER_PASSWORD`, `DISABLE_ALL_AUTH`, and `CONFIG_FILE_PATH` (a YAML file carrying the same keys in snake_case; see the [root README](../README.md#environment-variables)). Everything else is runtime configuration in the `configurations` table, edited through the setup wizard, **Settings → Configuration** / **Settings → AI Integration** / **Settings → Experimental**, or the `updateConfiguration` mutation. Every section applies live — no restart for any of them:
 
 | Section | Settings |
 |---------|----------|
@@ -227,6 +230,7 @@ Env vars cover only what's needed before the database opens: `DB_PATH`, `DB_ENCR
 | `security` | Trusted proxy CIDRs |
 | `general` | Disable transaction tracking (hide transaction UI and skip background transaction + recurring sync polling), disable wealth tracking (hide wealth UI and skip background wealth adapter + portfolio polling) |
 | `locale` | Timezone |
+| `experimental` | Instance-wide switches for features in development, all off by default: `taxes` (tax projections) and `creditCardsExtended` (credit card details). Off hides the feature in the web app and withholds its MCP surface: the tax tools and `credit_card_stats` are absent from `tools/list` and a direct call fails as an unknown tool, and `list_accounts`, `update_account` and `create_manual_account` drop `creditCard` from their descriptions, input schemas and output and reject it as input. A switch is not an access control: GraphQL, scopes, stored data and the annual-fee roll-forward job are unaffected. Any signed-in user reads the switches through `Query.experimentalConfiguration` (`read:owners`) |
 
 ## Authentication
 

@@ -201,6 +201,104 @@ describe('AccountDetailSheet', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 
+  it('shows card rows and meta only for CREDIT accounts', () => {
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const { unmount } = render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: Providers })
+
+    const sheet = screen.getByRole('dialog', { name: 'Account' })
+    expect(within(sheet).getByText('Limit').nextSibling).toHaveTextContent('$15,000.00')
+    expect(within(sheet).getByText('Opened').nextSibling).toHaveTextContent('Feb 14, 2022')
+    expect(screen.getByRole('button', { name: /^opened on/i })).toHaveTextContent('2022-02-14')
+    expect(screen.getByRole('button', { name: /^credit limit/i })).toHaveTextContent('15000')
+    expect(screen.getByRole('button', { name: /^annual fee date/i })).toHaveTextContent('2027-02-14')
+    expect(screen.getByRole('switch', { name: 'Business card' })).toHaveAttribute('aria-checked', 'false')
+    unmount()
+
+    render(<AccountDetailModal account={accounts[0]} onClose={vi.fn()} />, { wrapper: Providers })
+    expect(screen.getByRole('button', { name: /^opened on/i })).toHaveTextContent('Add date')
+    expect(screen.queryByRole('button', { name: /^credit limit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Business card' })).not.toBeInTheDocument()
+  })
+
+  it('hides card rows and meta while the card details experiment is off', () => {
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    render(
+      <TestProviders auth={{ experimental: { taxes: true, creditCardsExtended: false } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+        <AccountDetailModal account={card} onClose={vi.fn()} />
+      </TestProviders>,
+    )
+
+    const sheet = screen.getByRole('dialog', { name: 'Account' })
+    expect(within(sheet).getByText('Opened').nextSibling).toHaveTextContent('Feb 14, 2022')
+    expect(within(sheet).queryByText('Limit')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^credit limit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Business card' })).not.toBeInTheDocument()
+  })
+
+  it('saves the full card object when the limit changes', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: Providers })
+
+    const limit = screen.getByRole('button', { name: /^credit limit/i })
+    await user.click(limit)
+    const input = screen.getByRole('spinbutton', { name: 'Credit limit' })
+    await user.clear(input)
+    await user.type(input, '20000')
+    expect(within(limit).getByText('20000')).toHaveClass('text-accent')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-4',
+      creditCard: { creditLimit: 20000, annualFee: 95, annualFeeDate: '2027-02-14', isBusiness: false },
+    }))
+  })
+
+  it('sends the Business toggle inside the full card object', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: Providers })
+
+    await user.click(screen.getByRole('switch', { name: 'Business card' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-4',
+      creditCard: { creditLimit: 15000, annualFee: 95, annualFeeDate: '2027-02-14', isBusiness: true },
+    }))
+  })
+
+  it('shows Business card as a static row without write access', () => {
+    vi.mocked(usePermissions).mockReturnValue({ canRead: () => true, canWrite: () => false, hasScope: () => true })
+    const card = accounts.find((item) => item.id === 'acct-8')!
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: Providers })
+
+    expect(screen.queryByRole('switch', { name: 'Business card' })).not.toBeInTheDocument()
+    expect(screen.getByText('Business card').nextSibling).toHaveTextContent('Yes')
+  })
+
+  it('sends the Opened date row and keeps Save disabled when it is emptied', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: Providers })
+
+    const opened = screen.getByRole('button', { name: /^opened on/i })
+    await user.click(opened)
+    const input = screen.getByLabelText('Opened on')
+    await user.clear(input)
+    expect(opened).toHaveTextContent('Add date')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+
+    await user.type(input, '2022-03-01')
+    expect(within(opened).getByText('2022-03-01')).toHaveClass('text-accent')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({ id: 'acct-4', openedAt: '2022-03-01' }))
+  })
+
   it('renders static rows and a Done button without write access', async () => {
     vi.mocked(usePermissions).mockReturnValue({ canRead: () => true, canWrite: () => false, hasScope: () => true })
     const user = userEvent.setup()

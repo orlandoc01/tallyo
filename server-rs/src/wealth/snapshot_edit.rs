@@ -61,7 +61,7 @@ pub(super) async fn propagated_manual_snapshot_edits(
     pool: &SqlitePool,
     edited_row: &SnapshotRow,
     previous_holdings: &[SnapshotHolding],
-    edited_holdings: &[SnapshotEditHolding],
+    edit: &SnapshotEdit,
 ) -> Result<Vec<SnapshotEdit>> {
     let newer = store::newer_snapshots_for_account(pool, edited_row.account_id, &edited_row.date).await?;
     if newer.is_empty() {
@@ -69,7 +69,6 @@ pub(super) async fn propagated_manual_snapshot_edits(
     }
     let ids = newer.iter().map(|row| row.id).collect::<Vec<_>>();
     let holdings = store::snapshot_holdings_by_snapshot_ids(pool, &ids).await?;
-    let edited_balance = super::snapshot_editor::snapshot_edit_balance_usd(edited_holdings);
     let mut edits = Vec::new();
     for row in newer {
         let newer_holdings = holdings.get(&row.id).map(Vec::as_slice).unwrap_or_default();
@@ -81,9 +80,9 @@ pub(super) async fn propagated_manual_snapshot_edits(
         ) {
             break;
         }
-        let holdings = propagate_holdings_with_stored_prices(edited_holdings, newer_holdings);
+        let holdings = propagate_holdings_with_stored_prices(&edit.holdings, newer_holdings);
         let balance_usd = if holdings.is_empty() {
-            edited_balance
+            edit.balance_usd
         } else {
             super::snapshot_editor::snapshot_edit_balance_usd(&holdings)
         };
@@ -116,7 +115,10 @@ fn is_pure_carry_forward(
             previous
                 .iter()
                 .find(|previous| previous.asset.id == holding.asset.id)
-                .is_some_and(|previous| previous.quantity == holding.quantity)
+                .is_some_and(|previous| {
+                    previous.quantity == holding.quantity
+                        && (holding.quantity.is_some() || previous.value_usd == holding.value_usd)
+                })
         })
 }
 
@@ -153,7 +155,7 @@ mod tests {
         ids::{GlobalId, GlobalIdType},
         money::Cents,
         schema::{AssetClassifier, AssetType, ConnectivityStatus, SnapshotHoldingInput},
-        wealth::{Asset, SnapshotEditHolding, SnapshotHolding, SnapshotRow},
+        wealth::{Asset, SnapshotEdit, SnapshotEditHolding, SnapshotHolding, SnapshotRow},
     };
 
     use super::{
@@ -199,6 +201,16 @@ mod tests {
             &[holding(1, None)],
             Cents(1),
             &[holding(1, Some(1.0))],
+            Cents(1)
+        ));
+        let revalued = SnapshotHolding {
+            value_usd: Cents(25_000),
+            ..holding(1, None)
+        };
+        assert!(!is_pure_carry_forward(
+            &[holding(1, None)],
+            Cents(1),
+            &[revalued],
             Cents(1)
         ));
     }
@@ -312,14 +324,20 @@ mod tests {
                 counts_toward_value: true,
                 manual: true,
             }],
-            &[SnapshotEditHolding {
-                asset_id: 2,
-                quantity: Some(2.0),
-                price: Some(60.0),
-                value_usd: Cents(12_000),
-                counts_toward_value: true,
-                manual: true,
-            }],
+            &SnapshotEdit {
+                id: 20,
+                account_id: 2,
+                date: "2026-01-01".to_owned(),
+                balance_usd: Cents(12_000),
+                holdings: vec![SnapshotEditHolding {
+                    asset_id: 2,
+                    quantity: Some(2.0),
+                    price: Some(60.0),
+                    value_usd: Cents(12_000),
+                    counts_toward_value: true,
+                    manual: true,
+                }],
+            },
         )
         .await?;
 

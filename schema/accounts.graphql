@@ -55,6 +55,10 @@ type Account implements Node {
   notes: String
   closed: Boolean!
   hidden: Boolean!
+  """Date the account was opened, if known. Set manually; providers do not supply it."""
+  openedAt: Date
+  """Date the account was closed, if known. Informational; does not drive `closed`."""
+  closedAt: Date
   """True when the provider could not infer the account type and defaulted it.
   Cleared when a user sets or confirms the type via updateAccount."""
   needsReview: Boolean!
@@ -63,11 +67,27 @@ type Account implements Node {
   """True when the account type is managed by its backing link and cannot be edited directly."""
   typeLocked: Boolean!
   lastSyncedAt: DateTime
+  """Type-specific details. Currently only CREDIT accounts carry any; null otherwise."""
+  details: AccountDetails
+    @requiresScope(scope: "read:accounts")
   createdAt: DateTime!
   updatedAt: DateTime!
 }
 
 type AccountList { items: [Account!]! }
+
+"""Per-type account details. One member per account type that has any."""
+union AccountDetails = CreditCardDetails
+
+"""Card metadata for CREDIT accounts."""
+type CreditCardDetails {
+  creditLimit: Money
+  annualFee: Money
+  """Next annual fee date. Rolled forward one year by a daily job once it passes, while the card is open."""
+  annualFeeDate: Date
+  """Business cards do not count toward Chase 5/24."""
+  isBusiness: Boolean!
+}
 
 # -----------------------------------------------------------------------------
 # Plaid / Connection Types
@@ -225,6 +245,14 @@ input CreateOwnerInput { name: String! }
 
 # Account
 
+"""Replaces the account's card details as a whole. Omitted fields become null."""
+input CreditCardDetailsInput {
+  creditLimit: Money
+  annualFee: Money
+  annualFeeDate: Date
+  isBusiness: Boolean = false
+}
+
 input CreateManualAccountInput {
   """The Connection (provider) this account is grouped under. Null for truly manual accounts."""
   connectionId: ID
@@ -234,6 +262,10 @@ input CreateManualAccountInput {
   notes: String
   closed: Boolean
   hidden: Boolean
+  openedAt: Date
+  closedAt: Date
+  """Only valid when type is CREDIT."""
+  creditCard: CreditCardDetailsInput
 }
 type CreateManualAccountPayload { account: Account! }
 
@@ -247,6 +279,12 @@ input UpdateAccountInput {
   notes: String
   closed: Boolean
   hidden: Boolean
+  """Omitted or null leaves the stored date unchanged; it cannot be cleared."""
+  openedAt: Date
+  """Omitted or null leaves the stored date unchanged; it cannot be cleared."""
+  closedAt: Date
+  """Only valid when the account type is CREDIT."""
+  creditCard: CreditCardDetailsInput
 }
 type UpdateAccountPayload { account: Account! }
 

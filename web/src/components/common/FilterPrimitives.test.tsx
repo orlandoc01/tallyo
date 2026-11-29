@@ -12,6 +12,34 @@ import { MobileFilterFooter } from './MobileFilterFooter'
 import { TickerChip } from './Tag'
 
 describe('FilterDropdown', () => {
+  it('returns focus to the trigger without scrolling only when focus was inside the dropdown', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <button type="button">Outside</button>
+        <FilterDropdown active={false} label="Owner">
+          {(close) => <FilterPresetRow label="Alex" onSelect={close} selected={false} />}
+        </FilterDropdown>
+      </>,
+    )
+    const chip = screen.getByRole('button', { name: 'Owner' })
+    const focus = vi.spyOn(chip, 'focus')
+    await user.click(chip)
+    focus.mockClear()
+    await user.click(screen.getByRole('radio', { name: 'Alex' }))
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(chip).toHaveFocus()
+
+    await user.click(chip)
+    screen.getByRole('button', { name: 'Outside' }).focus()
+    focus.mockClear()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('radio', { name: 'Alex' })).not.toBeInTheDocument()
+    expect(focus).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Outside' })).toHaveFocus()
+  })
+
+
   it('opens, toggles options and closes on outside click or Escape', async () => {
     const user = userEvent.setup()
     const onToggle = vi.fn()

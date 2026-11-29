@@ -92,6 +92,7 @@ pub(crate) async fn list_models(base_url: &str) -> Result<Vec<String>> {
         .get(format!("{}/api/tags", base_url.trim_end_matches('/')))
         .send()
         .await
+        .map_err(reqwest::Error::without_url)
         .context("ollama http")?;
     let body = read_ok(response).await?;
     Ok(serde_json::from_str::<TagsResponse>(&body)
@@ -142,6 +143,7 @@ impl OllamaClient {
             })
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("ollama http")?;
         let body = read_ok(response).await?;
         Ok(serde_json::from_str::<GenerateResponse>(&body)
@@ -279,9 +281,9 @@ mod tests {
             list_models("ollama:11434").await.unwrap_err().to_string(),
             "invalid ollama url \"ollama:11434\": must be an absolute http(s) URL without query or fragment"
         );
-        let unreachable = format!("{:#}", list_models("http://127.0.0.1:1").await.unwrap_err());
+        let unreachable = format!("{:#}", list_models("http://user:pass@127.0.0.1:1").await.unwrap_err());
         assert!(unreachable.starts_with("ollama http: "), "{unreachable}");
-        assert!(unreachable.contains("127.0.0.1:1"), "{unreachable}");
+        assert!(!unreachable.contains("pass"), "{unreachable}");
 
         let malformed = MockServer::start().await;
         Mock::given(method("GET"))
@@ -293,6 +295,14 @@ mod tests {
             list_models(&malformed.uri()).await.unwrap_err().to_string(),
             "decode Ollama tags response"
         );
+    }
+
+    #[tokio::test]
+    async fn generate_errors_do_not_carry_the_request_url() {
+        let client = OllamaClient::new("http://user:pass@127.0.0.1:1", "qwen", GenerationOptions::default()).unwrap();
+        let error = format!("{:#}", client.generate("", "", &json!({})).await.unwrap_err());
+        assert!(error.starts_with("ollama http: "), "{error}");
+        assert!(!error.contains("pass"), "{error}");
     }
 
     #[test]

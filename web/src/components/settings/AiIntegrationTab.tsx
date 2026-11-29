@@ -1,5 +1,7 @@
+import { useLlmHealth } from '../../hooks/useLlmHealth'
 import type { Configuration } from '../../types/graphql'
 import { EmptyState } from '../common/EmptyState'
+import { FormWarning } from '../common/FormControls'
 import { ConfigCard, ConfigStatus, NumberInput, pickDirtyFields, TextInput, ToggleInput } from './ConfigFormControls'
 import { numberInRange, splitCSV } from './configParsing'
 import { OllamaConnectionTest } from './OllamaConnectionTest'
@@ -49,6 +51,7 @@ const llmFields: FieldKey[] = ['llmEnabled', 'ollamaUrl', 'ollamaModel', 'ollama
 
 export function AiIntegrationTab() {
   const { canReadSettings, canWriteSettings, configuration, dirtyFields, error, fetching, mutationResult, save, setState, state } = useConfigurationForm(makeFormState)
+  const { hasIssue } = useLlmHealth()
 
   if (!canReadSettings) {
     return <EmptyState title="Settings access required" description="Your account cannot view server configuration." />
@@ -72,6 +75,7 @@ export function AiIntegrationTab() {
             disabled={!canWriteSettings || mutationResult.fetching || !rangesValid || !budgetValid}
             enabled={{ label: 'Enabled', checked: state.llmEnabled, dirty: sectionDirtyFields.llm.has('llmEnabled'), onChange: (llmEnabled) => setState((s) => ({ ...s, llmEnabled })) }}
             title="LLM Categorization"
+            variant={hasIssue ? 'warning' : undefined}
             onSubmit={() => void save({
               llmCategorization: {
                 enabled: state.llmEnabled,
@@ -88,6 +92,7 @@ export function AiIntegrationTab() {
               },
             })}
           >
+            {hasIssue ? <FormWarning variant="amber">LLM connection is experiencing issues. Please fix or disable.</FormWarning> : null}
             <TextInput disabled={!state.llmEnabled} dirty={sectionDirtyFields.llm.has('ollamaUrl')} label="Ollama URL" value={state.ollamaUrl} onChange={(ollamaUrl) => setState((s) => ({ ...s, ollamaUrl }))} />
             <OllamaConnectionTest disabled={!state.llmEnabled || !canWriteSettings} model={state.ollamaModel} url={state.ollamaUrl} />
             <TextInput disabled={!state.llmEnabled} dirty={sectionDirtyFields.llm.has('ollamaModel')} label="Ollama model" value={state.ollamaModel} onChange={(ollamaModel) => setState((s) => ({ ...s, ollamaModel }))} />

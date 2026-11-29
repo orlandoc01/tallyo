@@ -55,8 +55,8 @@ pub(super) fn period_for(datetime: DateTime<Utc>, granularity: Granularity, time
     };
     Period {
         label,
-        start: Date::new(start.format("%F").to_string()).expect("valid date"),
-        end: Date::new(end.format("%F").to_string()).expect("valid date"),
+        start: Date::from(start.date_naive()),
+        end: Date::from(end.date_naive()),
     }
 }
 

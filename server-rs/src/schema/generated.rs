@@ -326,6 +326,41 @@ pub enum ConnectivityStatus {
     strum_macros::EnumString,
     strum_macros::EnumIter,
 )]
+#[graphql(name = "FilingStatus")]
+pub enum FilingStatus {
+    #[graphql(name = "SINGLE")]
+    #[serde(rename = "SINGLE")]
+    #[strum(serialize = "SINGLE")]
+    Single,
+    #[graphql(name = "MARRIED_FILING_JOINTLY")]
+    #[serde(rename = "MARRIED_FILING_JOINTLY")]
+    #[strum(serialize = "MARRIED_FILING_JOINTLY")]
+    MarriedFilingJointly,
+    #[graphql(name = "MARRIED_FILING_SEPARATELY")]
+    #[serde(rename = "MARRIED_FILING_SEPARATELY")]
+    #[strum(serialize = "MARRIED_FILING_SEPARATELY")]
+    MarriedFilingSeparately,
+    #[graphql(name = "HEAD_OF_HOUSEHOLD")]
+    #[serde(rename = "HEAD_OF_HOUSEHOLD")]
+    #[strum(serialize = "HEAD_OF_HOUSEHOLD")]
+    HeadOfHousehold,
+}
+
+#[derive(
+    async_graphql::Enum,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    strum_macros::Display,
+    strum_macros::EnumString,
+    strum_macros::EnumIter,
+)]
 #[graphql(name = "Granularity")]
 pub enum Granularity {
     #[graphql(name = "DAILY")]
@@ -657,6 +692,50 @@ pub enum SortDirection {
     #[serde(rename = "DESC")]
     #[strum(serialize = "DESC")]
     Desc,
+}
+
+/// Manual line-item buckets. Gains are entered net; negative = loss.
+#[derive(
+    async_graphql::Enum,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    strum_macros::Display,
+    strum_macros::EnumString,
+    strum_macros::EnumIter,
+)]
+#[graphql(name = "TaxItemGroup")]
+pub enum TaxItemGroup {
+    #[graphql(name = "INTEREST")]
+    #[serde(rename = "INTEREST")]
+    #[strum(serialize = "INTEREST")]
+    Interest,
+    #[graphql(name = "OTHER_WAGES")]
+    #[serde(rename = "OTHER_WAGES")]
+    #[strum(serialize = "OTHER_WAGES")]
+    OtherWages,
+    #[graphql(name = "SHORT_TERM_CAPITAL_GAIN")]
+    #[serde(rename = "SHORT_TERM_CAPITAL_GAIN")]
+    #[strum(serialize = "SHORT_TERM_CAPITAL_GAIN")]
+    ShortTermCapitalGain,
+    #[graphql(name = "LONG_TERM_CAPITAL_GAIN")]
+    #[serde(rename = "LONG_TERM_CAPITAL_GAIN")]
+    #[strum(serialize = "LONG_TERM_CAPITAL_GAIN")]
+    LongTermCapitalGain,
+    #[graphql(name = "FEDERAL_ESTIMATED_PAYMENT")]
+    #[serde(rename = "FEDERAL_ESTIMATED_PAYMENT")]
+    #[strum(serialize = "FEDERAL_ESTIMATED_PAYMENT")]
+    FederalEstimatedPayment,
+    #[graphql(name = "STATE_ESTIMATED_PAYMENT")]
+    #[serde(rename = "STATE_ESTIMATED_PAYMENT")]
+    #[strum(serialize = "STATE_ESTIMATED_PAYMENT")]
+    StateEstimatedPayment,
 }
 
 #[derive(
@@ -1013,6 +1092,16 @@ pub struct CreateManualAccountInput {
     #[graphql(name = "hidden")]
     #[serde(rename = "hidden")]
     pub hidden: Option<bool>,
+    #[graphql(name = "openedAt")]
+    #[serde(rename = "openedAt")]
+    pub opened_at: Option<crate::ids::Date>,
+    #[graphql(name = "closedAt")]
+    #[serde(rename = "closedAt")]
+    pub closed_at: Option<crate::ids::Date>,
+    /// Only valid when type is CREDIT.
+    #[graphql(name = "creditCard")]
+    #[serde(rename = "creditCard")]
+    pub credit_card: Option<CreditCardDetailsInput>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1115,6 +1204,118 @@ pub struct CreateTagInput {
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxDividendInput")]
+#[serde(deny_unknown_fields)]
+pub struct CreateTaxDividendInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "fund")]
+    #[serde(rename = "fund")]
+    pub fund: String,
+    #[graphql(name = "institution")]
+    #[serde(rename = "institution")]
+    pub institution: Option<String>,
+    #[graphql(name = "gross")]
+    #[serde(rename = "gross")]
+    pub gross: crate::money::Cents,
+    /// Must not exceed gross.
+    #[graphql(name = "qualified")]
+    #[serde(rename = "qualified")]
+    pub qualified: crate::money::Cents,
+    /// Default 0. Must not exceed gross.
+    #[graphql(name = "usGovernment")]
+    #[serde(rename = "usGovernment")]
+    pub us_government: Option<crate::money::Cents>,
+    /// Default 0.
+    #[graphql(name = "foreignTaxPaid")]
+    #[serde(rename = "foreignTaxPaid")]
+    pub foreign_tax_paid: Option<crate::money::Cents>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxItemInput")]
+#[serde(deny_unknown_fields)]
+pub struct CreateTaxItemInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "group")]
+    #[serde(rename = "group")]
+    pub group: TaxItemGroup,
+    #[graphql(name = "name")]
+    #[serde(rename = "name")]
+    pub name: String,
+    #[graphql(name = "amount")]
+    #[serde(rename = "amount")]
+    pub amount: crate::money::Cents,
+}
+
+/// Omitted federal withholdings are derived from the federal table for the
+/// profile's year and filing status (error when none exists); omitted sdiWithheld
+/// is derived from the state table, or 0 when the state has none.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxPayStubInput")]
+#[serde(deny_unknown_fields)]
+pub struct CreateTaxPayStubInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "employer")]
+    #[serde(rename = "employer")]
+    pub employer: String,
+    #[graphql(name = "medicareWages")]
+    #[serde(rename = "medicareWages")]
+    pub medicare_wages: crate::money::Cents,
+    #[graphql(name = "federalWithheld")]
+    #[serde(rename = "federalWithheld")]
+    pub federal_withheld: crate::money::Cents,
+    #[graphql(name = "stateWithheld")]
+    #[serde(rename = "stateWithheld")]
+    pub state_withheld: crate::money::Cents,
+    /// Default 0.
+    #[graphql(name = "k401Deferrals")]
+    #[serde(rename = "k401Deferrals")]
+    pub k401_deferrals: Option<crate::money::Cents>,
+    /// Default 0.
+    #[graphql(name = "otherPreTax")]
+    #[serde(rename = "otherPreTax")]
+    pub other_pre_tax: Option<crate::money::Cents>,
+    /// Default 0.
+    #[graphql(name = "hsaContributions")]
+    #[serde(rename = "hsaContributions")]
+    pub hsa_contributions: Option<crate::money::Cents>,
+    /// Default: medicareWages.
+    #[graphql(name = "socialSecurityWages")]
+    #[serde(rename = "socialSecurityWages")]
+    pub social_security_wages: Option<crate::money::Cents>,
+    /// Default: socialSecurityWages (capped at the wage base) × the Social Security rate.
+    #[graphql(name = "socialSecurityWithheld")]
+    #[serde(rename = "socialSecurityWithheld")]
+    pub social_security_withheld: Option<crate::money::Cents>,
+    /// Default: medicareWages × the Medicare rate.
+    #[graphql(name = "medicareWithheld")]
+    #[serde(rename = "medicareWithheld")]
+    pub medicare_withheld: Option<crate::money::Cents>,
+    /// Default: medicareWages × the state SDI rate, 0 when the state has no table.
+    #[graphql(name = "sdiWithheld")]
+    #[serde(rename = "sdiWithheld")]
+    pub sdi_withheld: Option<crate::money::Cents>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "CreateTransactionInput")]
 #[serde(deny_unknown_fields)]
 pub struct CreateTransactionInput {
@@ -1147,6 +1348,36 @@ pub struct CreateTransactionInput {
     #[graphql(name = "isHidden")]
     #[serde(rename = "isHidden")]
     pub is_hidden: Option<bool>,
+}
+
+/// Replaces the account's card details as a whole. Omitted fields become null.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "CreditCardDetailsInput")]
+#[serde(deny_unknown_fields)]
+pub struct CreditCardDetailsInput {
+    #[graphql(name = "creditLimit")]
+    #[serde(rename = "creditLimit")]
+    pub credit_limit: Option<crate::money::Cents>,
+    #[graphql(name = "annualFee")]
+    #[serde(rename = "annualFee")]
+    pub annual_fee: Option<crate::money::Cents>,
+    #[graphql(name = "annualFeeDate")]
+    #[serde(rename = "annualFeeDate")]
+    pub annual_fee_date: Option<crate::ids::Date>,
+    #[graphql(name = "isBusiness")]
+    #[serde(rename = "isBusiness")]
+    #[graphql(default_with = "Some(false)")]
+    pub is_business: Option<bool>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "CreditCardStatsInput")]
+#[serde(deny_unknown_fields)]
+pub struct CreditCardStatsInput {
+    #[graphql(name = "ownerIds")]
+    #[serde(rename = "ownerIds")]
+    #[schemars(with = "Option<Vec<crate::ids::GlobalId>>")]
+    pub owner_ids: Option<Vec<async_graphql::ID>>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1193,6 +1424,49 @@ pub struct DeletePlaidCredentialInput {
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "DeleteTaxDividendInput")]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTaxDividendInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "DeleteTaxItemInput")]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTaxItemInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "DeleteTaxPayStubInput")]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTaxPayStubInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+}
+
+/// Deletes the profile and every pay stub, dividend, and item under it. A
+/// partner's profile is kept, with its partner cleared and its filingStatus
+/// reset to SINGLE; its residentState is kept.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "DeleteTaxProfileInput")]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTaxProfileInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "EmailCodeAuthnConfigurationInput")]
 #[serde(deny_unknown_fields)]
 pub struct EmailCodeAuthnConfigurationInput {
@@ -1236,6 +1510,19 @@ pub struct ExchangePublicTokenInput {
     #[graphql(name = "institutionName")]
     #[serde(rename = "institutionName")]
     pub institution_name: Option<String>,
+}
+
+/// Replaces every experimental switch; send the current value for the ones left unchanged.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "ExperimentalConfigurationInput")]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentalConfigurationInput {
+    #[graphql(name = "taxes")]
+    #[serde(rename = "taxes")]
+    pub taxes: bool,
+    #[graphql(name = "creditCardsExtended")]
+    #[serde(rename = "creditCardsExtended")]
+    pub credit_cards_extended: bool,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1563,6 +1850,44 @@ pub struct SetBudgetInput {
     pub amount: crate::money::Cents,
 }
 
+/// Creates or replaces the profile for the owner and year. Every field is
+/// replaced, the partner link included; pay stubs, dividends and items are kept.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "SetTaxProfileInput")]
+#[serde(deny_unknown_fields)]
+pub struct SetTaxProfileInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "filingStatus")]
+    #[serde(rename = "filingStatus")]
+    pub filing_status: FilingStatus,
+    /// Two-letter USPS state code, upper-cased on save. States without a rate table save but mark the estimate unsupported.
+    #[graphql(name = "residentState")]
+    #[serde(rename = "residentState")]
+    pub resident_state: String,
+    /// The owner this profile files with. Errors unless filingStatus is
+    /// MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY and the partner is an
+    /// existing owner other than ownerId. A married status without a partner is
+    /// allowed.
+    ///
+    /// When set, the partner's profile for the same year is created or updated to
+    /// mirror this one: same filingStatus, same residentState, partner = ownerId.
+    ///
+    /// When omitted or null, the profile has no partner. In either case, any owner
+    /// who was partnered with ownerId or with partnerOwnerId for the year and is
+    /// not part of the new pairing has its partner cleared and its filingStatus
+    /// reset to SINGLE; its residentState is kept.
+    #[graphql(name = "partnerOwnerId")]
+    #[serde(rename = "partnerOwnerId")]
+    #[schemars(with = "Option<crate::ids::GlobalId>")]
+    pub partner_owner_id: Option<async_graphql::ID>,
+}
+
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "SnapshotHoldingInput")]
 #[serde(deny_unknown_fields)]
@@ -1614,6 +1939,45 @@ pub struct SpendingFilter {
     #[graphql(name = "untagged")]
     #[serde(rename = "untagged")]
     pub untagged: Option<bool>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxEstimateInput")]
+#[serde(deny_unknown_fields)]
+pub struct TaxEstimateInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxProfilesInput")]
+#[serde(deny_unknown_fields)]
+pub struct TaxProfilesInput {
+    #[graphql(name = "ownerIds")]
+    #[serde(rename = "ownerIds")]
+    #[schemars(with = "Option<Vec<crate::ids::GlobalId>>")]
+    pub owner_ids: Option<Vec<async_graphql::ID>>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxRatesInput")]
+#[serde(deny_unknown_fields)]
+pub struct TaxRatesInput {
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "filingStatus")]
+    #[serde(rename = "filingStatus")]
+    pub filing_status: FilingStatus,
+    /// Two-letter USPS state code.
+    #[graphql(name = "state")]
+    #[serde(rename = "state")]
+    pub state: String,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1774,6 +2138,18 @@ pub struct UpdateAccountInput {
     #[graphql(name = "hidden")]
     #[serde(rename = "hidden")]
     pub hidden: Option<bool>,
+    /// Omitted or null leaves the stored date unchanged; it cannot be cleared.
+    #[graphql(name = "openedAt")]
+    #[serde(rename = "openedAt")]
+    pub opened_at: Option<crate::ids::Date>,
+    /// Omitted or null leaves the stored date unchanged; it cannot be cleared.
+    #[graphql(name = "closedAt")]
+    #[serde(rename = "closedAt")]
+    pub closed_at: Option<crate::ids::Date>,
+    /// Only valid when the account type is CREDIT.
+    #[graphql(name = "creditCard")]
+    #[serde(rename = "creditCard")]
+    pub credit_card: Option<CreditCardDetailsInput>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1867,6 +2243,9 @@ pub struct UpdateConfigurationInput {
     #[graphql(name = "general")]
     #[serde(rename = "general")]
     pub general: Option<GeneralConfigurationInput>,
+    #[graphql(name = "experimental")]
+    #[serde(rename = "experimental")]
+    pub experimental: Option<ExperimentalConfigurationInput>,
     #[graphql(name = "authorization")]
     #[serde(rename = "authorization")]
     pub authorization: Option<AuthorizationConfigurationInput>,
@@ -2022,6 +2401,99 @@ pub struct UpdateTagInput {
     #[graphql(name = "color")]
     #[serde(rename = "color")]
     pub color: String,
+}
+
+/// Only supplied fields change. institution cannot be cleared.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxDividendInput")]
+#[serde(deny_unknown_fields)]
+pub struct UpdateTaxDividendInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+    #[graphql(name = "fund")]
+    #[serde(rename = "fund")]
+    pub fund: Option<String>,
+    #[graphql(name = "institution")]
+    #[serde(rename = "institution")]
+    pub institution: Option<String>,
+    #[graphql(name = "gross")]
+    #[serde(rename = "gross")]
+    pub gross: Option<crate::money::Cents>,
+    #[graphql(name = "qualified")]
+    #[serde(rename = "qualified")]
+    pub qualified: Option<crate::money::Cents>,
+    #[graphql(name = "usGovernment")]
+    #[serde(rename = "usGovernment")]
+    pub us_government: Option<crate::money::Cents>,
+    #[graphql(name = "foreignTaxPaid")]
+    #[serde(rename = "foreignTaxPaid")]
+    pub foreign_tax_paid: Option<crate::money::Cents>,
+}
+
+/// Only supplied fields change.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxItemInput")]
+#[serde(deny_unknown_fields)]
+pub struct UpdateTaxItemInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+    #[graphql(name = "group")]
+    #[serde(rename = "group")]
+    pub group: Option<TaxItemGroup>,
+    #[graphql(name = "name")]
+    #[serde(rename = "name")]
+    pub name: Option<String>,
+    #[graphql(name = "amount")]
+    #[serde(rename = "amount")]
+    pub amount: Option<crate::money::Cents>,
+}
+
+/// Only supplied fields change; omitted withholdings are not re-derived.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxPayStubInput")]
+#[serde(deny_unknown_fields)]
+pub struct UpdateTaxPayStubInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+    #[graphql(name = "employer")]
+    #[serde(rename = "employer")]
+    pub employer: Option<String>,
+    #[graphql(name = "medicareWages")]
+    #[serde(rename = "medicareWages")]
+    pub medicare_wages: Option<crate::money::Cents>,
+    #[graphql(name = "k401Deferrals")]
+    #[serde(rename = "k401Deferrals")]
+    pub k401_deferrals: Option<crate::money::Cents>,
+    #[graphql(name = "otherPreTax")]
+    #[serde(rename = "otherPreTax")]
+    pub other_pre_tax: Option<crate::money::Cents>,
+    #[graphql(name = "hsaContributions")]
+    #[serde(rename = "hsaContributions")]
+    pub hsa_contributions: Option<crate::money::Cents>,
+    #[graphql(name = "socialSecurityWages")]
+    #[serde(rename = "socialSecurityWages")]
+    pub social_security_wages: Option<crate::money::Cents>,
+    #[graphql(name = "federalWithheld")]
+    #[serde(rename = "federalWithheld")]
+    pub federal_withheld: Option<crate::money::Cents>,
+    #[graphql(name = "socialSecurityWithheld")]
+    #[serde(rename = "socialSecurityWithheld")]
+    pub social_security_withheld: Option<crate::money::Cents>,
+    #[graphql(name = "medicareWithheld")]
+    #[serde(rename = "medicareWithheld")]
+    pub medicare_withheld: Option<crate::money::Cents>,
+    #[graphql(name = "stateWithheld")]
+    #[serde(rename = "stateWithheld")]
+    pub state_withheld: Option<crate::money::Cents>,
+    #[graphql(name = "sdiWithheld")]
+    #[serde(rename = "sdiWithheld")]
+    pub sdi_withheld: Option<crate::money::Cents>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]

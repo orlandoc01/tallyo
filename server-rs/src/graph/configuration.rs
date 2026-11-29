@@ -3,22 +3,34 @@ use anyhow::Result;
 use super::Resolver;
 use crate::{
     admin::{
-        AuthConfig, EmailConfig, GeneralConfig, GoogleConfig, LlmConfig, LocaleConfig, McpConfig, OllamaConfig, Patch,
-        Provider, Section, SectionPatch, SecurityConfig, SetupCompleteConfig, WebAuthnConfig,
+        AuthConfig, EmailConfig, ExperimentalConfig, GeneralConfig, GoogleConfig, LlmConfig, LocaleConfig, McpConfig,
+        OllamaConfig, Patch, Provider, Section, SectionPatch, SecurityConfig, SetupCompleteConfig, WebAuthnConfig,
     },
     apierror::ApiError,
     clients::ollama::{self, GenerationOptions},
     config::Config,
     schema::{
-        AuthorizationConfiguration, Configuration, EmailCodeAuthnConfiguration, GeneralConfiguration,
-        GoogleAuthnConfiguration, LlmCategorizationConfiguration, LlmProvider, Locale, McpConfiguration,
-        OllamaProviderConfiguration, OllamaProviderConfigurationInput, PassKeyAuthnConfiguration,
-        SecurityConfiguration, UpdateConfigurationInput, UpdateConfigurationPayload,
+        AuthorizationConfiguration, Configuration, EmailCodeAuthnConfiguration, ExperimentalConfiguration,
+        GeneralConfiguration, GoogleAuthnConfiguration, LlmCategorizationConfiguration, LlmCategorizationStatus,
+        LlmProvider, Locale, McpConfiguration, OllamaProviderConfiguration, OllamaProviderConfigurationInput,
+        PassKeyAuthnConfiguration, SecurityConfiguration, UpdateConfigurationInput, UpdateConfigurationPayload,
     },
+    transactions::LlmHealthSnapshot,
     utils::timezone::FALLBACK_TIMEZONE,
 };
 
 pub(crate) const OBFUSCATED_SECRET: &str = "********";
+
+impl From<LlmHealthSnapshot> for LlmCategorizationStatus {
+    fn from(LlmHealthSnapshot { enabled, health }: LlmHealthSnapshot) -> Self {
+        Self {
+            healthy: !(enabled && health.last_error.is_some()),
+            last_error: health.last_error,
+            last_error_at: health.last_error_at,
+            last_success_at: health.last_success_at,
+        }
+    }
+}
 
 impl Resolver {
     pub fn configuration(&self) -> Configuration {
@@ -35,6 +47,7 @@ impl Resolver {
             sync_off: config.sync_off,
             locale: locale_configuration(&sections.locale),
             general: general_configuration(&sections.general),
+            experimental: experimental_configuration(&sections.experimental),
             authorization: authorization_configuration(&sections.auth, config),
             llm_categorization: llm_categorization_configuration(&sections.llm),
             google_authn: google_configuration(&sections.google),
@@ -49,6 +62,10 @@ impl Resolver {
         general_configuration(&self.admin.manager.sections().general)
     }
 
+    pub fn experimental_configuration(&self) -> ExperimentalConfiguration {
+        experimental_configuration(&self.admin.manager.sections().experimental)
+    }
+
     pub fn instance_timezone(&self) -> String {
         self.admin.manager.timezone()
     }
@@ -57,6 +74,10 @@ impl Resolver {
         ollama::list_models(url)
             .await
             .map_err(|error| ApiError::bad_input(format!("{error:#}")).into())
+    }
+
+    pub async fn llm_categorization_status(&self) -> LlmCategorizationStatus {
+        self.syncer.llm_health().await.into()
     }
 
     pub async fn update_configuration(&self, input: UpdateConfigurationInput) -> Result<UpdateConfigurationPayload> {
@@ -74,6 +95,13 @@ impl Resolver {
                     disable_transaction_tracking: general.disable_transaction_tracking,
                     disable_wealth_tracking: general.disable_wealth_tracking,
                     hide_owners: general.hide_owners,
+                },
+            }),
+            experimental: input.experimental.map(|experimental| SectionPatch {
+                enabled: true,
+                fields: ExperimentalConfig {
+                    taxes: experimental.taxes,
+                    credit_cards_extended: experimental.credit_cards_extended,
                 },
             }),
             setup_complete: input.setup_complete.filter(|complete| *complete).map(|_| SectionPatch {
@@ -181,6 +209,13 @@ fn general_configuration(section: &Section<GeneralConfig>) -> GeneralConfigurati
         disable_transaction_tracking: section.fields.disable_transaction_tracking,
         disable_wealth_tracking: section.fields.disable_wealth_tracking,
         hide_owners: section.fields.hide_owners,
+    }
+}
+
+fn experimental_configuration(section: &Section<ExperimentalConfig>) -> ExperimentalConfiguration {
+    ExperimentalConfiguration {
+        taxes: section.fields.taxes,
+        credit_cards_extended: section.fields.credit_cards_extended,
     }
 }
 

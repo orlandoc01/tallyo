@@ -11,6 +11,8 @@ import {
 import type { AddressField } from './addressDraft'
 import { accountEVMWallet, type AccountInfoDraft } from './accountInfoDraft'
 import { ChainPicker } from './ChainPicker'
+import { CreditCardSection } from './CreditCardFields'
+import type { CreditCardDraft } from './creditCardDraft'
 import { accountNeedsReview } from './connectionReview'
 import { OwnerSelect } from './OwnerSelect'
 import { PropertyAddressSection } from './PropertyAddressSection'
@@ -20,9 +22,11 @@ type AccountInfoFieldsProps = {
   canWriteAccounts: boolean
   draft: AccountInfoDraft
   onAddressChange: (field: AddressField, value: string) => void
+  onCreditCardChange: (changes: Partial<CreditCardDraft>) => void
   onDraftChange: (changes: Partial<AccountInfoDraft>) => void
   onTypeChange: (type: AccountType) => void
   owners: Owner[]
+  showCreditCard: boolean
 }
 
 export function AccountInfoFields({
@@ -30,9 +34,11 @@ export function AccountInfoFields({
   canWriteAccounts,
   draft,
   onAddressChange,
+  onCreditCardChange,
   onDraftChange,
   onTypeChange,
   owners,
+  showCreditCard,
 }: AccountInfoFieldsProps) {
   const isProperty = account.type === 'PROPERTY'
   const hasEVMWallet = !!accountEVMWallet(account)
@@ -78,6 +84,13 @@ export function AccountInfoFields({
           />
         ) : null}
       </div>
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <TextField label="Opened on" onChange={(openedAt) => onDraftChange({ openedAt })} type="date" value={draft.openedAt} />
+        <TextField label="Closed on" onChange={(closedAt) => onDraftChange({ closedAt })} type="date" value={draft.closedAt} />
+      </div>
+
+      {showCreditCard ? <CreditCardSection draft={draft.creditCard} onChange={onCreditCardChange} /> : null}
 
       {hasEVMWallet ? (
         <fieldset className="space-y-2 rounded-2xl border border-border p-4">

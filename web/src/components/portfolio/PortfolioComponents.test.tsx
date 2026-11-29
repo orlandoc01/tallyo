@@ -117,7 +117,7 @@ describe('PortfolioCard', () => {
       const [selectedLabel, setSelectedLabel] = useState<string | null>(null)
       return <PortfolioCard accounts={accounts} amountsHidden={false} body={null} fetching={false} filters={{ ownerIds: [], accountGroupIds: [], accountIds: [], includeUnclassified: false }} owners={owners} report={analysisReportForView('COMPOSITION')} selectedLabel={selectedLabel} view="composition" onClearFilters={vi.fn()} onEditAsset={vi.fn()} onFilterChange={vi.fn()} onSelectLabel={(label) => { onSelectLabel(label); setSelectedLabel(label) }} onToggleAmountsHidden={vi.fn()} onViewChange={vi.fn()} />
     }
-    renderWithProviders(<Harness />, { auth: {} })
+    renderWithProviders(<Harness />)
 
     await userEvent.click(stockRows()[0])
     expect(onSelectLabel).toHaveBeenLastCalledWith('Stock')

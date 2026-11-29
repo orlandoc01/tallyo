@@ -1,12 +1,15 @@
 import clsx from 'clsx'
-import { BarChart3, ClipboardCheck, CreditCard, Landmark, PanelLeftClose, PanelLeftOpen, PieChart, Repeat2, Settings, Target, TrendingUp, WalletCards } from 'lucide-react'
+import { BarChart3, ClipboardCheck, CreditCard, Landmark, PanelLeftClose, PanelLeftOpen, Percent, PieChart, Repeat2, Settings, Target, TrendingUp, WalletCards } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router'
 import { useAuth } from '../../auth/useAuth'
 import { usePermissions } from '../../hooks/usePermissions'
 import { reviewRoute } from '../../hooks/navItems'
 import { isStickySection, sectionOf } from '../../hooks/sectionHistory'
 import { useSectionHistory } from '../../hooks/useSectionHistory'
+import { LLM_ATTENTION_TITLE } from '../../hooks/useLlmHealth'
 import { currentBudgetPath } from '../../utils/dates'
+import { AttentionBadge, AttentionDot } from '../common/AttentionBadge'
+import { attentionLabel } from '../common/attentionLabel'
 import { NavIcon } from './NavIcon'
 
 const coreNavItemsBeforeReview = [
@@ -18,8 +21,8 @@ const coreNavItemsAfterReview = [
   { to: '/accounts', label: 'Accounts', icon: Landmark },
 ]
 
-export function Sidebar({ collapsed, hasReviewItems, onCollapsedChange }: { collapsed: boolean; hasReviewItems: boolean; onCollapsedChange: (collapsed: boolean) => void }) {
-  const { disableTransactionTracking, disableWealthTracking } = useAuth()
+export function Sidebar({ collapsed, hasReviewItems, hasSettingsIssue, onCollapsedChange }: { collapsed: boolean; hasReviewItems: boolean; hasSettingsIssue: boolean; onCollapsedChange: (collapsed: boolean) => void }) {
+  const { disableTransactionTracking, disableWealthTracking, experimental } = useAuth()
   const { canRead, canWrite } = usePermissions()
   const canReadTransactions = canRead('transactions')
   const canReadAccounts = canRead('accounts')
@@ -89,6 +92,12 @@ export function Sidebar({ collapsed, hasReviewItems, onCollapsedChange }: { coll
             <span className={collapsed ? 'sr-only' : undefined}>Cash Flow</span>
           </NavLink>
         ) : null}
+        {canRead('taxes') && experimental?.taxes ? (
+          <NavLink className={navLinkClass} key="/taxes" title={collapsed ? 'Taxes' : undefined} to="/taxes">
+            <Percent aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+            <span className={collapsed ? 'sr-only' : undefined}>Taxes</span>
+          </NavLink>
+        ) : null}
         {canRead('budgets') && !disableTransactionTracking ? (
           <NavLink className={navLinkClass} key="/budgets" title={collapsed ? 'Budget' : undefined} to={currentBudgetPath()}>
             <Target aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.6} />
@@ -116,12 +125,17 @@ export function Sidebar({ collapsed, hasReviewItems, onCollapsedChange }: { coll
 
       <div className="mx-0.5 my-1.5 border-t border-border" />
       <NavLink
+        aria-label={attentionLabel('Settings', hasSettingsIssue)}
         className={({ isActive }) => navLinkClass({ isActive: isActive || location.pathname.startsWith('/settings') })}
-        title={collapsed ? 'Settings' : undefined}
+        title={collapsed ? (hasSettingsIssue ? 'Settings — needs attention' : 'Settings') : undefined}
         to="/settings/general"
       >
-        <Settings aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+        <span className="relative inline-flex shrink-0">
+          <Settings aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+          {collapsed && hasSettingsIssue ? <AttentionDot className="absolute -right-1 -top-1" /> : null}
+        </span>
         <span className={collapsed ? 'sr-only' : undefined}>Settings</span>
+        {!collapsed && hasSettingsIssue ? <AttentionBadge className="ml-auto" title={LLM_ATTENTION_TITLE} /> : null}
       </NavLink>
       <button
         aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}

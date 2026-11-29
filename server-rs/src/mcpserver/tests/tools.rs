@@ -1,11 +1,11 @@
 use anyhow::Result;
+use rmcp::model::JsonObject;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
-use super::{Client, all_scopes, api_error, global_id, identity, is_error, server, text};
+use super::{Client, all_scopes, api_error, global_id, identity, is_error, seed_account, server, text};
 use crate::{
-    accounts::Owner,
     apierror::Code,
     auth::Scope,
     graph::{operation_scope, require_scope},
@@ -16,28 +16,13 @@ use crate::{
     },
     money::Cents,
     schema::{AccountType, AnalysisInput, AnalysisView},
-    testutil::{
-        store::{create_owner, seed_plaid_account, seed_plaid_item},
-        transactions::transaction,
-    },
+    testutil::{store::create_owner, transactions::transaction},
     transactions::store as transactions_store,
     wealth::{AccountBalanceSnapshot, AssetDailyHolding, store as wealth_store},
 };
 
 fn input<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).unwrap()
-}
-
-struct Seeded {
-    owner: Owner,
-    account_id: i64,
-}
-
-async fn seed_account(pool: &SqlitePool) -> Result<Seeded> {
-    let owner = create_owner(pool, "Alex").await?;
-    let (_, connection) = seed_plaid_item(pool, &owner, "item").await?;
-    let account_id = seed_plaid_account(pool, &owner, &connection, "acc").await?;
-    Ok(Seeded { owner, account_id })
 }
 
 async fn seed_transaction(pool: &SqlitePool, merchant: &str, account_id: i64, dollars: f64, at: &str) -> Result<i64> {
@@ -495,6 +480,8 @@ fn probe(operation_name: &'static str) -> ToolSpec {
         kind: Kind::Query,
         operation_name,
         description: "probe",
+        feature: None,
+        card_details: None,
         input_schema: input_schema::<NoInput>,
         call: |_, _, _| Box::pin(async { panic!("tool exploded") }),
     }
@@ -506,11 +493,15 @@ async fn scope_failures_and_panics_become_tool_errors() -> Result<()> {
     let text_of =
         |result| serde_json::to_value::<rmcp::model::CallToolResult>(result).unwrap()["content"][0]["text"].clone();
 
-    let denied = server.call(&probe("accounts"), None, json!({})).await;
+    let denied = server.call(&probe("accounts"), None, JsonObject::new()).await;
     assert_eq!(text_of(denied), "forbidden: read:accounts access required");
-    let unknown = server.call(&probe("nope"), Some(&all_scopes()), json!({})).await;
+    let unknown = server
+        .call(&probe("nope"), Some(&all_scopes()), JsonObject::new())
+        .await;
     assert_eq!(text_of(unknown), "internal error");
-    let panicked = server.call(&probe("accounts"), Some(&all_scopes()), json!({})).await;
+    let panicked = server
+        .call(&probe("accounts"), Some(&all_scopes()), JsonObject::new())
+        .await;
     assert_eq!(text_of(panicked), "internal error");
 
     assert_eq!(operation_scope("Query", "nope").unwrap_err().code, Code::Internal);

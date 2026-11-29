@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import { Caret } from '../common/Caret'
 import { ClickableRow } from '../common/ClickableRow'
 import { DataGridChildRow, DataGridHeader, DataGridRow, ExpandGlyph, MobileChildRow, dataGridNumericCell, dataGridTextCell } from '../common/DataGrid'
 import { DeltaText } from '../common/DeltaText'
@@ -75,7 +76,7 @@ export function AllocationMobileRows({ amountsHidden, hoveredKey, invertChange, 
               onClick={() => onRowClick(row)}
               pressed={selectedKey === row.key}
             >
-              {row.expandable ? <span aria-hidden className={clsx('text-[10px] leading-none text-text-muted transition-transform', expanded && 'rotate-90')}>▶</span> : <span aria-hidden className="w-2.5" />}
+              {row.expandable ? <Caret open={expanded} /> : <span aria-hidden className="w-2.5" />}
               <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: row.color }} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-text-1">{row.label}</span>

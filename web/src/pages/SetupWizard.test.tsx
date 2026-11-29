@@ -49,6 +49,7 @@ const setupConfiguration: Configuration = {
   syncOff: false,
   locale: { __typename: 'Locale', timezone: 'UTC' },
   general: { __typename: 'GeneralConfiguration', disableTransactionTracking: false, disableWealthTracking: false, hideOwners: false },
+  experimental: { __typename: 'ExperimentalConfiguration', taxes: false, creditCardsExtended: false },
   authorization: { __typename: 'AuthorizationConfiguration', masterPassword: '********', disableAllAuth: false, oauthIssuerUrl: 'http://localhost:3000', frontendRedirectUris: ['http://localhost:3000/auth/callback'], accessTokenLifetime: '15m0s', refreshTokenLifetime: '168h0m0s', devCorsAllowedOrigins: [] },
   llmCategorization: {
     __typename: 'LlmCategorizationConfiguration',

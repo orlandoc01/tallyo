@@ -8,6 +8,7 @@ import { ModalCloseButton } from '../common/ModalHeader'
 import { FormError } from '../common/FormControls'
 import { SegmentedNavTabs } from '../common/SegmentedNavTabs'
 import { useIsMobile } from '../../hooks/useIsMobile'
+import { useAuth } from '../../auth/useAuth'
 import { usePermissions } from '../../hooks/usePermissions'
 import { AccountDetailSheet, type AccountDetailTab } from './AccountDetailSheet'
 import { accountMetaRows } from './accountMeta'
@@ -32,6 +33,7 @@ export function AccountDetailModal({
   onDelete?: (account: Account) => void
 }) {
   const { canRead } = usePermissions()
+  const { experimental } = useAuth()
   const isMobile = useIsMobile()
   const canReadValuation = canRead('wealth') && canRead('holdings')
   const [account, setAccount] = useState(initialAccount)
@@ -95,7 +97,7 @@ export function AccountDetailModal({
             <dd><span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">Manual</span></dd>
           </div>
         ) : null}
-        {accountMetaRows(account, institutionName(account)).map((row) => (
+        {accountMetaRows(account, institutionName(account), experimental?.creditCardsExtended ?? false).map((row) => (
           <div className="flex justify-between" key={row.k}>
             <dt className="text-text-3">{row.k}</dt>
             <dd className="font-medium">{row.v}</dd>

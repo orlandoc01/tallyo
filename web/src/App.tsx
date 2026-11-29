@@ -20,6 +20,7 @@ import { RecurringPage } from './pages/RecurringPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { ReviewPage } from './pages/ReviewPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { TaxesPage } from './pages/TaxesPage'
 import { TransactionsPage } from './pages/TransactionsPage'
 import { AuthConfigStep } from './pages/setup/AuthConfigStep'
 import { CompleteStep } from './pages/setup/CompleteStep'
@@ -36,7 +37,7 @@ import { NavLayoutProvider } from './hooks/NavLayoutProvider'
 import { SectionHistoryProvider } from './hooks/SectionHistoryProvider'
 import { usePermissions } from './hooks/usePermissions'
 import { reviewRoute } from './hooks/navItems'
-import { ACCOUNTS_PATHS, NET_WORTH_PATHS, PORTFOLIO_PATHS, REVIEW_PATHS, SETTINGS_PATHS, TRANSACTION_PATHS } from './routes'
+import { ACCOUNTS_PATHS, NET_WORTH_PATHS, PORTFOLIO_PATHS, REVIEW_PATHS, SETTINGS_PATHS, TAXES_PATHS, TRANSACTION_PATHS } from './routes'
 import { currentBudgetPath } from './utils/dates'
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -87,7 +88,7 @@ export function App() {
 function AppRoutes() {
   useTheme()
   const location = useLocation()
-  const { isAuthenticated, isLoading, masterPasswordStatus, emailAuthEnabled, googleAuthEnabled, webauthnEnabled, disableAllAuth, disableTransactionTracking, disableWealthTracking, setupComplete, authConfigLoaded, login, loginWithEmail, loginWithPasskey, loginWithMasterPassword } = useAuth()
+  const { isAuthenticated, isLoading, masterPasswordStatus, emailAuthEnabled, googleAuthEnabled, webauthnEnabled, disableAllAuth, disableTransactionTracking, disableWealthTracking, experimental, setupComplete, authConfigLoaded, login, loginWithEmail, loginWithPasskey, loginWithMasterPassword } = useAuth()
   const { canRead, canWrite } = usePermissions()
   const masterPasswordEnabled = masterPasswordStatus !== 'DISABLED'
   const setupPath = location.pathname.startsWith('/setup')
@@ -191,6 +192,7 @@ function AppRoutes() {
     { element: transactionFeaturePage(canReadTransactions, <TransactionsPage />), paths: TRANSACTION_PATHS },
     { element: <ReviewPage />, paths: REVIEW_PATHS },
     { element: guardedPage(canReadAccounts, <AccountsPage />), paths: ACCOUNTS_PATHS },
+    { element: experimental ? guardedPage(canRead('taxes') && experimental.taxes, <TaxesPage />) : null, paths: TAXES_PATHS },
     { element: <SettingsPage />, paths: SETTINGS_PATHS },
   ]
 

@@ -35,9 +35,11 @@ export function AccountInfoForm({
         canWriteAccounts={form.canWriteAccounts}
         draft={form.draft}
         onAddressChange={form.handleAddressChange}
+        onCreditCardChange={form.handleCreditCardChange}
         onDraftChange={form.handleDraftChange}
         onTypeChange={form.handleTypeChange}
         owners={form.owners}
+        showCreditCard={form.showCreditCard}
       />
       <AccountInfoActions
         account={account}

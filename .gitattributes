@@ -3,3 +3,4 @@ web/src/graphql/schema.json linguist-generated=true
 web/src/types/graphql.ts linguist-generated=true
 server-rs/src/database/queries.rs linguist-generated=true
 server-rs/src/schema/generated.rs linguist-generated=true
+server-rs/src/schema/generated/** linguist-generated=true

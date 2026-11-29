@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { LayoutSection } from '../components/settings/LayoutSection'
+import { renderWithProviders } from '../test/renderWithProviders'
 import { NavLayoutProvider } from './NavLayoutProvider'
 import { useNavLayout } from './useNavLayout'
 
@@ -32,7 +33,7 @@ describe('NavLayoutProvider', () => {
 
     const expected = {
       navbar: ['transactions', 'accounts'],
-      sidemenu: ['recurring', 'net-worth', 'portfolio', 'expenses', 'cash-flow', 'budgets', 'review'],
+      sidemenu: ['recurring', 'net-worth', 'portfolio', 'expenses', 'cash-flow', 'taxes', 'budgets', 'review'],
     }
 
     expect(screen.getByLabelText('layout')).toHaveTextContent(JSON.stringify(expected))
@@ -53,7 +54,7 @@ describe('NavLayoutProvider', () => {
 
     expect(JSON.parse(screen.getByLabelText('layout').textContent ?? '{}')).toEqual({
       navbar: ['expenses'],
-      sidemenu: ['transactions', 'net-worth', 'portfolio', 'cash-flow', 'budgets', 'review', 'recurring', 'accounts'],
+      sidemenu: ['transactions', 'net-worth', 'portfolio', 'cash-flow', 'taxes', 'budgets', 'review', 'recurring', 'accounts'],
     })
   })
 
@@ -68,7 +69,7 @@ describe('NavLayoutProvider', () => {
 
     const expected = {
       navbar: ['net-worth', 'portfolio', 'expenses', 'cash-flow'],
-      sidemenu: ['transactions', 'review', 'budgets', 'recurring', 'accounts'],
+      sidemenu: ['transactions', 'review', 'budgets', 'recurring', 'accounts', 'taxes'],
     }
 
     expect(screen.getByLabelText('layout')).toHaveTextContent(JSON.stringify(expected))
@@ -92,7 +93,7 @@ describe('NavLayoutProvider', () => {
 
     const expected = {
       navbar: ['net-worth', 'expenses', 'cash-flow', 'transactions'],
-      sidemenu: ['review', 'budgets', 'recurring', 'accounts', 'portfolio'],
+      sidemenu: ['review', 'budgets', 'recurring', 'accounts', 'portfolio', 'taxes'],
     }
 
     expect(screen.getByLabelText('layout')).toHaveTextContent(JSON.stringify(expected))
@@ -100,7 +101,7 @@ describe('NavLayoutProvider', () => {
   })
 
   it('shows the renamed Accounts item in the mobile layout settings', () => {
-    render(
+    renderWithProviders(
       <NavLayoutProvider>
         <LayoutSection />
       </NavLayoutProvider>,
@@ -128,7 +129,7 @@ describe('NavLayoutProvider', () => {
 
     const expected = {
       navbar: ['accounts', 'transactions'],
-      sidemenu: ['review', 'net-worth', 'portfolio', 'expenses', 'cash-flow', 'budgets', 'recurring'],
+      sidemenu: ['review', 'net-worth', 'portfolio', 'expenses', 'cash-flow', 'taxes', 'budgets', 'recurring'],
     }
 
     expect(screen.getByLabelText('layout')).toHaveTextContent(JSON.stringify(expected))

@@ -7,7 +7,7 @@ use tokio::{net::TcpListener, sync::mpsc::Receiver, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    accounts::{AccountsCreated, EventBus, LinkService, PlaidClientFactory, SimpleFinService},
+    accounts::{self, AccountsCreated, EventBus, LinkService, PlaidClientFactory, SimpleFinService},
     admin::{self, Inviter, Manager, RuntimeTargets, Sections},
     auth,
     clients::{debank::Debank, simplefin::SimpleFinClient, yfinance::YFinance},
@@ -228,6 +228,10 @@ fn spawn_maintenance(background: &mut JoinSet<()>, pool: &SqlitePool, shutdown: 
     background.spawn({
         let (pool, cancel) = (pool.clone(), shutdown.clone());
         async move { run_sqlite_optimize(cancel, &pool).await }
+    });
+    background.spawn({
+        let (pool, cancel) = (pool.clone(), shutdown.clone());
+        async move { accounts::annual_fee_roll::run_annual_fee_roll(cancel, &pool).await }
     });
     background.spawn(auth::run_cleanup(shutdown.clone(), pool.clone()));
 }

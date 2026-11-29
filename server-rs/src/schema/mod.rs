@@ -43,6 +43,7 @@ mod tests {
             BalanceReviewDecision,
             CategoryKind,
             ConnectivityStatus,
+            FilingStatus,
             Granularity,
             LiabilityCategory,
             LlmProvider,
@@ -53,6 +54,7 @@ mod tests {
             RecurringStreamStatus,
             Role,
             SortDirection,
+            TaxItemGroup,
             TransactionSortField,
         );
     }
@@ -127,6 +129,16 @@ mod tests {
         .unwrap();
         assert_eq!(configuration.locale.unwrap().timezone, "America/New_York");
         assert_eq!(configuration.setup_complete, Some(true));
+    }
+
+    #[test]
+    fn credit_card_details_input_defaults_is_business() {
+        let card = CreditCardDetailsInput::parse(Some(json_value(json!({})))).unwrap();
+        assert_eq!(card.is_business, Some(false));
+        let bound = serde_json::from_value::<CreditCardDetailsInput>(json!({})).unwrap();
+        assert_eq!(bound.is_business, None);
+        let schema = schemars::schema_for!(CreditCardDetailsInput).to_value();
+        assert!(schema.get("required").is_none(), "{schema}");
     }
 
     fn json_value(value: serde_json::Value) -> Value {

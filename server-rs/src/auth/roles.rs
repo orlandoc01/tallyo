@@ -55,6 +55,10 @@ pub enum Scope {
     ReadTags,
     #[strum(serialize = "write:tags")]
     WriteTags,
+    #[strum(serialize = "read:taxes")]
+    ReadTaxes,
+    #[strum(serialize = "write:taxes")]
+    WriteTaxes,
     #[strum(serialize = "read:settings")]
     ReadSettings,
     #[strum(serialize = "write:settings")]
@@ -86,6 +90,8 @@ pub const ALL_SCOPES: &[Scope] = &[
     Scope::WriteBudgets,
     Scope::ReadTags,
     Scope::WriteTags,
+    Scope::ReadTaxes,
+    Scope::WriteTaxes,
     Scope::ReadSettings,
     Scope::WriteSettings,
 ];
@@ -121,6 +127,8 @@ pub fn scopes_for_role(role: Role) -> &'static [Scope] {
             Scope::WriteBudgets,
             Scope::ReadTags,
             Scope::WriteTags,
+            Scope::ReadTaxes,
+            Scope::WriteTaxes,
         ],
         Role::Readonly => &[
             Scope::ReadTransactions,
@@ -136,6 +144,7 @@ pub fn scopes_for_role(role: Role) -> &'static [Scope] {
             Scope::ReadPortfolio,
             Scope::ReadBudgets,
             Scope::ReadTags,
+            Scope::ReadTaxes,
         ],
         Role::SpendTracker => &[
             Scope::ReadSpending,
@@ -239,6 +248,8 @@ mod tests {
                     Scope::WriteBudgets,
                     Scope::ReadTags,
                     Scope::WriteTags,
+                    Scope::ReadTaxes,
+                    Scope::WriteTaxes,
                 ],
             ),
             (
@@ -257,6 +268,7 @@ mod tests {
                     Scope::ReadPortfolio,
                     Scope::ReadBudgets,
                     Scope::ReadTags,
+                    Scope::ReadTaxes,
                 ],
             ),
             (

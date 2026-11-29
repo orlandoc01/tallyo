@@ -1,5 +1,5 @@
 import { gql } from 'urql'
-import { ACCOUNT_FIELDS, ACCOUNT_WITH_SNAPSHOT_FIELDS, ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS, ASSET_FIELDS, CATEGORY_FIELDS, CONFIGURATION_FIELDS, CONNECTION_PROVIDER_FIELDS, OWNER_FIELDS, PLAID_CREDENTIAL_FIELDS, PLAID_ITEM_SUMMARY_FIELDS, TAG_FIELDS, TRANSACTION_FIELDS } from './queries'
+import { ACCOUNT_FIELDS, ACCOUNT_WITH_SNAPSHOT_FIELDS, ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS, ASSET_FIELDS, CATEGORY_FIELDS, CONFIGURATION_FIELDS, CONNECTION_PROVIDER_FIELDS, OWNER_FIELDS, PLAID_CREDENTIAL_FIELDS, PLAID_ITEM_SUMMARY_FIELDS, TAG_FIELDS, TAX_DIVIDEND_FIELDS, TAX_ITEM_FIELDS, TAX_PAY_STUB_FIELDS, TAX_PROFILE_FIELDS, TRANSACTION_FIELDS } from './queries'
 
 const CATEGORY_GROUP_FIELDS = gql`
   ${CATEGORY_FIELDS}
@@ -653,6 +653,110 @@ export const COPY_BUDGETS_MUTATION = gql`
   mutation CopyBudgets($input: CopyBudgetsInput!) {
     copyBudgets(input: $input) {
       copiedCount
+    }
+  }
+`
+
+export const SET_TAX_PROFILE_MUTATION = gql`
+  ${TAX_PROFILE_FIELDS}
+  mutation SetTaxProfile($input: SetTaxProfileInput!) {
+    setTaxProfile(input: $input) {
+      profile {
+        ...TaxProfileFields
+      }
+      affectedProfiles {
+        ...TaxProfileFields
+      }
+    }
+  }
+`
+
+export const CREATE_TAX_PAY_STUB_MUTATION = gql`
+  ${TAX_PAY_STUB_FIELDS}
+  mutation CreateTaxPayStub($input: CreateTaxPayStubInput!) {
+    createTaxPayStub(input: $input) {
+      payStub {
+        ...TaxPayStubFields
+      }
+    }
+  }
+`
+
+export const UPDATE_TAX_PAY_STUB_MUTATION = gql`
+  ${TAX_PAY_STUB_FIELDS}
+  mutation UpdateTaxPayStub($input: UpdateTaxPayStubInput!) {
+    updateTaxPayStub(input: $input) {
+      payStub {
+        ...TaxPayStubFields
+      }
+    }
+  }
+`
+
+export const DELETE_TAX_PAY_STUB_MUTATION = gql`
+  mutation DeleteTaxPayStub($input: DeleteTaxPayStubInput!) {
+    deleteTaxPayStub(input: $input) {
+      success
+    }
+  }
+`
+
+export const CREATE_TAX_DIVIDEND_MUTATION = gql`
+  ${TAX_DIVIDEND_FIELDS}
+  mutation CreateTaxDividend($input: CreateTaxDividendInput!) {
+    createTaxDividend(input: $input) {
+      dividend {
+        ...TaxDividendFields
+      }
+    }
+  }
+`
+
+export const UPDATE_TAX_DIVIDEND_MUTATION = gql`
+  ${TAX_DIVIDEND_FIELDS}
+  mutation UpdateTaxDividend($input: UpdateTaxDividendInput!) {
+    updateTaxDividend(input: $input) {
+      dividend {
+        ...TaxDividendFields
+      }
+    }
+  }
+`
+
+export const DELETE_TAX_DIVIDEND_MUTATION = gql`
+  mutation DeleteTaxDividend($input: DeleteTaxDividendInput!) {
+    deleteTaxDividend(input: $input) {
+      success
+    }
+  }
+`
+
+export const CREATE_TAX_ITEM_MUTATION = gql`
+  ${TAX_ITEM_FIELDS}
+  mutation CreateTaxItem($input: CreateTaxItemInput!) {
+    createTaxItem(input: $input) {
+      item {
+        ...TaxItemFields
+      }
+    }
+  }
+`
+
+export const UPDATE_TAX_ITEM_MUTATION = gql`
+  ${TAX_ITEM_FIELDS}
+  mutation UpdateTaxItem($input: UpdateTaxItemInput!) {
+    updateTaxItem(input: $input) {
+      item {
+        ...TaxItemFields
+      }
+    }
+  }
+`
+
+export const DELETE_TAX_ITEM_MUTATION = gql`
+  mutation DeleteTaxItem($input: DeleteTaxItemInput!) {
+    deleteTaxItem(input: $input) {
+      success
     }
   }
 `

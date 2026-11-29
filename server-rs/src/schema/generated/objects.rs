@@ -16,6 +16,7 @@ pub async fn nullable<T>(
 }
 
 pub const SCOPES: &[(&str, &str, &str)] = &[
+    ("Account", "details", "read:accounts"),
     ("Account", "latestSnapshot", "read:wealth"),
     ("Account", "accountWealthProperty", "read:wealth"),
     ("AccountSnapshot", "holdings", "read:holdings"),
@@ -49,6 +50,17 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Mutation", "setBudget", "write:budgets"),
     ("Mutation", "deleteBudget", "write:budgets"),
     ("Mutation", "copyBudgets", "write:budgets"),
+    ("Mutation", "setTaxProfile", "write:taxes"),
+    ("Mutation", "deleteTaxProfile", "write:taxes"),
+    ("Mutation", "createTaxPayStub", "write:taxes"),
+    ("Mutation", "updateTaxPayStub", "write:taxes"),
+    ("Mutation", "deleteTaxPayStub", "write:taxes"),
+    ("Mutation", "createTaxDividend", "write:taxes"),
+    ("Mutation", "updateTaxDividend", "write:taxes"),
+    ("Mutation", "deleteTaxDividend", "write:taxes"),
+    ("Mutation", "createTaxItem", "write:taxes"),
+    ("Mutation", "updateTaxItem", "write:taxes"),
+    ("Mutation", "deleteTaxItem", "write:taxes"),
     ("Mutation", "createCategoryGroup", "write:categories"),
     ("Mutation", "updateCategoryGroup", "write:categories"),
     ("Mutation", "deleteCategoryGroup", "write:categories"),
@@ -88,10 +100,16 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Query", "configuration", "read:settings"),
     ("Query", "generalConfiguration", "read:owners"),
     ("Query", "instanceTimezone", "read:owners"),
+    ("Query", "experimentalConfiguration", "read:owners"),
     ("Query", "ollamaModels", "write:settings"),
+    ("Query", "llmCategorizationStatus", "read:settings"),
     ("Query", "budgetReportHistory", "read:budgets"),
     ("Query", "budgetReport", "read:budgets"),
+    ("Query", "creditCardStats", "read:accounts"),
     ("Query", "analysis", "read:portfolio"),
+    ("Query", "taxProfiles", "read:taxes"),
+    ("Query", "taxEstimate", "read:taxes"),
+    ("Query", "taxRates", "read:taxes"),
     ("Query", "transactions", "read:transactions"),
     ("Query", "transaction", "read:transactions"),
     ("Query", "transactionsSummary", "read:transactions"),
@@ -124,6 +142,10 @@ pub enum Node {
     PlaidItem(PlaidItem),
     User(User),
     Budget(Budget),
+    TaxProfile(TaxProfile),
+    TaxPayStub(TaxPayStub),
+    TaxDividend(TaxDividend),
+    TaxItem(TaxItem),
     Category(Category),
     CategoryGroup(CategoryGroup),
     Tag(Tag),
@@ -133,6 +155,13 @@ pub enum Node {
     Asset(Asset),
     BalanceSnapshotReview(BalanceSnapshotReview),
     AccountSnapshot(AccountSnapshot),
+}
+
+/// Per-type account details. One member per account type that has any.
+#[derive(async_graphql::Union, Clone, Debug, PartialEq)]
+#[graphql(name = "AccountDetails")]
+pub enum AccountDetails {
+    CreditCardDetails(CreditCardDetails),
 }
 
 /// Wealth-owned property details exposed on account records.
@@ -184,6 +213,12 @@ pub struct Account {
     pub closed: bool,
     #[graphql(name = "hidden")]
     pub hidden: bool,
+    /// Date the account was opened, if known. Set manually; providers do not supply it.
+    #[graphql(name = "openedAt")]
+    pub opened_at: Option<crate::ids::Date>,
+    /// Date the account was closed, if known. Informational; does not drive `closed`.
+    #[graphql(name = "closedAt")]
+    pub closed_at: Option<crate::ids::Date>,
     /// True when the provider could not infer the account type and defaulted it.
     /// Cleared when a user sets or confirms the type via updateAccount.
     #[graphql(name = "needsReview")]
@@ -210,6 +245,10 @@ pub trait AccountResolvers {
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> impl std::future::Future<Output = async_graphql::Result<Option<chrono::DateTime<chrono::Utc>>>> + Send;
+    fn details(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<Option<AccountDetails>>> + Send;
     fn latest_snapshot(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -247,6 +286,16 @@ impl Account {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<chrono::DateTime<chrono::Utc>>> {
         nullable(ctx, async { AccountResolvers::last_synced_at(self, ctx).await }).await
+    }
+
+    /// Type-specific details. Currently only CREDIT accounts carry any; null otherwise.
+    #[graphql(name = "details")]
+    async fn details(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Option<AccountDetails>> {
+        nullable(ctx, async {
+            async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:accounts"), ctx).await?;
+            AccountResolvers::details(self, ctx).await
+        })
+        .await
     }
 
     /// Most recent account snapshot, including the per-asset holdings captured for that local day.
@@ -953,6 +1002,8 @@ pub struct Configuration {
     pub locale: Locale,
     #[graphql(name = "general")]
     pub general: GeneralConfiguration,
+    #[graphql(name = "experimental")]
+    pub experimental: ExperimentalConfiguration,
     #[graphql(name = "authorization")]
     pub authorization: AuthorizationConfiguration,
     #[graphql(name = "llmCategorization")]
@@ -1103,10 +1154,73 @@ pub struct CreateTagPayload {
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxDividendPayload")]
+pub struct CreateTaxDividendPayload {
+    #[graphql(name = "dividend")]
+    pub dividend: TaxDividend,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxItemPayload")]
+pub struct CreateTaxItemPayload {
+    #[graphql(name = "item")]
+    pub item: TaxItem,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxPayStubPayload")]
+pub struct CreateTaxPayStubPayload {
+    #[graphql(name = "payStub")]
+    pub pay_stub: TaxPayStub,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "CreateTransactionPayload")]
 pub struct CreateTransactionPayload {
     #[graphql(name = "transaction")]
     pub transaction: Transaction,
+}
+
+/// Card metadata for CREDIT accounts.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "CreditCardDetails")]
+pub struct CreditCardDetails {
+    #[graphql(name = "creditLimit")]
+    pub credit_limit: Option<crate::money::Cents>,
+    #[graphql(name = "annualFee")]
+    pub annual_fee: Option<crate::money::Cents>,
+    /// Next annual fee date. Rolled forward one year by a daily job once it passes, while the card is open.
+    #[graphql(name = "annualFeeDate")]
+    pub annual_fee_date: Option<crate::ids::Date>,
+    /// Business cards do not count toward Chase 5/24.
+    #[graphql(name = "isBusiness")]
+    pub is_business: bool,
+}
+
+/// Per-owner card statistics.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "CreditCardStats")]
+pub struct CreditCardStats {
+    #[graphql(name = "owner")]
+    pub owner: Owner,
+    #[graphql(name = "openCards")]
+    pub open_cards: i32,
+    /// Open cards per institution, largest count first.
+    #[graphql(name = "perInstitution")]
+    pub per_institution: Vec<InstitutionCardCount>,
+    /// Sum of creditLimit over open cards.
+    #[graphql(name = "totalCreditLimit")]
+    pub total_credit_limit: crate::money::Cents,
+    /// Open cards with an annualFeeDate within the next 60 days, soonest first.
+    #[graphql(name = "upcomingAnnualFees")]
+    pub upcoming_annual_fees: Vec<Account>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "CreditCardStatsList")]
+pub struct CreditCardStatsList {
+    #[graphql(name = "items")]
+    pub items: Vec<CreditCardStats>,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -1156,6 +1270,37 @@ pub struct DeleteRulePayload {
 pub struct DeleteTagPayload {
     #[graphql(name = "success")]
     pub success: bool,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "DeleteTaxDividendPayload")]
+pub struct DeleteTaxDividendPayload {
+    #[graphql(name = "success")]
+    pub success: bool,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "DeleteTaxItemPayload")]
+pub struct DeleteTaxItemPayload {
+    #[graphql(name = "success")]
+    pub success: bool,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "DeleteTaxPayStubPayload")]
+pub struct DeleteTaxPayStubPayload {
+    #[graphql(name = "success")]
+    pub success: bool,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "DeleteTaxProfilePayload")]
+pub struct DeleteTaxProfilePayload {
+    #[graphql(name = "success")]
+    pub success: bool,
+    /// The un-paired partner profile; empty when none.
+    #[graphql(name = "affectedProfiles")]
+    pub affected_profiles: Vec<TaxProfile>,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -1216,6 +1361,107 @@ pub struct ExchangePublicTokenPayload {
     /// Accounts discovered during the initial item sync.
     #[graphql(name = "accounts")]
     pub accounts: Vec<Account>,
+}
+
+/// Opt-in switches for features still in development. Their APIs may change in breaking ways between releases.
+/// A disabled feature is hidden from the web app and its MCP tools are unavailable; stored data is kept.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "ExperimentalConfiguration")]
+pub struct ExperimentalConfiguration {
+    /// Tax projections: the Taxes page and the tax MCP tools.
+    #[graphql(name = "taxes")]
+    pub taxes: bool,
+    /// Credit card details on accounts (limit, annual fee, business flag) and card statistics.
+    #[graphql(name = "creditCardsExtended")]
+    pub credit_cards_extended: bool,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "FederalTaxComputation")]
+pub struct FederalTaxComputation {
+    #[graphql(name = "agi")]
+    pub agi: crate::money::Cents,
+    #[graphql(name = "standardDeduction")]
+    pub standard_deduction: crate::money::Cents,
+    #[graphql(name = "taxableIncome")]
+    pub taxable_income: crate::money::Cents,
+    #[graphql(name = "ordinaryTaxableIncome")]
+    pub ordinary_taxable_income: crate::money::Cents,
+    #[graphql(name = "preferentialTaxableIncome")]
+    pub preferential_taxable_income: crate::money::Cents,
+    #[graphql(name = "ordinaryIncomeTax")]
+    pub ordinary_income_tax: crate::money::Cents,
+    #[graphql(name = "preferentialTax")]
+    pub preferential_tax: crate::money::Cents,
+    /// Nonrefundable credit against ordinary + preferential tax: all of
+    /// foreignTaxPaid when at or under the de minimis amount, otherwise capped at
+    /// the Form 1116 limit approximated as regular tax × foreignSourceDividends ÷
+    /// taxableIncome. Never offsets NIIT.
+    #[graphql(name = "foreignTaxCredit")]
+    pub foreign_tax_credit: crate::money::Cents,
+    /// The limit foreignTaxCredit was capped at; equals foreignTaxPaid under the de minimis amount.
+    #[graphql(name = "foreignTaxCreditLimit")]
+    pub foreign_tax_credit_limit: crate::money::Cents,
+    #[graphql(name = "netInvestmentIncomeTax")]
+    pub net_investment_income_tax: crate::money::Cents,
+    /// ordinaryIncomeTax + preferentialTax − foreignTaxCredit + netInvestmentIncomeTax.
+    #[graphql(name = "totalIncomeTax")]
+    pub total_income_tax: crate::money::Cents,
+    /// Rate of the ordinary bracket containing the last ordinary dollar; 0 when ordinaryTaxableIncome is 0.
+    #[graphql(name = "marginalRate")]
+    pub marginal_rate: f64,
+    /// Rate of the preferential bracket containing the last stacked dollar; 0 when preferentialTaxableIncome is 0.
+    #[graphql(name = "preferentialMarginalRate")]
+    pub preferential_marginal_rate: f64,
+    /// totalIncomeTax / agi; 0 when agi is 0.
+    #[graphql(name = "effectiveRate")]
+    pub effective_rate: f64,
+    #[graphql(name = "withheld")]
+    pub withheld: crate::money::Cents,
+    #[graphql(name = "estimatedPayments")]
+    pub estimated_payments: crate::money::Cents,
+    /// Positive = owed, negative = refund.
+    #[graphql(name = "owed")]
+    pub owed: crate::money::Cents,
+    /// 90% of totalIncomeTax.
+    #[graphql(name = "safeHarborLiability")]
+    pub safe_harbor_liability: crate::money::Cents,
+    /// Zero when withholding plus estimated payments meet the safe harbor.
+    #[graphql(name = "safeHarborShortfall")]
+    pub safe_harbor_shortfall: crate::money::Cents,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "FederalTaxRates")]
+pub struct FederalTaxRates {
+    #[graphql(name = "standardDeduction")]
+    pub standard_deduction: crate::money::Cents,
+    #[graphql(name = "socialSecurityWageBase")]
+    pub social_security_wage_base: crate::money::Cents,
+    #[graphql(name = "socialSecurityRate")]
+    pub social_security_rate: f64,
+    #[graphql(name = "medicareRate")]
+    pub medicare_rate: f64,
+    #[graphql(name = "additionalMedicareThreshold")]
+    pub additional_medicare_threshold: crate::money::Cents,
+    #[graphql(name = "additionalMedicareRate")]
+    pub additional_medicare_rate: f64,
+    #[graphql(name = "netInvestmentIncomeThreshold")]
+    pub net_investment_income_threshold: crate::money::Cents,
+    #[graphql(name = "netInvestmentIncomeRate")]
+    pub net_investment_income_rate: f64,
+    #[graphql(name = "capitalLossDeductionCap")]
+    pub capital_loss_deduction_cap: crate::money::Cents,
+    #[graphql(name = "k401DeferralLimit")]
+    pub k401_deferral_limit: crate::money::Cents,
+    /// Foreign tax at or under this amount, all from 1099 passive income, is credited in full without the Form 1116 limit.
+    #[graphql(name = "foreignTaxCreditDeMinimis")]
+    pub foreign_tax_credit_de_minimis: crate::money::Cents,
+    #[graphql(name = "incomeBrackets")]
+    pub income_brackets: Vec<TaxBracket>,
+    /// Qualified dividend / long-term capital gain brackets, stacked on ordinary income.
+    #[graphql(name = "preferentialBrackets")]
+    pub preferential_brackets: Vec<TaxBracket>,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -1319,6 +1565,17 @@ impl HoldingRollup {
     }
 }
 
+/// Open credit cards grouped by the linked connection's institution name.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "InstitutionCardCount")]
+pub struct InstitutionCardCount {
+    /// Null for manual accounts with no connection.
+    #[graphql(name = "institutionName")]
+    pub institution_name: Option<String>,
+    #[graphql(name = "count")]
+    pub count: i32,
+}
+
 /// One account's balance inside a liability category, as of the report's date.
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "LiabilityAccountBalance")]
@@ -1394,6 +1651,21 @@ pub struct LlmCategorizationConfiguration {
     pub allowed_providers: Vec<LlmProvider>,
     #[graphql(name = "ollama")]
     pub ollama: OllamaProviderConfiguration,
+}
+
+/// Health of the background LLM categorization worker.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "LlmCategorizationStatus")]
+pub struct LlmCategorizationStatus {
+    /// False when categorization is enabled and its most recent batch failed. Always true when disabled.
+    #[graphql(name = "healthy")]
+    pub healthy: bool,
+    #[graphql(name = "lastError")]
+    pub last_error: Option<String>,
+    #[graphql(name = "lastErrorAt")]
+    pub last_error_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[graphql(name = "lastSuccessAt")]
+    pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -1526,6 +1798,34 @@ pub struct PassKeyAuthnConfiguration {
     pub webauthn_rp_name: String,
     #[graphql(name = "webauthnRpOrigins")]
     pub webauthn_rp_origins: Option<Vec<String>>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "PayrollTaxComputation")]
+pub struct PayrollTaxComputation {
+    #[graphql(name = "medicareWages")]
+    pub medicare_wages: crate::money::Cents,
+    #[graphql(name = "medicareTax")]
+    pub medicare_tax: crate::money::Cents,
+    #[graphql(name = "additionalMedicareTax")]
+    pub additional_medicare_tax: crate::money::Cents,
+    /// 6.2% of each pay stub's Social Security wages, summed per owner and capped
+    /// per owner at 6.2% of the wage base.
+    #[graphql(name = "socialSecurityTax")]
+    pub social_security_tax: crate::money::Cents,
+    #[graphql(name = "totalLiability")]
+    pub total_liability: crate::money::Cents,
+    /// Each pay stub counts at most 6.2% of its own Social Security wages up to the
+    /// wage base; an employer refunds its own over-withholding.
+    #[graphql(name = "socialSecurityWithheld")]
+    pub social_security_withheld: crate::money::Cents,
+    #[graphql(name = "medicareWithheld")]
+    pub medicare_withheld: crate::money::Cents,
+    #[graphql(name = "totalWithheld")]
+    pub total_withheld: crate::money::Cents,
+    /// Negative = excess withheld across employers (refundable credit).
+    #[graphql(name = "owed")]
+    pub owed: crate::money::Cents,
 }
 
 /// A Plaid API credential pair (client_id + secret). Secrets are never exposed
@@ -1810,6 +2110,17 @@ pub struct SetBudgetPayload {
     pub budget: Budget,
 }
 
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "SetTaxProfilePayload")]
+pub struct SetTaxProfilePayload {
+    #[graphql(name = "profile")]
+    pub profile: TaxProfile,
+    /// The partner's profile whenever partnerOwnerId is set, plus every former
+    /// partner that was un-paired; empty when none.
+    #[graphql(name = "affectedProfiles")]
+    pub affected_profiles: Vec<TaxProfile>,
+}
+
 /// A claimed SimpleFIN Access Token. The underlying Access URL is write-only.
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "SimpleFinAccessToken")]
@@ -1921,6 +2232,71 @@ pub struct SpendingByCategoryReport {
     pub categories: Vec<CategorySpendingAggregate>,
 }
 
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "StateTaxComputation")]
+pub struct StateTaxComputation {
+    /// Two-letter USPS state code.
+    #[graphql(name = "state")]
+    pub state: String,
+    #[graphql(name = "agi")]
+    pub agi: crate::money::Cents,
+    #[graphql(name = "standardDeduction")]
+    pub standard_deduction: crate::money::Cents,
+    #[graphql(name = "taxableIncome")]
+    pub taxable_income: crate::money::Cents,
+    /// Tax from the brackets before credits.
+    #[graphql(name = "bracketTax")]
+    pub bracket_tax: crate::money::Cents,
+    /// Personal exemption credit after its phase-out, floored at 0 and never more than bracketTax.
+    #[graphql(name = "exemptionCredit")]
+    pub exemption_credit: crate::money::Cents,
+    /// bracketTax less exemptionCredit, floored at 0.
+    #[graphql(name = "incomeTax")]
+    pub income_tax: crate::money::Cents,
+    /// 0 when taxableIncome is 0.
+    #[graphql(name = "marginalRate")]
+    pub marginal_rate: f64,
+    #[graphql(name = "withheld")]
+    pub withheld: crate::money::Cents,
+    #[graphql(name = "estimatedPayments")]
+    pub estimated_payments: crate::money::Cents,
+    #[graphql(name = "owed")]
+    pub owed: crate::money::Cents,
+    #[graphql(name = "sdiWithheld")]
+    pub sdi_withheld: crate::money::Cents,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "StateTaxRates")]
+pub struct StateTaxRates {
+    /// Two-letter USPS state code.
+    #[graphql(name = "state")]
+    pub state: String,
+    #[graphql(name = "standardDeduction")]
+    pub standard_deduction: crate::money::Cents,
+    /// State disability insurance rate on wages; 0 where the state has none.
+    #[graphql(name = "sdiRate")]
+    pub sdi_rate: f64,
+    /// Nonrefundable personal exemption credit before any phase-out; 0 where the state has none.
+    #[graphql(name = "personalExemptionCredit")]
+    pub personal_exemption_credit: crate::money::Cents,
+    /// Federal AGI above which the exemption credit phases out.
+    #[graphql(name = "exemptionPhaseOutThreshold")]
+    pub exemption_phase_out_threshold: crate::money::Cents,
+    /// Width of each phase-out step of federal AGI over the threshold.
+    #[graphql(name = "exemptionPhaseOutStep")]
+    pub exemption_phase_out_step: crate::money::Cents,
+    /// Credit lost per step, or fraction of a step, over the threshold.
+    #[graphql(name = "exemptionPhaseOutReduction")]
+    pub exemption_phase_out_reduction: crate::money::Cents,
+    /// Empty for states without an income tax; marginal rate and income tax are then 0.
+    #[graphql(name = "incomeBrackets")]
+    pub income_brackets: Vec<TaxBracket>,
+    /// Caveat shown under the bracket table, e.g. a surcharge folded into the top row.
+    #[graphql(name = "note")]
+    pub note: Option<String>,
+}
+
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
 #[graphql(name = "Tag")]
 #[graphql(complex)]
@@ -1950,6 +2326,351 @@ impl Tag {
 pub struct TagList {
     #[graphql(name = "items")]
     pub items: Vec<Tag>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxBracket")]
+pub struct TaxBracket {
+    #[graphql(name = "from")]
+    pub from: crate::money::Cents,
+    /// Null for the top bracket.
+    #[graphql(name = "to")]
+    pub to: Option<crate::money::Cents>,
+    #[graphql(name = "rate")]
+    pub rate: f64,
+    /// Tax accumulated through the brackets below this one.
+    #[graphql(name = "cumulativeTax")]
+    pub cumulative_tax: crate::money::Cents,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxComputation")]
+pub struct TaxComputation {
+    #[graphql(name = "income")]
+    pub income: TaxIncomeComputation,
+    #[graphql(name = "federal")]
+    pub federal: FederalTaxComputation,
+    #[graphql(name = "payroll")]
+    pub payroll: PayrollTaxComputation,
+    #[graphql(name = "state")]
+    pub state: StateTaxComputation,
+    #[graphql(name = "totals")]
+    pub totals: TaxTotals,
+}
+
+/// Dividends from one fund at one institution for the year (1099-DIV).
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxDividend")]
+#[graphql(complex)]
+pub struct TaxDividend {
+    #[graphql(skip)]
+    pub id: i64,
+    /// The owner whose profile the dividend was entered under.
+    #[graphql(name = "owner")]
+    pub owner: Owner,
+    #[graphql(name = "fund")]
+    pub fund: String,
+    #[graphql(name = "institution")]
+    pub institution: Option<String>,
+    /// Box 1a.
+    #[graphql(name = "gross")]
+    pub gross: crate::money::Cents,
+    /// Box 1b; taxed at preferential rates federally, ordinary for the state.
+    #[graphql(name = "qualified")]
+    pub qualified: crate::money::Cents,
+    /// gross less qualified.
+    #[graphql(name = "nonQualified")]
+    pub non_qualified: crate::money::Cents,
+    /// Portion attributable to US government obligations; exempt from state income tax.
+    #[graphql(name = "usGovernment")]
+    pub us_government: crate::money::Cents,
+    /// Box 7; credited against federal income tax (see FederalTaxComputation.foreignTaxCredit).
+    #[graphql(name = "foreignTaxPaid")]
+    pub foreign_tax_paid: crate::money::Cents,
+    #[graphql(name = "updatedAt")]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_graphql::ComplexObject]
+impl TaxDividend {
+    #[graphql(name = "id")]
+    async fn id(&self) -> async_graphql::ID {
+        crate::ids::GlobalId::new(crate::ids::GlobalIdType::TaxDividend, self.id)
+            .encoded_string()
+            .into()
+    }
+}
+
+/// Everything the Taxes page needs for one owner and year.
+///
+/// When the profile is MARRIED_FILING_JOINTLY with a partner, the estimate is
+/// joint: payStubs, dividends and items hold both owners' sources (each record's
+/// owner says whose it is) and computation is the single joint computation over
+/// all of them. The Social Security wage base still applies per owner and the
+/// elective deferral limit per pay stub. Because paired profiles share filingStatus
+/// and residentState, supported, rates and computation are identical whichever
+/// of the two owners is requested.
+///
+/// Every other case, including MARRIED_FILING_SEPARATELY with a partner and
+/// MARRIED_FILING_JOINTLY without one, covers only the requested owner's sources.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxEstimate")]
+pub struct TaxEstimate {
+    /// The requested owner's profile, also on a joint estimate.
+    #[graphql(name = "profile")]
+    pub profile: TaxProfile,
+    /// In insertion order; on a joint estimate the profile owner's first, then the partner's.
+    #[graphql(name = "payStubs")]
+    pub pay_stubs: Vec<TaxPayStub>,
+    /// In insertion order; on a joint estimate the profile owner's first, then the partner's.
+    #[graphql(name = "dividends")]
+    pub dividends: Vec<TaxDividend>,
+    /// In insertion order; on a joint estimate the profile owner's first, then the partner's.
+    #[graphql(name = "items")]
+    pub items: Vec<TaxItem>,
+    /// False when no rate table exists for the profile's year, filing status and
+    /// resident state. rates and computation are then null.
+    #[graphql(name = "supported")]
+    pub supported: bool,
+    /// False when payStubs, dividends, and items are all empty.
+    #[graphql(name = "hasSourceData")]
+    pub has_source_data: bool,
+    #[graphql(name = "rates")]
+    pub rates: Option<TaxRates>,
+    #[graphql(name = "computation")]
+    pub computation: Option<TaxComputation>,
+}
+
+/// Income reconciliation. Wages, dividends and items are summed across all of the
+/// estimate's sources: both owners' on a joint estimate (see TaxEstimate).
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxIncomeComputation")]
+pub struct TaxIncomeComputation {
+    #[graphql(name = "medicareWages")]
+    pub medicare_wages: crate::money::Cents,
+    /// Sum of per-stub k401Deferrals, each capped at the elective deferral limit.
+    #[graphql(name = "k401Deferrals")]
+    pub k401_deferrals: crate::money::Cents,
+    #[graphql(name = "otherPreTax")]
+    pub other_pre_tax: crate::money::Cents,
+    /// Sum of per-stub hsaContributions; added back to stateAgi when the state is CA.
+    #[graphql(name = "hsaContributions")]
+    pub hsa_contributions: crate::money::Cents,
+    #[graphql(name = "otherWages")]
+    pub other_wages: crate::money::Cents,
+    /// Box 1 / Box 16: Medicare wages less pre-tax deductions, plus other wages.
+    #[graphql(name = "taxableWages")]
+    pub taxable_wages: crate::money::Cents,
+    #[graphql(name = "interest")]
+    pub interest: crate::money::Cents,
+    #[graphql(name = "grossDividends")]
+    pub gross_dividends: crate::money::Cents,
+    #[graphql(name = "qualifiedDividends")]
+    pub qualified_dividends: crate::money::Cents,
+    #[graphql(name = "nonQualifiedDividends")]
+    pub non_qualified_dividends: crate::money::Cents,
+    #[graphql(name = "usGovernmentDividends")]
+    pub us_government_dividends: crate::money::Cents,
+    #[graphql(name = "foreignTaxPaid")]
+    pub foreign_tax_paid: crate::money::Cents,
+    /// Approximation of foreign-source income: the gross dividends of every fund that reported foreign tax paid.
+    #[graphql(name = "foreignSourceDividends")]
+    pub foreign_source_dividends: crate::money::Cents,
+    #[graphql(name = "shortTermCapitalGain")]
+    pub short_term_capital_gain: crate::money::Cents,
+    #[graphql(name = "longTermCapitalGain")]
+    pub long_term_capital_gain: crate::money::Cents,
+    #[graphql(name = "netCapitalGain")]
+    pub net_capital_gain: crate::money::Cents,
+    /// Short-term gain remaining after a long-term loss offsets it; taxed as ordinary income.
+    #[graphql(name = "ordinaryShortTermGain")]
+    pub ordinary_short_term_gain: crate::money::Cents,
+    /// Long-term gain remaining after a short-term loss offsets it; taxed at preferential rates.
+    #[graphql(name = "preferentialLongTermGain")]
+    pub preferential_long_term_gain: crate::money::Cents,
+    /// Negative or zero; net loss capped at the year's deduction cap.
+    #[graphql(name = "capitalLossDeduction")]
+    pub capital_loss_deduction: crate::money::Cents,
+    #[graphql(name = "federalAgi")]
+    pub federal_agi: crate::money::Cents,
+    /// Federal AGI less US government obligation dividends, plus HSA contributions when the state is CA.
+    #[graphql(name = "stateAgi")]
+    pub state_agi: crate::money::Cents,
+    /// federalAgi less W-2 taxable wages (taxableWages − otherWages).
+    #[graphql(name = "netInvestmentIncome")]
+    pub net_investment_income: crate::money::Cents,
+    /// Qualified dividends plus preferential long-term gain.
+    #[graphql(name = "preferentialIncome")]
+    pub preferential_income: crate::money::Cents,
+    /// Denominator for the total-tax percentage: Medicare wages + interest + gross dividends + positive net gain.
+    #[graphql(name = "grossIncome")]
+    pub gross_income: crate::money::Cents,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxItem")]
+#[graphql(complex)]
+pub struct TaxItem {
+    #[graphql(skip)]
+    pub id: i64,
+    /// The owner whose profile the item was entered under.
+    #[graphql(name = "owner")]
+    pub owner: Owner,
+    #[graphql(name = "group")]
+    pub group: TaxItemGroup,
+    #[graphql(name = "name")]
+    pub name: String,
+    #[graphql(name = "amount")]
+    pub amount: crate::money::Cents,
+    #[graphql(name = "updatedAt")]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_graphql::ComplexObject]
+impl TaxItem {
+    #[graphql(name = "id")]
+    async fn id(&self) -> async_graphql::ID {
+        crate::ids::GlobalId::new(crate::ids::GlobalIdType::TaxItem, self.id)
+            .encoded_string()
+            .into()
+    }
+}
+
+/// Year-to-date W-2 box values for one employer. Values the caller omits on
+/// creation are derived from Medicare wages at the year's rates (see
+/// CreateTaxPayStubInput) and stored, so every field here is concrete.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxPayStub")]
+#[graphql(complex)]
+pub struct TaxPayStub {
+    #[graphql(skip)]
+    pub id: i64,
+    /// The owner whose profile the pay stub was entered under.
+    #[graphql(name = "owner")]
+    pub owner: Owner,
+    #[graphql(name = "employer")]
+    pub employer: String,
+    /// Box 5.
+    #[graphql(name = "medicareWages")]
+    pub medicare_wages: crate::money::Cents,
+    /// Box 1 / Box 16: medicareWages less k401Deferrals (capped at the year's
+    /// elective deferral limit when a rate table exists) and otherPreTax.
+    #[graphql(name = "taxableWages")]
+    pub taxable_wages: crate::money::Cents,
+    /// Box 12D as entered; capped at the year's elective deferral limit when computing.
+    #[graphql(name = "k401Deferrals")]
+    pub k401_deferrals: crate::money::Cents,
+    /// Section 125 / HSA pre-tax deductions.
+    #[graphql(name = "otherPreTax")]
+    pub other_pre_tax: crate::money::Cents,
+    /// Payroll HSA contributions already excluded from medicareWages. California
+    /// does not recognize HSAs, so they are added back to state AGI when the
+    /// resident state is CA.
+    #[graphql(name = "hsaContributions")]
+    pub hsa_contributions: crate::money::Cents,
+    /// Box 3.
+    #[graphql(name = "socialSecurityWages")]
+    pub social_security_wages: crate::money::Cents,
+    /// Box 2.
+    #[graphql(name = "federalWithheld")]
+    pub federal_withheld: crate::money::Cents,
+    /// Box 4.
+    #[graphql(name = "socialSecurityWithheld")]
+    pub social_security_withheld: crate::money::Cents,
+    /// Box 6.
+    #[graphql(name = "medicareWithheld")]
+    pub medicare_withheld: crate::money::Cents,
+    /// Box 17.
+    #[graphql(name = "stateWithheld")]
+    pub state_withheld: crate::money::Cents,
+    #[graphql(name = "sdiWithheld")]
+    pub sdi_withheld: crate::money::Cents,
+    #[graphql(name = "updatedAt")]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_graphql::ComplexObject]
+impl TaxPayStub {
+    #[graphql(name = "id")]
+    async fn id(&self) -> async_graphql::ID {
+        crate::ids::GlobalId::new(crate::ids::GlobalIdType::TaxPayStub, self.id)
+            .encoded_string()
+            .into()
+    }
+}
+
+/// One owner's filing choices for one tax year. Required before any estimate.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxProfile")]
+#[graphql(complex)]
+pub struct TaxProfile {
+    #[graphql(skip)]
+    pub id: i64,
+    #[graphql(name = "owner")]
+    pub owner: Owner,
+    #[graphql(name = "year")]
+    pub year: i32,
+    #[graphql(name = "filingStatus")]
+    pub filing_status: FilingStatus,
+    /// Two-letter USPS state code, e.g. "CA".
+    #[graphql(name = "residentState")]
+    pub resident_state: String,
+    /// The owner this profile files with. Set only when filingStatus is
+    /// MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY, and optional even then.
+    /// The partner's profile for the same year always mirrors it: same
+    /// filingStatus and residentState, with its partner pointing back at this
+    /// profile's owner. Deleting the partner's profile (deleteTaxProfile) or the
+    /// partner owner (deleteOwner) un-pairs this profile: partner is cleared and
+    /// filingStatus is reset to SINGLE; residentState is kept.
+    #[graphql(name = "partner")]
+    pub partner: Option<Owner>,
+    #[graphql(name = "updatedAt")]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_graphql::ComplexObject]
+impl TaxProfile {
+    #[graphql(name = "id")]
+    async fn id(&self) -> async_graphql::ID {
+        crate::ids::GlobalId::new(crate::ids::GlobalIdType::TaxProfile, self.id)
+            .encoded_string()
+            .into()
+    }
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "TaxProfileList")]
+pub struct TaxProfileList {
+    #[graphql(name = "items")]
+    pub items: Vec<TaxProfile>,
+}
+
+/// Constants for one year, filing status and state. Maintained by hand in the server.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxRates")]
+pub struct TaxRates {
+    #[graphql(name = "year")]
+    pub year: i32,
+    #[graphql(name = "filingStatus")]
+    pub filing_status: FilingStatus,
+    #[graphql(name = "federal")]
+    pub federal: FederalTaxRates,
+    #[graphql(name = "state")]
+    pub state: StateTaxRates,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxTotals")]
+pub struct TaxTotals {
+    /// Federal income tax + payroll tax + state income tax + SDI.
+    #[graphql(name = "totalTaxes")]
+    pub total_taxes: crate::money::Cents,
+    /// Sum of federal, payroll, and state owed; negative = net refund.
+    #[graphql(name = "totalOwed")]
+    pub total_owed: crate::money::Cents,
+    /// totalTaxes / grossIncome; 0 when grossIncome is 0.
+    #[graphql(name = "effectiveRateOfGrossIncome")]
+    pub effective_rate_of_gross_income: f64,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
@@ -2135,6 +2856,27 @@ pub struct UpdateRulePayload {
 pub struct UpdateTagPayload {
     #[graphql(name = "tag")]
     pub tag: Tag,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxDividendPayload")]
+pub struct UpdateTaxDividendPayload {
+    #[graphql(name = "dividend")]
+    pub dividend: TaxDividend,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxItemPayload")]
+pub struct UpdateTaxItemPayload {
+    #[graphql(name = "item")]
+    pub item: TaxItem,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxPayStubPayload")]
+pub struct UpdateTaxPayStubPayload {
+    #[graphql(name = "payStub")]
+    pub pay_stub: TaxPayStub,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]

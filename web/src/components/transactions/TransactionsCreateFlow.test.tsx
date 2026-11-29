@@ -17,7 +17,7 @@ function Flow({ initialStep }: { initialStep: CreateStep }) {
 }
 
 function renderFlow(initialStep: CreateStep) {
-  return renderWithProviders(<Flow initialStep={initialStep} />, { auth: {}, withGraphql: true })
+  return renderWithProviders(<Flow initialStep={initialStep} />, { withGraphql: true })
 }
 
 describe('TransactionsCreateFlow', () => {

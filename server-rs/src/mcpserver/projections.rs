@@ -1,8 +1,13 @@
 use serde::Serialize;
 
 use crate::{
-    ids::{GlobalId, GlobalIdType},
-    schema::{Account, AccountType, Asset, AssetClassifier, AssetType, Category, CategoryGroup, CategoryKind, Owner},
+    graph::HydratedAccount,
+    ids::{Date, GlobalId, GlobalIdType},
+    money::Cents,
+    schema::{
+        Account, AccountType, Asset, AssetClassifier, AssetType, Category, CategoryGroup, CategoryKind,
+        CreditCardDetails, Owner,
+    },
 };
 
 pub(super) fn encode(typ: GlobalIdType, id: i64) -> String {
@@ -38,14 +43,45 @@ pub(super) struct LeanAccount {
     pub(super) r#type: AccountType,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) subtype: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) mask: Option<String>,
     pub(super) owner_id: String,
     pub(super) owner_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) institution_name: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) manual: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) closed: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) opened_at: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) closed_at: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) credit_card: Option<LeanCreditCard>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LeanCreditCard {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) credit_limit: Option<Cents>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) annual_fee: Option<Cents>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) annual_fee_date: Option<Date>,
+    pub(super) is_business: bool,
+}
+
+pub(super) fn map_credit_card(details: CreditCardDetails) -> LeanCreditCard {
+    LeanCreditCard {
+        credit_limit: details.credit_limit,
+        annual_fee: details.annual_fee,
+        annual_fee_date: details.annual_fee_date,
+        is_business: details.is_business,
+    }
 }
 
 pub(super) fn map_account(account: Account) -> LeanAccount {
@@ -54,11 +90,24 @@ pub(super) fn map_account(account: Account) -> LeanAccount {
         name: account.name,
         r#type: account.r#type,
         subtype: account.subtype,
+        mask: account.mask,
         owner_id: encode(GlobalIdType::Owner, account.owner.id),
         owner_name: account.owner.name,
+        institution_name: None,
         manual: account.manual,
         closed: account.closed,
         hidden: account.hidden,
+        opened_at: account.opened_at,
+        closed_at: account.closed_at,
+        credit_card: None,
+    }
+}
+
+pub(super) fn map_hydrated_account(hydrated: HydratedAccount) -> LeanAccount {
+    LeanAccount {
+        institution_name: hydrated.institution_name,
+        credit_card: hydrated.credit_card.map(map_credit_card),
+        ..map_account(hydrated.account)
     }
 }
 

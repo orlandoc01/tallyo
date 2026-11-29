@@ -10,7 +10,7 @@ import { createProvidersWrapper } from '../test/renderWithProviders'
 import type { NetWorthInput } from '../types/graphql'
 import { useNetWorth } from './useNetWorth'
 
-const wrapper = createProvidersWrapper({ withGraphql: true, auth: {} })
+const wrapper = createProvidersWrapper({ withGraphql: true })
 
 // Liability rows carry their own balance so a historical report never rewrites the cached Account.
 function reportAsOf(asOfDate: string | null) {
@@ -49,7 +49,7 @@ describe('useNetWorth', () => {
       },
     })
 
-    const { result } = renderHook(() => useNetWorth({}), { wrapper: createProvidersWrapper({ withGraphql: true, auth: {} }) })
+    const { result } = renderHook(() => useNetWorth({}), { wrapper: createProvidersWrapper({ withGraphql: true }) })
 
     await waitFor(() => expect(result.current.fetching).toBe(false))
     expect(result.current.report?.currentNetWorthUSD).toBe(1000)

@@ -1,4 +1,5 @@
 mod accounts;
+mod credit_card_details;
 mod mapping;
 mod owners;
 mod subtypes;
@@ -11,6 +12,7 @@ pub mod simplefin_tokens;
 
 pub use accounts::*;
 pub use connections::*;
+pub use credit_card_details::*;
 pub use evm_wallets::*;
 pub use owners::*;
 pub use plaid_items::*;

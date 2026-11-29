@@ -100,25 +100,25 @@ pub(super) struct LeanTransactionConnection {
     pub(super) total_count: i32,
 }
 
+impl From<PageInfo> for LeanPageInfo {
+    fn from(page_info: PageInfo) -> Self {
+        Self {
+            has_next_page: page_info.has_next_page,
+            has_previous_page: page_info.has_previous_page,
+            start_cursor: page_info.start_cursor,
+            end_cursor: page_info.end_cursor,
+        }
+    }
+}
+
 pub(super) fn map_transaction_connection(connection: TransactionConnection) -> LeanTransactionConnection {
-    let PageInfo {
-        has_next_page,
-        has_previous_page,
-        start_cursor,
-        end_cursor,
-    } = connection.page_info;
     LeanTransactionConnection {
         items: connection
             .edges
             .into_iter()
             .map(|edge| map_transaction(edge.node))
             .collect(),
-        page_info: LeanPageInfo {
-            has_next_page,
-            has_previous_page,
-            start_cursor,
-            end_cursor,
-        },
+        page_info: connection.page_info.into(),
         total_count: connection.total_count,
     }
 }

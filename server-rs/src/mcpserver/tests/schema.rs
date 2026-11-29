@@ -3,11 +3,12 @@ use serde_json::Value;
 
 use super::{Client, all_scopes, server};
 use crate::{
+    admin::ExperimentalConfig,
     mcpserver::tools::{TOOLS, ToolSpec, input_schema},
     schema::TransactionsInput,
 };
 
-const GO_TOOL_NAMES: [&str; 26] = [
+const GO_TOOL_NAMES: [&str; 43] = [
     "list_transactions",
     "get_transaction",
     "spending_by_category",
@@ -16,14 +17,19 @@ const GO_TOOL_NAMES: [&str; 26] = [
     "list_categories",
     "list_category_groups",
     "list_accounts",
+    "credit_card_stats",
     "net_worth",
     "portfolio_analysis",
+    "list_snapshots",
     "list_recurring_charges",
     "list_rules",
     "list_plaid_items",
     "list_plaid_credentials",
     "list_owners",
     "budget_report",
+    "tax_estimate",
+    "list_tax_profiles",
+    "tax_rates",
     "bulk_update_transactions",
     "create_rule",
     "delete_rule",
@@ -34,6 +40,18 @@ const GO_TOOL_NAMES: [&str; 26] = [
     "update_account",
     "create_manual_account",
     "set_budget",
+    "update_snapshot_holdings",
+    "delete_snapshot_holdings",
+    "copy_snapshot",
+    "delete_snapshot",
+    "set_tax_profile",
+    "create_tax_pay_stub",
+    "update_tax_pay_stub",
+    "create_tax_dividend",
+    "update_tax_dividend",
+    "create_tax_item",
+    "update_tax_item",
+    "delete_tax_entry",
 ];
 
 #[test]
@@ -41,7 +59,7 @@ fn registered_tools_marshal_input_schema() -> Result<()> {
     let names = TOOLS.iter().map(|spec| spec.name).collect::<Vec<_>>();
     assert_eq!(names, GO_TOOL_NAMES);
     for spec in &TOOLS {
-        let tool = serde_json::to_value(spec.definition())?;
+        let tool = serde_json::to_value(spec.definition(ExperimentalConfig::default()))?;
         assert_eq!(tool["inputSchema"]["type"], "object", "{}", spec.name);
         assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{}", spec.name);
         assert!(
@@ -49,9 +67,18 @@ fn registered_tools_marshal_input_schema() -> Result<()> {
             "{}",
             spec.name
         );
-        let read_only = names[..16].contains(&spec.name);
+        let read_only = names[..21].contains(&spec.name);
         assert_eq!(tool["annotations"]["readOnlyHint"], read_only, "{}", spec.name);
-        let destructive = ["delete_rule", "delete_transaction", "bulk_delete_transactions"].contains(&spec.name);
+        let destructive = [
+            "delete_rule",
+            "delete_transaction",
+            "bulk_delete_transactions",
+            "delete_snapshot_holdings",
+            "copy_snapshot",
+            "delete_snapshot",
+            "delete_tax_entry",
+        ]
+        .contains(&spec.name);
         assert_eq!(
             tool["annotations"]["destructiveHint"].as_bool(),
             destructive.then_some(true),

@@ -12,6 +12,7 @@ use crate::{
         CreateOwnerInput, EvmChain, EvmChainList, OwnerList, RecurringChargeList, RemoveManualAccountInput,
         RemoveManualAccountPayload, UpdateAccountInput, UpdateAccountPayload,
     },
+    taxes,
     transactions::store as transactions,
     wealth::{RealEstateDetails, SnapshotPersister, UpdateRealEstate, store as wealth},
 };
@@ -69,32 +70,44 @@ impl Resolver {
 
     pub async fn delete_owner(&self, id: &async_graphql::ID) -> Result<bool> {
         let owner_id = local_id(id, GlobalIdType::Owner)?;
-        accounts::delete_owner(&self.pool, owner_id)
-            .await
-            .context("delete owner")
+        taxes::delete_owner(&self.pool, owner_id).await.context("delete owner")
     }
 
     pub async fn create_manual_account(&self, input: CreateManualAccountInput) -> Result<CreateManualAccountPayload> {
-        let owner_id = local_id(&input.owner_id, GlobalIdType::Owner)?;
-        let connection_id = input
-            .connection_id
+        let CreateManualAccountInput {
+            connection_id,
+            name,
+            owner_id,
+            r#type,
+            notes,
+            closed,
+            hidden,
+            credit_card,
+            opened_at,
+            closed_at,
+        } = input;
+        let owner_id = local_id(&owner_id, GlobalIdType::Owner)?;
+        let connection_id = connection_id
             .as_ref()
             .map(|id| local_id(id, GlobalIdType::Connection))
             .transpose()?;
         ensure!(
-            input.r#type != AccountType::Property,
+            r#type != AccountType::Property,
             ApiError::bad_input("real estate accounts must be created via linkRealEstate")
         );
         let account = accounts::create_manual_account(
             &self.pool,
             CreateManualAccount {
                 connection_id,
-                name: input.name,
+                name,
                 owner_id,
-                account_type: input.r#type,
-                notes: input.notes,
-                closed: input.closed,
-                hidden: input.hidden,
+                account_type: r#type,
+                notes,
+                closed,
+                hidden,
+                opened_at,
+                closed_at,
+                credit_card,
             },
         )
         .await?;
@@ -106,28 +119,43 @@ impl Resolver {
     }
 
     pub async fn update_account(&self, input: UpdateAccountInput) -> Result<UpdateAccountPayload> {
-        let account_id = local_id(&input.id, GlobalIdType::Account)?;
-        let owner_id = input
-            .owner_id
+        let UpdateAccountInput {
+            id,
+            name,
+            owner_id,
+            r#type,
+            subtype,
+            notes,
+            closed,
+            hidden,
+            credit_card,
+            opened_at,
+            closed_at,
+        } = input;
+        let account_id = local_id(&id, GlobalIdType::Account)?;
+        let owner_id = owner_id
             .as_ref()
             .map(|id| local_id(id, GlobalIdType::Owner))
             .transpose()?;
-        let name = input.name.clone();
+        let synced_name = name.clone();
         let account = accounts::update_account(
             &self.pool,
             account_id,
             AccountUpdate {
-                name: input.name,
+                name,
                 owner_id,
-                account_type: input.r#type,
-                subtype: input.subtype,
-                notes: input.notes,
-                closed: input.closed,
-                hidden: input.hidden,
+                account_type: r#type,
+                subtype,
+                notes,
+                closed,
+                hidden,
+                opened_at,
+                closed_at,
+                credit_card,
             },
         )
         .await?;
-        if let Some(name) = name.filter(|_| account.r#type == AccountType::Property) {
+        if let Some(name) = synced_name.filter(|_| account.r#type == AccountType::Property) {
             self.sync_real_estate_name(account_id, name).await?;
         }
         Ok(UpdateAccountPayload { account })

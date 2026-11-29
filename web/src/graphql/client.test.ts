@@ -3,6 +3,7 @@ import type { Cache } from '@urql/exchange-graphcache'
 import type { Account, BudgetReport, Category, CategoryGroup, Connection, PlaidItem, Rule, Transaction, TransactionConnection, TransactionsFilter } from '../types/graphql'
 import { createGraphqlClient } from './client'
 import { accountMutationUpdaters, removeConnectionAndAccountsFromCachedLists, upsertAccountInCachedLists, upsertConnectionInCachedLists } from './cache/accounts'
+import { adminMutationUpdaters } from './cache/admin'
 import { removeBudgetFromCachedReports, updateCachedBudgetReports } from './cache/budgets'
 import { removeCategoryFromCachedLists, upsertCategoryGroupInCachedLists, upsertCategoryInCachedLists } from './cache/categories'
 import { removeRuleFromCachedLists, upsertRuleInCachedLists } from './cache/rules'
@@ -229,6 +230,14 @@ describe('graphql client', () => {
   it('createGraphqlClient returns a client', () => {
     const client = createGraphqlClient()
     expect(client).toBeDefined()
+  })
+
+  it('invalidates the LLM health status after a configuration save', () => {
+    const { cache, invalidated } = invalidationCache()
+
+    adminMutationUpdaters.updateConfiguration({ updateConfiguration: { configuration: {} } }, { input: {} }, cache)
+
+    expect(invalidated).toEqual(['llmCategorizationStatus'])
   })
 
   it('invalidates wealth resolution roots after resolving a balance review', () => {

@@ -26,7 +26,7 @@ function Flow({ initialStep, onManualAccount = vi.fn() }: { initialStep: Linking
 }
 
 function renderFlow(initialStep: LinkingStep, onManualAccount?: () => void) {
-  return renderWithProviders(<Flow initialStep={initialStep} onManualAccount={onManualAccount} />, { auth: {}, withGraphql: true })
+  return renderWithProviders(<Flow initialStep={initialStep} onManualAccount={onManualAccount} />, { withGraphql: true })
 }
 
 describe('AddAccountModals', () => {

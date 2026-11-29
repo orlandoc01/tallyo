@@ -12,6 +12,8 @@ export const PORTFOLIO_PATHS = [
   'portfolio/assets/:asset_id/:asset_tab',
 ] as const
 
+export const TAXES_PATHS = ['taxes', 'taxes/:tab', 'taxes/:tab/:sub'] as const
+
 export const TRANSACTION_PATHS = ['transactions', 'transactions/:transaction_id'] as const
 
 export const REVIEW_PATHS = [

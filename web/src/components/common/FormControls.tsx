@@ -1,13 +1,13 @@
 import clsx from 'clsx'
-import { ChevronDown, Search } from 'lucide-react'
+import { ChevronDown, Search, TriangleAlert } from 'lucide-react'
 import type { HTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 
 const labelClass = 'text-xs text-text-muted'
-const controlClass = 'mt-1 block w-full rounded-md border border-border-strong px-3 text-[13px] text-text-1 placeholder:text-text-faint focus:border-brand-600 focus:outline-none disabled:opacity-50'
-const inputHeightClass = 'h-9 lg:h-8'
+const controlClass = 'mt-1 block w-full rounded-md border border-border-strong text-[13px] text-text-1 placeholder:text-text-faint focus:border-brand-600 focus:outline-none disabled:opacity-50'
+const inputHeightClass = 'h-9 px-3 lg:h-8'
 // Sheet fields sit on the sheet surface, so they take the page background and a 40px touch height.
-const fieldVariantClass = { default: 'bg-surface dark:bg-bg', sheet: 'bg-bg' } as const
-const inputVariantHeightClass = { default: inputHeightClass, sheet: 'h-10' } as const
+const fieldVariantClass = { default: 'bg-surface dark:bg-bg', sheet: 'bg-bg', inline: 'bg-raised' } as const
+const inputVariantHeightClass = { default: inputHeightClass, sheet: 'h-10 px-3', inline: 'h-7 px-2' } as const
 
 export type FieldVariant = keyof typeof fieldVariantClass
 
@@ -57,7 +57,7 @@ export function TextAreaField({ ariaLabel, className, controlClassName, hideLabe
   return (
     <label className={clsx('block', className)}>
       <span className={hideLabel ? 'sr-only' : clsx(labelClass, labelClassName)}>{label}{labelSuffix}</span>
-      <textarea aria-label={ariaLabel ?? label} className={clsx(controlClass, 'py-2', fieldVariantClass[variant], hideLabel && 'mt-0', mono && 'font-mono', minHeight, controlClassName)} onChange={(event) => onChange(event.target.value)} {...props} />
+      <textarea aria-label={ariaLabel ?? label} className={clsx(controlClass, 'px-3 py-2', fieldVariantClass[variant], hideLabel && 'mt-0', mono && 'font-mono', minHeight, controlClassName)} onChange={(event) => onChange(event.target.value)} {...props} />
     </label>
   )
 }
@@ -143,16 +143,27 @@ export function FieldLabel({ children, label }: { children: ReactNode; label: st
   return <label className="block"><span className={labelClass}>{label}</span>{children}</label>
 }
 
-export function FormError({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
-  return <p className={clsx('rounded-md bg-negative/10 px-4 py-3 text-sm text-negative', className)} id={id}>{children}</p>
+export function FormError({ children, className, id, role }: { children: ReactNode; className?: string; id?: string; role?: 'alert' }) {
+  return <p className={clsx('rounded-md bg-negative/10 px-4 py-3 text-sm text-negative', className)} id={id} role={role}>{children}</p>
 }
 
 export function FormSuccess({ children }: { children: ReactNode }) {
   return <p className="rounded-md bg-positive/10 px-4 py-3 text-sm text-positive">{children}</p>
 }
 
-export function FormWarning({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={clsx('rounded-md bg-warning/10 px-4 py-3 text-[13px] text-warning', className)}>{children}</p>
+const formWarningVariantClass = {
+  default: 'rounded-md bg-warning/10 px-4 py-3 text-[13px] text-warning',
+  amber: 'flex items-start gap-2 rounded-md border border-[var(--tint-amber-border)] bg-[rgba(255,178,36,.12)] px-3 py-2.5 text-xs leading-4 text-[var(--tint-amber-text)]',
+} as const
+
+// The amber variant is a live status banner (icon + role="status") for conditions that change under the user.
+export function FormWarning({ children, className, variant = 'default' }: { children: ReactNode; className?: string; variant?: keyof typeof formWarningVariantClass }) {
+  return (
+    <p className={clsx(formWarningVariantClass[variant], className)} role={variant === 'amber' ? 'status' : undefined}>
+      {variant === 'amber' ? <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" /> : null}
+      {children}
+    </p>
+  )
 }
 
 export function SectionLabel({ as: Component = 'h2', children, className }: HTMLAttributes<HTMLElement> & { as?: 'h2' | 'h3' | 'h4' | 'p' }) {
@@ -161,18 +172,24 @@ export function SectionLabel({ as: Component = 'h2', children, className }: HTML
 
 const cardOverflowClass = { hidden: 'overflow-hidden', visible: 'overflow-visible', auto: 'overflow-y-auto' } as const
 
+const cardVariantClass = {
+  default: 'border-border',
+  dashed: 'border-dashed border-border-emph px-5 py-10 text-center lg:px-6 lg:py-12',
+  warning: 'border-[rgba(255,178,36,.45)]',
+} as const
+
 export function Card({ as: Component = 'div', children, className, padded = false, overflow = 'hidden', variant = 'default', ...props }: HTMLAttributes<HTMLElement> & {
   as?: 'article' | 'aside' | 'div' | 'form' | 'nav' | 'section'
   overflow?: keyof typeof cardOverflowClass
   padded?: boolean
-  variant?: 'default' | 'dashed'
+  variant?: keyof typeof cardVariantClass
 }) {
   return (
     <Component
       className={clsx(
         cardOverflowClass[overflow],
         'rounded-lg border bg-surface',
-        variant === 'dashed' ? 'border-dashed border-border-emph px-5 py-10 text-center lg:px-6 lg:py-12' : 'border-border',
+        cardVariantClass[variant],
         padded && 'p-4 lg:px-6 lg:py-5',
         className,
       )}

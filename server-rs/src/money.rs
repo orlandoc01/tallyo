@@ -33,6 +33,16 @@ impl Cents {
         self.0 as f64 / 100.0
     }
 
+    /// Multiply by a rate, rounding half away from zero to the cent. The rate is taken to the
+    /// nearest millionth so ties such as 0.35 and 0.009 round exactly.
+    pub fn scaled(self, rate: f64) -> Self {
+        const SCALE: i128 = 1_000_000;
+        let product = i128::from(self.0) * (rate * SCALE as f64).round() as i128;
+        let (quotient, remainder) = (product / SCALE, product % SCALE);
+        let tie_or_above = remainder.abs() * 2 >= SCALE;
+        Self((quotient + if tie_or_above { product.signum() } else { 0 }) as i64)
+    }
+
     pub fn parse_decimal(value: &str) -> Result<Self> {
         anyhow::ensure!(!value.is_empty(), "parse money: empty value");
 
@@ -216,6 +226,17 @@ mod tests {
         ] {
             assert!(Cents::parse_decimal(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn scales_by_a_rate_rounding_half_away_from_zero() {
+        assert_eq!(Cents(100_000).scaled(0.062), Cents(6_200));
+        assert_eq!(Cents(5).scaled(0.5), Cents(3));
+        assert_eq!(Cents(-5).scaled(0.5), Cents(-3));
+        assert_eq!(Cents(7_654_321).scaled(0.0145), Cents(110_988));
+        assert_eq!(Cents(90).scaled(0.35), Cents(32));
+        assert_eq!(Cents(1_500).scaled(0.009), Cents(14));
+        assert_eq!(Cents(-90).scaled(0.35), Cents(-32));
     }
 
     #[test]

@@ -17,25 +17,32 @@ use crate::{
         CreateInviteLinkPayload, CreateLinkTokenInput, CreateLinkTokenPayload, CreateManualAccountInput,
         CreateManualAccountPayload, CreateOwnerInput, CreatePlaidCredentialInput, CreatePlaidCredentialPayload,
         CreateRuleInput, CreateRulePayload, CreateSimpleFinAccessTokenInput, CreateSimpleFinAccessTokenPayload,
-        CreateTagInput, CreateTagPayload, CreateTransactionInput, CreateTransactionPayload, DeleteBudgetInput,
-        DeleteBudgetPayload, DeleteCategoryGroupPayload, DeleteCategoryPayload, DeleteConnectionInput,
-        DeleteConnectionPayload, DeletePlaidCredentialInput, DeletePlaidCredentialPayload, DeleteRulePayload,
-        DeleteTagPayload, DeleteTransactionPayload, EvmChainList, ExchangePublicTokenInput, ExchangePublicTokenPayload,
-        GeneralConfiguration, HistoricalNetWorthInput, HistoricalNetWorthReport, LinkEvmWalletInput,
-        LinkEvmWalletPayload, LinkRealEstateInput, LinkRealEstatePayload, MergeAssetInput, MergeAssetPayload, Mutation,
-        MutationResolvers, NetWorthInput, NetWorthReport, Node, Owner, OwnerList, PlaidCredentialList, PlaidItemList,
-        PlaidItemsInput, Query, QueryResolvers, RecurringChargeList, RemoveManualAccountInput,
-        RemoveManualAccountPayload, RemoveUserInput, RemoveUserPayload, ReorderCategoriesInput,
-        ReorderCategoriesPayload, ReprocessUncategorizedTransactionsPayload, ResolveBalanceReviewInput,
-        ResolveBalanceReviewPayload, RuleList, RulesInput, SetBudgetInput, SetBudgetPayload, SimpleFinAccessToken,
-        SimpleFinAccessTokenList, SpendingByCategoryReport, SpendingFilter, TagList, Transaction,
-        TransactionConnection, TransactionsFilter, TransactionsInput, TransactionsStagedForCategorization,
-        TransactionsSummary, UpdateAccountInput, UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload,
-        UpdateCategoryGroupInput, UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload,
-        UpdateConfigurationInput, UpdateConfigurationPayload, UpdateConnectionInput, UpdateConnectionPayload,
-        UpdatePlaidCredentialInput, UpdatePlaidCredentialPayload, UpdateRealEstateInput, UpdateRealEstatePayload,
-        UpdateRuleInput, UpdateRulePayload, UpdateTagInput, UpdateTagPayload, UpdateTransactionInput,
-        UpdateTransactionPayload, UpdateUserInput, UpdateUserPayload, UserList,
+        CreateTagInput, CreateTagPayload, CreateTaxDividendInput, CreateTaxDividendPayload, CreateTaxItemInput,
+        CreateTaxItemPayload, CreateTaxPayStubInput, CreateTaxPayStubPayload, CreateTransactionInput,
+        CreateTransactionPayload, CreditCardStatsInput, CreditCardStatsList, DeleteBudgetInput, DeleteBudgetPayload,
+        DeleteCategoryGroupPayload, DeleteCategoryPayload, DeleteConnectionInput, DeleteConnectionPayload,
+        DeletePlaidCredentialInput, DeletePlaidCredentialPayload, DeleteRulePayload, DeleteTagPayload,
+        DeleteTaxDividendInput, DeleteTaxDividendPayload, DeleteTaxItemInput, DeleteTaxItemPayload,
+        DeleteTaxPayStubInput, DeleteTaxPayStubPayload, DeleteTaxProfileInput, DeleteTaxProfilePayload,
+        DeleteTransactionPayload, EvmChainList, ExchangePublicTokenInput, ExchangePublicTokenPayload,
+        ExperimentalConfiguration, GeneralConfiguration, HistoricalNetWorthInput, HistoricalNetWorthReport,
+        LinkEvmWalletInput, LinkEvmWalletPayload, LinkRealEstateInput, LinkRealEstatePayload, LlmCategorizationStatus,
+        MergeAssetInput, MergeAssetPayload, Mutation, MutationResolvers, NetWorthInput, NetWorthReport, Node, Owner,
+        OwnerList, PlaidCredentialList, PlaidItemList, PlaidItemsInput, Query, QueryResolvers, RecurringChargeList,
+        RemoveManualAccountInput, RemoveManualAccountPayload, RemoveUserInput, RemoveUserPayload,
+        ReorderCategoriesInput, ReorderCategoriesPayload, ReprocessUncategorizedTransactionsPayload,
+        ResolveBalanceReviewInput, ResolveBalanceReviewPayload, RuleList, RulesInput, SetBudgetInput, SetBudgetPayload,
+        SetTaxProfileInput, SetTaxProfilePayload, SimpleFinAccessToken, SimpleFinAccessTokenList,
+        SpendingByCategoryReport, SpendingFilter, TagList, TaxEstimate, TaxEstimateInput, TaxProfileList,
+        TaxProfilesInput, TaxRates, TaxRatesInput, Transaction, TransactionConnection, TransactionsFilter,
+        TransactionsInput, TransactionsStagedForCategorization, TransactionsSummary, UpdateAccountInput,
+        UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload, UpdateCategoryGroupInput,
+        UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload, UpdateConfigurationInput,
+        UpdateConfigurationPayload, UpdateConnectionInput, UpdateConnectionPayload, UpdatePlaidCredentialInput,
+        UpdatePlaidCredentialPayload, UpdateRealEstateInput, UpdateRealEstatePayload, UpdateRuleInput,
+        UpdateRulePayload, UpdateTagInput, UpdateTagPayload, UpdateTaxDividendInput, UpdateTaxDividendPayload,
+        UpdateTaxItemInput, UpdateTaxItemPayload, UpdateTaxPayStubInput, UpdateTaxPayStubPayload,
+        UpdateTransactionInput, UpdateTransactionPayload, UpdateUserInput, UpdateUserPayload, UserList,
     },
 };
 
@@ -66,6 +73,7 @@ delegate!(QueryResolvers for Query {
     accounts() -> AccountList => |resolver| resolver.accounts();
     account(id: ID) -> Account => |resolver| resolver.account(&id);
     owners() -> OwnerList => |resolver| resolver.owners();
+    credit_card_stats(input: Option<CreditCardStatsInput>) -> CreditCardStatsList => |resolver| resolver.credit_card_stats(input);
     plaid_items(input: Option<PlaidItemsInput>) -> PlaidItemList => |resolver| resolver.plaid_items(input);
     connections(input: Option<ConnectionsInput>) -> ConnectionList => |resolver| resolver.connections(input);
     evm_chains() -> EvmChainList => |resolver| async { Ok(resolver.evm_chains()) };
@@ -74,8 +82,10 @@ delegate!(QueryResolvers for Query {
     plaid_credentials() -> PlaidCredentialList => |resolver| resolver.plaid_credentials();
     configuration() -> Configuration => |resolver| async { Ok(resolver.configuration()) };
     general_configuration() -> GeneralConfiguration => |resolver| async { Ok(resolver.general_configuration()) };
+    experimental_configuration() -> ExperimentalConfiguration => |resolver| async { Ok(resolver.experimental_configuration()) };
     instance_timezone() -> String => |resolver| async { Ok(resolver.instance_timezone()) };
     ollama_models(url: String) -> Vec<String> => |resolver| resolver.ollama_models(&url);
+    llm_categorization_status() -> LlmCategorizationStatus => |resolver| async { Ok(resolver.llm_categorization_status().await) };
     node(id: ID) -> Option<Node> => |resolver, identity| resolver.node(&identity, &id);
     nodes(ids: Vec<ID>) -> Option<Vec<Option<Node>>> => |resolver, identity| async { resolver.nodes(&identity, &ids).await.map(Some) };
     budget_report_history(input: Option<BudgetReportHistoryInput>) -> BudgetReportHistory => |resolver, identity| resolver.budget_report_history(&identity, input);
@@ -100,6 +110,9 @@ delegate!(QueryResolvers for Query {
     balance_snapshot_reviews() -> BalanceSnapshotReviewList => |resolver| resolver.balance_snapshot_reviews();
     account_snapshot(input: AccountSnapshotInput) -> Option<AccountSnapshot> => |resolver| resolver.account_snapshot(input);
     account_snapshots(input: AccountSnapshotsInput) -> AccountSnapshotConnection => |resolver| resolver.account_snapshots(input);
+    tax_profiles(input: Option<TaxProfilesInput>) -> TaxProfileList => |resolver| resolver.tax_profiles(input);
+    tax_estimate(input: TaxEstimateInput) -> Option<TaxEstimate> => |resolver| resolver.tax_estimate(input);
+    tax_rates(input: TaxRatesInput) -> TaxRates => |resolver| resolver.tax_rates(input);
 });
 
 delegate!(MutationResolvers for Mutation {
@@ -157,4 +170,15 @@ delegate!(MutationResolvers for Mutation {
     unlink_real_estate(id: ID) -> bool => |resolver| resolver.unlink_real_estate(&id);
     resolve_balance_review(input: ResolveBalanceReviewInput) -> ResolveBalanceReviewPayload => |resolver| resolver.resolve_balance_review(input);
     change_account_snapshot(input: ChangeAccountSnapshotInput) -> ChangeAccountSnapshotPayload => |resolver| resolver.change_account_snapshot(input);
+    set_tax_profile(input: SetTaxProfileInput) -> SetTaxProfilePayload => |resolver| resolver.set_tax_profile(input);
+    delete_tax_profile(input: DeleteTaxProfileInput) -> DeleteTaxProfilePayload => |resolver| resolver.delete_tax_profile(input);
+    create_tax_pay_stub(input: CreateTaxPayStubInput) -> CreateTaxPayStubPayload => |resolver| resolver.create_tax_pay_stub(input);
+    update_tax_pay_stub(input: UpdateTaxPayStubInput) -> UpdateTaxPayStubPayload => |resolver| resolver.update_tax_pay_stub(input);
+    delete_tax_pay_stub(input: DeleteTaxPayStubInput) -> DeleteTaxPayStubPayload => |resolver| resolver.delete_tax_pay_stub(input);
+    create_tax_dividend(input: CreateTaxDividendInput) -> CreateTaxDividendPayload => |resolver| resolver.create_tax_dividend(input);
+    update_tax_dividend(input: UpdateTaxDividendInput) -> UpdateTaxDividendPayload => |resolver| resolver.update_tax_dividend(input);
+    delete_tax_dividend(input: DeleteTaxDividendInput) -> DeleteTaxDividendPayload => |resolver| resolver.delete_tax_dividend(input);
+    create_tax_item(input: CreateTaxItemInput) -> CreateTaxItemPayload => |resolver| resolver.create_tax_item(input);
+    update_tax_item(input: UpdateTaxItemInput) -> UpdateTaxItemPayload => |resolver| resolver.update_tax_item(input);
+    delete_tax_item(input: DeleteTaxItemInput) -> DeleteTaxItemPayload => |resolver| resolver.delete_tax_item(input);
 });

@@ -163,6 +163,8 @@ mod tests {
                 notes: None,
                 closed: false,
                 hidden: false,
+                opened_at: None,
+                closed_at: None,
                 needs_review: false,
                 manual: false,
                 created_at: Utc::now(),

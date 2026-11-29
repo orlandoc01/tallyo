@@ -153,6 +153,26 @@ pub struct SnapshotRow {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct SnapshotDay {
+    pub account_id: async_graphql::ID,
+    pub date: Date,
+}
+
+/// Inclusive local days; an absent side is unbounded.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SnapshotDateRange {
+    pub start: Option<Date>,
+    pub end: Option<Date>,
+}
+
+/// Half-open `synced_at` range; an absent side is unbounded.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SnapshotTimeBounds {
+    pub start: Option<DateTime<Utc>>,
+    pub end: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct SnapshotHolding {
     pub asset: Asset,
     pub quantity: Option<f64>,
@@ -179,6 +199,19 @@ pub struct SnapshotEditHolding {
     pub value_usd: Cents,
     pub counts_toward_value: bool,
     pub manual: bool,
+}
+
+impl From<&SnapshotHolding> for SnapshotEditHolding {
+    fn from(holding: &SnapshotHolding) -> Self {
+        Self {
+            asset_id: holding.asset.id,
+            quantity: holding.quantity,
+            price: holding.price,
+            value_usd: holding.value_usd,
+            counts_toward_value: holding.counts_toward_value,
+            manual: holding.manual,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

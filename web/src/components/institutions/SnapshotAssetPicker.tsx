@@ -1,7 +1,8 @@
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { FilterCheckboxList, type FilterCheckboxOption } from '../common/FilterCheckboxList'
 import { TextField } from '../common/FormControls'
+import { useDismiss } from '../../hooks/useDismiss'
 import { formatUnitPrice } from '../../utils/currency'
 import type { Asset } from '../../types/graphql'
 import { assetDisplayLabel } from './accountSnapshotLines'
@@ -21,6 +22,8 @@ export function SnapshotAssetPicker({
 }) {
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState(false)
+  const pickerRef = useRef<HTMLDivElement>(null)
+  useDismiss(open, () => setOpen(false), [pickerRef])
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search)
   const visibleAssets = filterAssets(assets, excludedAssetIds, deferredSearch)
@@ -48,7 +51,7 @@ export function SnapshotAssetPicker({
     <div className="space-y-2">
       {adding ? (
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-xl border border-border px-3 py-2 text-sm">
-          <div className="relative min-w-0">
+          <div className="relative min-w-0" ref={pickerRef}>
             <button
               aria-expanded={open}
               aria-label="Select holding asset"
@@ -59,28 +62,25 @@ export function SnapshotAssetPicker({
               Select asset
             </button>
             {open ? (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-                <div className="absolute left-0 z-20 mt-2 w-80 rounded-2xl border border-border bg-surface p-4 shadow-xl">
-                  <div className="space-y-3">
-                    <Link
-                      className="block rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100"
-                      to="/settings/assets?new=1"
-                    >
-                      Create New
-                    </Link>
-                    <TextField hideLabel label="Search assets" onChange={setSearch} placeholder="Search assets..." type="search" value={search} />
-                    {fetching ? <p className="text-sm text-text-3">Loading assets...</p> : null}
-                    {errorMessage ? <p className="text-sm text-negative">Could not load assets: {errorMessage}</p> : null}
-                    {!fetching && !errorMessage && options.length === 0 ? (
-                      <p className="text-sm text-text-3">No available assets match this search.</p>
+              <div className="absolute left-0 z-20 mt-2 w-80 rounded-2xl border border-border bg-surface p-4 shadow-xl">
+                <div className="space-y-3">
+                  <Link
+                    className="block rounded-xl border border-brand-100 bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-100"
+                    to="/settings/assets?new=1"
+                  >
+                    Create New
+                  </Link>
+                  <TextField hideLabel label="Search assets" onChange={setSearch} placeholder="Search assets..." type="search" value={search} />
+                  {fetching ? <p className="text-sm text-text-3">Loading assets...</p> : null}
+                  {errorMessage ? <p className="text-sm text-negative">Could not load assets: {errorMessage}</p> : null}
+                  {!fetching && !errorMessage && options.length === 0 ? (
+                    <p className="text-sm text-text-3">No available assets match this search.</p>
                     ) : null}
                     {options.length > 0 ? (
                       <FilterCheckboxList options={options} selectedIds={[]} selectionMode="single" onChange={handleChange} />
                     ) : null}
                   </div>
                 </div>
-              </>
             ) : null}
           </div>
           <label className="w-28 text-right text-xs font-medium text-text-2 sm:w-32">

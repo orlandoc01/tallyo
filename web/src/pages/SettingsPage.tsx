@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router'
 import { useAuth } from '../auth/useAuth'
 import { hasAccessToken, hasMasterPassword } from '../auth/tokenStore'
 import { useIsMobile } from '../hooks/useIsMobile'
+import { useLlmHealth } from '../hooks/useLlmHealth'
 import { usePermissions } from '../hooks/usePermissions'
 import { Button } from '../components/common/Button'
 import { AiIntegrationTab } from '../components/settings/AiIntegrationTab'
@@ -10,6 +11,7 @@ import { AssetsTab } from '../components/settings/AssetsTab'
 import { SecurityConfigTab } from '../components/settings/SecurityConfigTab'
 import { ConfigurationTab } from '../components/settings/ConfigurationTab'
 import { ConnectionsTab } from '../components/settings/ConnectionsTab'
+import { ExperimentalTab } from '../components/settings/ExperimentalTab'
 import { SecurityTab } from '../components/settings/SecurityTab'
 import { TagsTab } from '../components/settings/TagsTab'
 import { GeneralSettingsTab } from '../components/settings/GeneralSettingsTab'
@@ -20,13 +22,16 @@ import { CategoriesPage } from './CategoriesPage'
 import { RulesPage } from './RulesPage'
 import { SETTINGS_TABS, settingsTabFromPath, type SettingsTab, type SettingsTabId } from '../hooks/settingsTabs'
 
+const AI_INTEGRATION_ATTENTION: ReadonlySet<SettingsTabId> = new Set(['ai-integration'])
+
 export function SettingsPage() {
   const location = useLocation()
   const { disableTransactionTracking, disableWealthTracking } = useAuth()
   const { canRead } = usePermissions()
   const isMobile = useIsMobile()
+  const attentionTabs = useLlmHealth().hasIssue ? AI_INTEGRATION_ATTENTION : undefined
   const visibleTabs = SETTINGS_TABS.filter((tab) => {
-    if (!canRead('settings') && (tab.value === 'security' || tab.value === 'configuration' || tab.value === 'ai-integration')) return false
+    if (!canRead('settings') && (tab.value === 'security' || tab.value === 'configuration' || tab.value === 'ai-integration' || tab.value === 'experimental')) return false
     if (!canRead('settings') && tab.value === 'connections') return false
     if (!canRead('tags') && tab.value === 'tags') return false
     if (!canRead('transactions') && tab.value === 'rules') return false
@@ -40,7 +45,7 @@ export function SettingsPage() {
   const isSettingsRoot = location.pathname === '/settings' || location.pathname === '/settings/'
 
   if (isSettingsRoot) {
-    if (isMobile) return <MobileSettingsIndex tabs={visibleTabs} />
+    if (isMobile) return <MobileSettingsIndex attentionTabs={attentionTabs} tabs={visibleTabs} />
     return <Navigate replace to="/settings/general" />
   }
 
@@ -58,7 +63,7 @@ export function SettingsPage() {
 
   return (
     <div className="grid grid-cols-[minmax(190px,240px)_minmax(0,1fr)] gap-3">
-      <SettingsSidebar tabs={visibleTabs} />
+      <SettingsSidebar attentionTabs={attentionTabs} tabs={visibleTabs} />
       <SettingsTabContent tab={activeTabMeta} />
     </div>
   )
@@ -85,6 +90,7 @@ function SettingsTabPanel({ tab }: { tab: SettingsTabId }) {
   if (tab === 'security') return <SecurityConfigTab />
   if (tab === 'configuration') return <ConfigurationTab />
   if (tab === 'ai-integration') return <AiIntegrationTab />
+  if (tab === 'experimental') return <ExperimentalTab />
   return <GeneralSettingsTab />
 }
 

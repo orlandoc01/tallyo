@@ -2,9 +2,11 @@
 -- name: AccountRecords :many
 SELECT
   sqlc.embed(a),
-  o.name AS owner_name
+  o.name AS owner_name,
+  c.name AS connection_name
 FROM accounts a
 JOIN owners o ON o.id = a.owner_id
+LEFT JOIN connections c ON c.id = a.connection_id
 WHERE
   a.id = @id -- :if @id
   AND EXISTS (SELECT 1 FROM connections c WHERE c.id = a.connection_id AND c.source_id = @item_id AND c.source_table = 'plaid_items') -- :if @item_id
@@ -43,8 +45,8 @@ RETURNING id;
 
 -- Used by GraphQL mutation createManualAccount via accounts/db.Store.
 -- name: InsertManualAccount :one
-INSERT INTO accounts (external_id, connection_id, owner_id, name, type, subtype, mask, notes, is_closed, is_hidden, manual)
-VALUES (@external_id, @connection_id, @owner_id, @name, @type, NULL, NULL, @notes, @is_closed, @is_hidden, 1)
+INSERT INTO accounts (external_id, connection_id, owner_id, name, type, subtype, mask, notes, is_closed, is_hidden, opened_at, closed_at, manual)
+VALUES (@external_id, @connection_id, @owner_id, @name, @type, NULL, NULL, @notes, @is_closed, @is_hidden, @opened_at, @closed_at, 1)
 ON CONFLICT(external_id) DO NOTHING
 RETURNING id;
 
@@ -64,6 +66,8 @@ SET name = CASE WHEN CAST(@set_name AS BOOLEAN) = 1 THEN @name ELSE name END,
     notes = CASE WHEN CAST(@set_notes AS BOOLEAN) = 1 THEN sqlc.narg('notes') ELSE notes END,
     is_closed = CASE WHEN CAST(@set_closed AS BOOLEAN) = 1 THEN @is_closed ELSE is_closed END,
     is_hidden = CASE WHEN CAST(@set_hidden AS BOOLEAN) = 1 THEN @is_hidden ELSE is_hidden END,
+    opened_at = CASE WHEN CAST(@set_opened_at AS BOOLEAN) = 1 THEN sqlc.narg('opened_at') ELSE opened_at END,
+    closed_at = CASE WHEN CAST(@set_closed_at AS BOOLEAN) = 1 THEN sqlc.narg('closed_at') ELSE closed_at END,
     needs_review = CASE WHEN CAST(@set_type AS BOOLEAN) = 1 THEN 0 ELSE needs_review END,
     review_reason = CASE WHEN CAST(@set_type AS BOOLEAN) = 1 THEN NULL ELSE review_reason END,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
@@ -89,3 +93,33 @@ SELECT external_id
 FROM accounts
 WHERE connection_id = @connection_id
   AND is_hidden = 1;
+
+-- Used by accounts/store.replace_credit_card_details (updateAccount/createManualAccount with creditCard) to replace the whole row.
+-- name: UpsertCreditCardDetails :exec
+INSERT INTO credit_card_details (account_id, credit_limit_cents, annual_fee_cents, annual_fee_date, is_business)
+VALUES (@account_id, @credit_limit_cents, @annual_fee_cents, @annual_fee_date, @is_business)
+ON CONFLICT(account_id) DO UPDATE SET
+  credit_limit_cents = excluded.credit_limit_cents,
+  annual_fee_cents = excluded.annual_fee_cents,
+  annual_fee_date = excluded.annual_fee_date,
+  is_business = excluded.is_business,
+  updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now');
+
+-- Used by accounts/store.update_account when an account's type moves away from CREDIT.
+-- name: DeleteCreditCardDetails :exec
+DELETE FROM credit_card_details
+WHERE account_id = @account_id;
+
+-- Used by the Account.details dataloader and the MCP account hydration.
+-- name: CreditCardDetailsByAccountIds :many
+SELECT *
+FROM credit_card_details
+WHERE account_id IN (sqlc.slice('account_ids'));
+
+-- Used by the daily annual-fee roll job; callers loop until no rows change so multi-year gaps catch up.
+-- name: RollAnnualFeeDates :execrows
+UPDATE credit_card_details
+SET annual_fee_date = date(annual_fee_date, '+1 year'),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE annual_fee_date < date('now')
+  AND account_id IN (SELECT id FROM accounts WHERE is_closed = 0);

@@ -1,3 +1,4 @@
+pub mod annual_fee_roll;
 pub mod events;
 pub mod evm_chains;
 pub mod link;

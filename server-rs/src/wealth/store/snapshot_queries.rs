@@ -9,7 +9,7 @@ use crate::{
     database::{Timestamp, queries},
     wealth::{
         AccountFilter, AssetDailyHolding, ClassifierSnapshotValue, LastUnflaggedSnapshotResult, SnapshotHolding,
-        SnapshotRow, SnapshotTimestampRange, SnapshotValue,
+        SnapshotRow, SnapshotTimeBounds, SnapshotTimestampRange, SnapshotValue,
     },
 };
 
@@ -237,12 +237,15 @@ pub async fn account_balance_snapshots_page(
     pool: &SqlitePool,
     account_id: i64,
     after_date: Option<&str>,
+    bounds: SnapshotTimeBounds,
     limit: i64,
 ) -> Result<Vec<SnapshotRow>> {
     queries::account_balance_snapshots_page(
         pool,
         queries::AccountBalanceSnapshotsPageParams {
             after_date,
+            start_time: bounds.start.map(Into::into),
+            end_time: bounds.end.map(Into::into),
             account_id,
             row_limit: limit,
         },
@@ -253,12 +256,21 @@ pub async fn account_balance_snapshots_page(
     .collect()
 }
 
-pub async fn account_balance_snapshot_day_count(pool: &SqlitePool, account_id: i64) -> Result<i64> {
-    Ok(
-        queries::account_balance_snapshot_day_count(pool, queries::AccountBalanceSnapshotDayCountParams { account_id })
-            .await?
-            .count,
+pub async fn account_balance_snapshot_day_count(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    account_id: i64,
+    bounds: SnapshotTimeBounds,
+) -> Result<i64> {
+    Ok(queries::account_balance_snapshot_day_count(
+        executor,
+        queries::AccountBalanceSnapshotDayCountParams {
+            start_time: bounds.start.map(Into::into),
+            end_time: bounds.end.map(Into::into),
+            account_id,
+        },
     )
+    .await?
+    .count)
 }
 
 pub async fn manual_snapshot_account_ids(pool: &SqlitePool) -> Result<Vec<i64>> {
@@ -395,7 +407,10 @@ mod tests {
         manual_snapshot_account_ids, newer_snapshots_for_account, optional_timestamp, snapshot_by_id,
         snapshot_holdings_by_snapshot_id, snapshot_holdings_by_snapshot_ids,
     };
-    use crate::{database::dbtest, wealth::AccountFilter};
+    use crate::{
+        database::dbtest,
+        wealth::{AccountFilter, SnapshotTimeBounds},
+    };
 
     #[test]
     fn parses_optional_timestamps() {
@@ -472,8 +487,16 @@ mod tests {
         assert_eq!(newer_snapshots_for_account(&pool, 1, "2026-01-01").await?.len(), 1);
         assert_eq!(latest_snapshots_for_accounts(&pool, &[1]).await?[&1].id, 2);
         assert!(latest_snapshots_for_accounts(&pool, &[]).await?.is_empty());
-        assert_eq!(account_balance_snapshots_page(&pool, 1, None, 10).await?.len(), 2);
-        assert_eq!(account_balance_snapshot_day_count(&pool, 1).await?, 2);
+        assert_eq!(
+            account_balance_snapshots_page(&pool, 1, None, SnapshotTimeBounds::default(), 10)
+                .await?
+                .len(),
+            2
+        );
+        assert_eq!(
+            account_balance_snapshot_day_count(&pool, 1, SnapshotTimeBounds::default()).await?,
+            2
+        );
         assert_eq!(manual_snapshot_account_ids(&pool).await?, vec![2]);
         assert_eq!(snapshot_holdings_by_snapshot_ids(&pool, &[1, 2]).await?.len(), 2);
         assert!(snapshot_holdings_by_snapshot_ids(&pool, &[]).await?.is_empty());

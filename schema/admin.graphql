@@ -27,6 +27,7 @@ type Configuration {
   syncOff: Boolean!
   locale: Locale!
   general: GeneralConfiguration!
+  experimental: ExperimentalConfiguration!
   authorization: AuthorizationConfiguration!
   llmCategorization: LlmCategorizationConfiguration!
   googleAuthn: GoogleAuthnConfiguration!
@@ -40,6 +41,17 @@ type GeneralConfiguration {
   disableTransactionTracking: Boolean!
   disableWealthTracking: Boolean!
   hideOwners: Boolean!
+}
+
+"""
+Opt-in switches for features still in development. Their APIs may change in breaking ways between releases.
+A disabled feature is hidden from the web app and its MCP tools are unavailable; stored data is kept.
+"""
+type ExperimentalConfiguration {
+  """Tax projections: the Taxes page and the tax MCP tools."""
+  taxes: Boolean!
+  """Credit card details on accounts (limit, annual fee, business flag) and card statistics."""
+  creditCardsExtended: Boolean!
 }
 
 type AuthorizationConfiguration {
@@ -61,6 +73,15 @@ type LlmCategorizationConfiguration {
   """Providers selectable in this deployment."""
   allowedProviders: [LlmProvider!]!
   ollama: OllamaProviderConfiguration!
+}
+
+"""Health of the background LLM categorization worker."""
+type LlmCategorizationStatus {
+  """False when categorization is enabled and its most recent batch failed. Always true when disabled."""
+  healthy: Boolean!
+  lastError: String
+  lastErrorAt: DateTime
+  lastSuccessAt: DateTime
 }
 
 type OllamaProviderConfiguration {
@@ -160,9 +181,17 @@ extend type Query {
   instanceTimezone: String!
     @requiresScope(scope: "read:owners")
 
+  """Experimental feature switches. Readable by any authenticated user."""
+  experimentalConfiguration: ExperimentalConfiguration!
+    @requiresScope(scope: "read:owners")
+
   """Model names reported by the Ollama-compatible server at `url` (GET /api/tags). Admin only."""
   ollamaModels(url: String!): [String!]!
     @requiresScope(scope: "write:settings")
+
+  """Background LLM categorization health. Admin only."""
+  llmCategorizationStatus: LlmCategorizationStatus!
+    @requiresScope(scope: "read:settings")
 }
 
 # -----------------------------------------------------------------------------
@@ -267,9 +296,16 @@ input GeneralConfigurationInput {
   hideOwners: Boolean!
 }
 
+"""Replaces every experimental switch; send the current value for the ones left unchanged."""
+input ExperimentalConfigurationInput {
+  taxes: Boolean!
+  creditCardsExtended: Boolean!
+}
+
 input UpdateConfigurationInput {
   locale: LocaleConfigurationInput
   general: GeneralConfigurationInput
+  experimental: ExperimentalConfigurationInput
   authorization: AuthorizationConfigurationInput
   llmCategorization: LlmCategorizationConfigurationInput
   googleAuthn: GoogleAuthnConfigurationInput

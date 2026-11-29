@@ -121,6 +121,8 @@ mod tests {
                 notes: None,
                 closed: false,
                 hidden: false,
+                opened_at: None,
+                closed_at: None,
                 needs_review: false,
                 manual: false,
                 created_at: "2026-09-06T12:00:00Z".parse().unwrap(),

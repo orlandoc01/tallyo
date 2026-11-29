@@ -54,11 +54,19 @@ pub trait QueryResolvers {
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> impl std::future::Future<Output = async_graphql::Result<String>> + Send;
+    fn experimental_configuration(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<ExperimentalConfiguration>> + Send;
     fn ollama_models(
         &self,
         ctx: &async_graphql::Context<'_>,
         url: String,
     ) -> impl std::future::Future<Output = async_graphql::Result<Vec<String>>> + Send;
+    fn llm_categorization_status(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<LlmCategorizationStatus>> + Send;
     fn node(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -79,11 +87,31 @@ pub trait QueryResolvers {
         ctx: &async_graphql::Context<'_>,
         input: BudgetReportInput,
     ) -> impl std::future::Future<Output = async_graphql::Result<BudgetReport>> + Send;
+    fn credit_card_stats(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: Option<CreditCardStatsInput>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<CreditCardStatsList>> + Send;
     fn analysis(
         &self,
         ctx: &async_graphql::Context<'_>,
         input: AnalysisInput,
     ) -> impl std::future::Future<Output = async_graphql::Result<AnalysisReport>> + Send;
+    fn tax_profiles(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: Option<TaxProfilesInput>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<TaxProfileList>> + Send;
+    fn tax_estimate(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: TaxEstimateInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<Option<TaxEstimate>>> + Send;
+    fn tax_rates(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: TaxRatesInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<TaxRates>> + Send;
     fn transactions(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -280,6 +308,16 @@ impl Query {
         QueryResolvers::instance_timezone(self, ctx).await
     }
 
+    /// Experimental feature switches. Readable by any authenticated user.
+    #[graphql(name = "experimentalConfiguration")]
+    async fn experimental_configuration(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<ExperimentalConfiguration> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:owners"), ctx).await?;
+        QueryResolvers::experimental_configuration(self, ctx).await
+    }
+
     /// Model names reported by the Ollama-compatible server at `url` (GET /api/tags). Admin only.
     #[graphql(name = "ollamaModels")]
     async fn ollama_models(
@@ -289,6 +327,16 @@ impl Query {
     ) -> async_graphql::Result<Vec<String>> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:settings"), ctx).await?;
         QueryResolvers::ollama_models(self, ctx, url).await
+    }
+
+    /// Background LLM categorization health. Admin only.
+    #[graphql(name = "llmCategorizationStatus")]
+    async fn llm_categorization_status(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<LlmCategorizationStatus> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:settings"), ctx).await?;
+        QueryResolvers::llm_categorization_status(self, ctx).await
     }
 
     #[graphql(name = "node")]
@@ -339,6 +387,17 @@ impl Query {
         QueryResolvers::budget_report(self, ctx, input).await
     }
 
+    /// Card statistics per owner (5/24, recent openings, total limit, upcoming fees).
+    #[graphql(name = "creditCardStats")]
+    async fn credit_card_stats(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: Option<CreditCardStatsInput>,
+    ) -> async_graphql::Result<CreditCardStatsList> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:accounts"), ctx).await?;
+        QueryResolvers::credit_card_stats(self, ctx, input).await
+    }
+
     /// Portfolio allocation analysis across multiple views.
     #[graphql(name = "analysis")]
     async fn analysis(
@@ -348,6 +407,44 @@ impl Query {
     ) -> async_graphql::Result<AnalysisReport> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:portfolio"), ctx).await?;
         QueryResolvers::analysis(self, ctx, input).await
+    }
+
+    /// Tax profiles per owner and year, newest year first.
+    #[graphql(name = "taxProfiles")]
+    async fn tax_profiles(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: Option<TaxProfilesInput>,
+    ) -> async_graphql::Result<TaxProfileList> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:taxes"), ctx).await?;
+        QueryResolvers::tax_profiles(self, ctx, input).await
+    }
+
+    /// Inputs and computed estimate for one owner and year; combined with the
+    /// partner's sources when the owner files MARRIED_FILING_JOINTLY with a partner
+    /// (see TaxEstimate). Null when the owner has no profile for that year.
+    #[graphql(name = "taxEstimate")]
+    async fn tax_estimate(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: TaxEstimateInput,
+    ) -> async_graphql::Result<Option<TaxEstimate>> {
+        nullable(ctx, async {
+            async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:taxes"), ctx).await?;
+            QueryResolvers::tax_estimate(self, ctx, input).await
+        })
+        .await
+    }
+
+    /// Rate constants and bracket tables. Errors when no table exists for the year, filing status and state.
+    #[graphql(name = "taxRates")]
+    async fn tax_rates(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: TaxRatesInput,
+    ) -> async_graphql::Result<TaxRates> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:taxes"), ctx).await?;
+        QueryResolvers::tax_rates(self, ctx, input).await
     }
 
     /// Paginated transaction list with filtering and sorting.
@@ -681,6 +778,61 @@ pub trait MutationResolvers {
         ctx: &async_graphql::Context<'_>,
         input: CopyBudgetsInput,
     ) -> impl std::future::Future<Output = async_graphql::Result<CopyBudgetsPayload>> + Send;
+    fn set_tax_profile(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: SetTaxProfileInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<SetTaxProfilePayload>> + Send;
+    fn delete_tax_profile(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: DeleteTaxProfileInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTaxProfilePayload>> + Send;
+    fn create_tax_pay_stub(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: CreateTaxPayStubInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<CreateTaxPayStubPayload>> + Send;
+    fn update_tax_pay_stub(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: UpdateTaxPayStubInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<UpdateTaxPayStubPayload>> + Send;
+    fn delete_tax_pay_stub(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: DeleteTaxPayStubInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTaxPayStubPayload>> + Send;
+    fn create_tax_dividend(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: CreateTaxDividendInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<CreateTaxDividendPayload>> + Send;
+    fn update_tax_dividend(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: UpdateTaxDividendInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<UpdateTaxDividendPayload>> + Send;
+    fn delete_tax_dividend(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: DeleteTaxDividendInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTaxDividendPayload>> + Send;
+    fn create_tax_item(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: CreateTaxItemInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<CreateTaxItemPayload>> + Send;
+    fn update_tax_item(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: UpdateTaxItemInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<UpdateTaxItemPayload>> + Send;
+    fn delete_tax_item(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: DeleteTaxItemInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTaxItemPayload>> + Send;
     fn create_category_group(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -1108,6 +1260,116 @@ impl Mutation {
     ) -> async_graphql::Result<CopyBudgetsPayload> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:budgets"), ctx).await?;
         MutationResolvers::copy_budgets(self, ctx, input).await
+    }
+
+    #[graphql(name = "setTaxProfile")]
+    async fn set_tax_profile(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: SetTaxProfileInput,
+    ) -> async_graphql::Result<SetTaxProfilePayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::set_tax_profile(self, ctx, input).await
+    }
+
+    #[graphql(name = "deleteTaxProfile")]
+    async fn delete_tax_profile(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: DeleteTaxProfileInput,
+    ) -> async_graphql::Result<DeleteTaxProfilePayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::delete_tax_profile(self, ctx, input).await
+    }
+
+    #[graphql(name = "createTaxPayStub")]
+    async fn create_tax_pay_stub(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: CreateTaxPayStubInput,
+    ) -> async_graphql::Result<CreateTaxPayStubPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::create_tax_pay_stub(self, ctx, input).await
+    }
+
+    #[graphql(name = "updateTaxPayStub")]
+    async fn update_tax_pay_stub(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: UpdateTaxPayStubInput,
+    ) -> async_graphql::Result<UpdateTaxPayStubPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::update_tax_pay_stub(self, ctx, input).await
+    }
+
+    #[graphql(name = "deleteTaxPayStub")]
+    async fn delete_tax_pay_stub(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: DeleteTaxPayStubInput,
+    ) -> async_graphql::Result<DeleteTaxPayStubPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::delete_tax_pay_stub(self, ctx, input).await
+    }
+
+    #[graphql(name = "createTaxDividend")]
+    async fn create_tax_dividend(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: CreateTaxDividendInput,
+    ) -> async_graphql::Result<CreateTaxDividendPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::create_tax_dividend(self, ctx, input).await
+    }
+
+    #[graphql(name = "updateTaxDividend")]
+    async fn update_tax_dividend(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: UpdateTaxDividendInput,
+    ) -> async_graphql::Result<UpdateTaxDividendPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::update_tax_dividend(self, ctx, input).await
+    }
+
+    #[graphql(name = "deleteTaxDividend")]
+    async fn delete_tax_dividend(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: DeleteTaxDividendInput,
+    ) -> async_graphql::Result<DeleteTaxDividendPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::delete_tax_dividend(self, ctx, input).await
+    }
+
+    #[graphql(name = "createTaxItem")]
+    async fn create_tax_item(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: CreateTaxItemInput,
+    ) -> async_graphql::Result<CreateTaxItemPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::create_tax_item(self, ctx, input).await
+    }
+
+    #[graphql(name = "updateTaxItem")]
+    async fn update_tax_item(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: UpdateTaxItemInput,
+    ) -> async_graphql::Result<UpdateTaxItemPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::update_tax_item(self, ctx, input).await
+    }
+
+    #[graphql(name = "deleteTaxItem")]
+    async fn delete_tax_item(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: DeleteTaxItemInput,
+    ) -> async_graphql::Result<DeleteTaxItemPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::delete_tax_item(self, ctx, input).await
     }
 
     #[graphql(name = "createCategoryGroup")]

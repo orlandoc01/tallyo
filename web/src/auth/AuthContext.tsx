@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Provider } from 'urql'
 import { createGraphqlClient } from '../graphql/client'
 import { GENERAL_CONFIGURATION_QUERY } from '../graphql/queries'
-import type { GeneralConfiguration } from '../types/graphql'
-import { AuthContext, type AuthContextValue, type MasterPasswordStatus } from './authContextValue'
+import type { ExperimentalConfiguration, GeneralConfiguration } from '../types/graphql'
+import { AuthContext, EXPERIMENTAL_ALL_OFF, type AuthContextValue, type ExperimentalFlags, type MasterPasswordStatus } from './authContextValue'
 import { beginEmailOAuthLogin } from './emailAuth'
 import { beginOAuthLogin } from './oauth'
 import { getApiBaseUrl } from '../utils/apiUrl'
 import { beginPasskeyOAuthLogin } from './webauthn'
 import { isPastIdleTimeout, markActivity, useIdleTimeout } from '../hooks/useIdleTimeout'
-import { DialogButtonRow } from '../components/common/Button'
+import { IdleWarning } from './IdleWarning'
 import { clearMasterPassword, clearTokens, getMasterPassword, getScopes, hasAccessToken, hasRefreshToken, refreshAccessToken, revokeRefreshToken, setMasterPassword } from './tokenStore'
 
 const fullScopes = [
@@ -39,6 +39,8 @@ const fullScopes = [
   'write:tags',
   'read:settings',
   'write:settings',
+  'read:taxes',
+  'write:taxes',
 ]
 
 type AuthConfigResponse = {
@@ -53,6 +55,7 @@ type AuthConfigResponse = {
 
 type GeneralConfigurationResponse = {
   generalConfiguration: GeneralConfiguration
+  experimentalConfiguration: ExperimentalConfiguration
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -68,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [disableTransactionTracking, setDisableTransactionTracking] = useState(false)
   const [disableWealthTracking, setDisableWealthTracking] = useState(false)
   const [hideOwners, setHideOwners] = useState(false)
+  const [experimental, setExperimental] = useState<ExperimentalFlags | null>(null)
   const [setupComplete, setSetupComplete] = useState(true)
   const [authConfigLoaded, setAuthConfigLoaded] = useState(false)
   const [showIdleWarning, setShowIdleWarning] = useState(false)
@@ -107,28 +111,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }).finally(() => setAuthConfigLoaded(true))
   }, [refreshAuthConfig])
 
-  const refreshGeneralConfiguration = useCallback(async () => {
+  const fetchGeneralConfiguration = useCallback(async () => {
     const result = await client.query<GeneralConfigurationResponse>(GENERAL_CONFIGURATION_QUERY, {}, { requestPolicy: 'network-only' }).toPromise()
     if (result.error) throw result.error
-    const general = result.data?.generalConfiguration
+    if (!result.data) throw new Error('general configuration response was empty')
+    return result.data
+  }, [client])
+
+  const applyGeneralConfiguration = useCallback((general: GeneralConfiguration | null, experimentalFlags: ExperimentalFlags | null) => {
     setDisableTransactionTracking(general?.disableTransactionTracking ?? false)
     setDisableWealthTracking(general?.disableWealthTracking ?? false)
     setHideOwners(general?.hideOwners ?? false)
-  }, [client])
+    setExperimental(experimentalFlags)
+  }, [])
+
+  // A response or failure that lands while signed out is dropped, so the flags stay null.
+  const signedInRef = useRef(false)
+
+  const refreshGeneralConfiguration = useCallback(async () => {
+    const data = await fetchGeneralConfiguration()
+    if (signedInRef.current) applyGeneralConfiguration(data.generalConfiguration, data.experimentalConfiguration)
+  }, [fetchGeneralConfiguration, applyGeneralConfiguration])
 
   useEffect(() => {
+    signedInRef.current = isAuthenticated
     if (!isAuthenticated) {
-      setDisableTransactionTracking(false)
-      setDisableWealthTracking(false)
-      setHideOwners(false)
+      applyGeneralConfiguration(null, null)
       return
     }
     refreshGeneralConfiguration().catch(() => {
-      setDisableTransactionTracking(false)
-      setDisableWealthTracking(false)
-      setHideOwners(false)
+      if (signedInRef.current) applyGeneralConfiguration(null, EXPERIMENTAL_ALL_OFF)
     })
-  }, [isAuthenticated, refreshGeneralConfiguration])
+  }, [isAuthenticated, refreshGeneralConfiguration, applyGeneralConfiguration])
 
   useEffect(() => {
     if (isPastIdleTimeout()) {
@@ -181,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       disableTransactionTracking,
       disableWealthTracking,
       hideOwners,
+      experimental,
       setupComplete,
       authConfigLoaded,
       login() {
@@ -201,26 +216,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       logout,
     }),
-    [isAuthenticated, isLoading, scopes, masterPasswordStatus, emailAuthEnabled, googleAuthEnabled, webauthnEnabled, authConfigScopes, disableAllAuth, disableTransactionTracking, disableWealthTracking, hideOwners, setupComplete, authConfigLoaded, refreshGeneralConfiguration],
+    [isAuthenticated, isLoading, scopes, masterPasswordStatus, emailAuthEnabled, googleAuthEnabled, webauthnEnabled, authConfigScopes, disableAllAuth, disableTransactionTracking, disableWealthTracking, hideOwners, experimental, setupComplete, authConfigLoaded, refreshGeneralConfiguration],
   )
 
   return (
     <AuthContext.Provider value={value}>
       <Provider value={client}>{children}</Provider>
-      {showIdleWarning ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4">
-          <section aria-modal="true" className="w-full max-w-sm rounded-2xl bg-surface p-6 shadow-2xl" role="dialog">
-            <h2 className="text-lg font-bold text-text-1">Still there?</h2>
-            <p className="mt-2 text-sm leading-6 text-text-2">You will be signed out in about a minute because of inactivity.</p>
-            <DialogButtonRow
-              onPrimary={() => { resetIdleTimer(); setShowIdleWarning(false) }}
-              onSecondary={logout}
-              primaryLabel="Stay signed in"
-              secondaryLabel="Sign out now"
-            />
-          </section>
-        </div>
-      ) : null}
+      {showIdleWarning ? <IdleWarning onLogout={logout} onStay={() => { resetIdleTimer(); setShowIdleWarning(false) }} /> : null}
     </AuthContext.Provider>
   )
 }

@@ -29,6 +29,10 @@ pub enum GlobalIdType {
     BalanceSnapshotReview,
     AccountSnapshot,
     SimpleFinAccessToken,
+    TaxProfile,
+    TaxPayStub,
+    TaxDividend,
+    TaxItem,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,8 +131,9 @@ pub fn local_ids_of_type(ids: &[GlobalId], expected: GlobalIdType) -> Result<Vec
     ids.iter().copied().map(|id| id.i64_of_type(expected)).collect()
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, sqlx::Type)]
 #[serde(try_from = "String")]
+#[sqlx(transparent)]
 pub struct Date(String);
 
 impl Date {
@@ -144,6 +149,12 @@ impl Date {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl From<NaiveDate> for Date {
+    fn from(date: NaiveDate) -> Self {
+        Self(date.format("%F").to_string())
     }
 }
 

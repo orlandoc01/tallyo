@@ -16,7 +16,7 @@ describe('ReportsTransactionList sort control', () => {
   it('cycles the sort on desktop', async () => {
     const user = userEvent.setup()
     const onSortChange = vi.fn()
-    renderWithProviders(<ReportsTransactionList categories={categories} onCategoryUpdated={vi.fn()} onSortChange={onSortChange} sort={{ field: 'DATE', direction: 'DESC' }} transactionFilter={{}} />, { auth: {}, withGraphql: true })
+    renderWithProviders(<ReportsTransactionList categories={categories} onCategoryUpdated={vi.fn()} onSortChange={onSortChange} sort={{ field: 'DATE', direction: 'DESC' }} transactionFilter={{}} />, { withGraphql: true })
 
     await user.click(screen.getAllByRole('button', { name: 'Sort: Date new → old' })[0])
     expect(onSortChange).toHaveBeenCalledWith({ field: 'DATE', direction: 'ASC' })
@@ -27,7 +27,7 @@ describe('ReportsTransactionList sort control', () => {
     vi.mocked(useIsMobile).mockReturnValue(true)
     const user = userEvent.setup()
     const onSortChange = vi.fn()
-    renderWithProviders(<ReportsTransactionList categories={categories} onCategoryUpdated={vi.fn()} onSortChange={onSortChange} sort={{ field: 'DATE', direction: 'DESC' }} transactionFilter={{}} />, { auth: {}, withGraphql: true })
+    renderWithProviders(<ReportsTransactionList categories={categories} onCategoryUpdated={vi.fn()} onSortChange={onSortChange} sort={{ field: 'DATE', direction: 'DESC' }} transactionFilter={{}} />, { withGraphql: true })
 
     await user.click(screen.getAllByRole('button', { name: 'Sort: Date new → old' })[0])
     const sheet = screen.getByRole('dialog', { name: 'Sort' })

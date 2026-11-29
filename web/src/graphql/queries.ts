@@ -95,6 +95,17 @@ export const ACCOUNT_FIELDS = gql`
     needsReview
     manual
     typeLocked
+    openedAt
+    closedAt
+    details {
+      __typename
+      ... on CreditCardDetails {
+        creditLimit
+        annualFee
+        annualFeeDate
+        isBusiness
+      }
+    }
     accountWealthProperty {
       __typename
       ... on RealEstateAssetDetails {
@@ -529,6 +540,10 @@ export const CONFIGURATION_FIELDS = gql`
       disableWealthTracking
       hideOwners
     }
+    experimental {
+      taxes
+      creditCardsExtended
+    }
     authorization {
       masterPassword
       disableAllAuth
@@ -595,6 +610,10 @@ export const GENERAL_CONFIGURATION_QUERY = gql`
       disableWealthTracking
       hideOwners
     }
+    experimentalConfiguration {
+      taxes
+      creditCardsExtended
+    }
   }
 `
 
@@ -607,6 +626,14 @@ export const INSTANCE_TIMEZONE_QUERY = gql`
 export const OLLAMA_MODELS_QUERY = gql`
   query OllamaModels($url: String!) {
     ollamaModels(url: $url)
+  }
+`
+
+export const LLM_CATEGORIZATION_STATUS_QUERY = gql`
+  query LlmCategorizationStatus {
+    llmCategorizationStatus {
+      healthy
+    }
   }
 `
 
@@ -1073,6 +1100,229 @@ export const BUDGET_REPORT_HISTORY_WITH_SECTIONS_QUERY = gql`
       items {
         ...BudgetReportTotalsFields
         ...BudgetReportSectionsFields
+      }
+    }
+  }
+`
+
+const TAX_BRACKET_FIELDS = gql`
+  fragment TaxBracketFields on TaxBracket {
+    from
+    to
+    rate
+    cumulativeTax
+  }
+`
+
+export const TAX_PAY_STUB_FIELDS = gql`
+  fragment TaxPayStubFields on TaxPayStub {
+    id
+    owner {
+      id
+      name
+    }
+    employer
+    medicareWages
+    taxableWages
+    k401Deferrals
+    otherPreTax
+    hsaContributions
+    socialSecurityWages
+    federalWithheld
+    socialSecurityWithheld
+    medicareWithheld
+    stateWithheld
+    sdiWithheld
+    updatedAt
+  }
+`
+
+export const TAX_DIVIDEND_FIELDS = gql`
+  fragment TaxDividendFields on TaxDividend {
+    id
+    owner {
+      id
+      name
+    }
+    fund
+    institution
+    gross
+    qualified
+    nonQualified
+    usGovernment
+    foreignTaxPaid
+    updatedAt
+  }
+`
+
+export const TAX_ITEM_FIELDS = gql`
+  fragment TaxItemFields on TaxItem {
+    id
+    owner {
+      id
+      name
+    }
+    group
+    name
+    amount
+    updatedAt
+  }
+`
+
+export const TAX_PROFILE_FIELDS = gql`
+  fragment TaxProfileFields on TaxProfile {
+    id
+    owner {
+      id
+      name
+    }
+    year
+    filingStatus
+    residentState
+    partner {
+      id
+      name
+    }
+    updatedAt
+  }
+`
+
+export const TAX_ESTIMATE_QUERY = gql`
+  ${TAX_BRACKET_FIELDS}
+  ${TAX_PAY_STUB_FIELDS}
+  ${TAX_DIVIDEND_FIELDS}
+  ${TAX_ITEM_FIELDS}
+  ${TAX_PROFILE_FIELDS}
+  query TaxEstimate($input: TaxEstimateInput!) {
+    taxEstimate(input: $input) {
+      profile {
+        ...TaxProfileFields
+      }
+      payStubs {
+        ...TaxPayStubFields
+      }
+      dividends {
+        ...TaxDividendFields
+      }
+      items {
+        ...TaxItemFields
+      }
+      supported
+      hasSourceData
+      rates {
+        year
+        filingStatus
+        federal {
+          standardDeduction
+          socialSecurityWageBase
+          socialSecurityRate
+          medicareRate
+          additionalMedicareThreshold
+          additionalMedicareRate
+          netInvestmentIncomeThreshold
+          netInvestmentIncomeRate
+          capitalLossDeductionCap
+          k401DeferralLimit
+          foreignTaxCreditDeMinimis
+          incomeBrackets {
+            ...TaxBracketFields
+          }
+          preferentialBrackets {
+            ...TaxBracketFields
+          }
+        }
+        state {
+          state
+          standardDeduction
+          sdiRate
+          personalExemptionCredit
+          exemptionPhaseOutThreshold
+          exemptionPhaseOutStep
+          exemptionPhaseOutReduction
+          incomeBrackets {
+            ...TaxBracketFields
+          }
+          note
+        }
+      }
+      computation {
+        income {
+          medicareWages
+          k401Deferrals
+          otherPreTax
+          hsaContributions
+          otherWages
+          taxableWages
+          interest
+          grossDividends
+          qualifiedDividends
+          nonQualifiedDividends
+          usGovernmentDividends
+          foreignTaxPaid
+          foreignSourceDividends
+          shortTermCapitalGain
+          longTermCapitalGain
+          netCapitalGain
+          ordinaryShortTermGain
+          preferentialLongTermGain
+          capitalLossDeduction
+          federalAgi
+          stateAgi
+          netInvestmentIncome
+          preferentialIncome
+          grossIncome
+        }
+        federal {
+          agi
+          standardDeduction
+          taxableIncome
+          ordinaryTaxableIncome
+          preferentialTaxableIncome
+          ordinaryIncomeTax
+          preferentialTax
+          foreignTaxCredit
+          foreignTaxCreditLimit
+          netInvestmentIncomeTax
+          totalIncomeTax
+          marginalRate
+          preferentialMarginalRate
+          effectiveRate
+          withheld
+          estimatedPayments
+          owed
+          safeHarborLiability
+          safeHarborShortfall
+        }
+        payroll {
+          medicareWages
+          medicareTax
+          additionalMedicareTax
+          socialSecurityTax
+          totalLiability
+          socialSecurityWithheld
+          medicareWithheld
+          totalWithheld
+          owed
+        }
+        state {
+          state
+          agi
+          standardDeduction
+          taxableIncome
+          bracketTax
+          exemptionCredit
+          incomeTax
+          marginalRate
+          withheld
+          estimatedPayments
+          owed
+          sdiWithheld
+        }
+        totals {
+          totalTaxes
+          totalOwed
+          effectiveRateOfGrossIncome
+        }
       }
     }
   }

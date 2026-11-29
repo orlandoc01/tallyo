@@ -2,8 +2,11 @@ use anyhow::Result;
 use sqlx::SqlitePool;
 
 use crate::{
-    accounts::{Account, AccountType, CreateManualAccount, Owner, PlaidItem, UpsertAccount, store},
+    accounts::{Account, AccountType, AccountUpdate, CreateManualAccount, Owner, PlaidItem, UpsertAccount, store},
     database::queries,
+    ids::Date,
+    money::Cents,
+    schema::CreditCardDetailsInput,
 };
 
 pub async fn create_owner(pool: &SqlitePool, name: &str) -> Result<Owner> {
@@ -97,21 +100,62 @@ pub async fn seed_evm_wallet(
 }
 
 pub async fn seed_manual_account(pool: &SqlitePool, owner: &Owner, name: &str) -> Result<Account> {
-    store::create_manual_account(
-        pool,
-        CreateManualAccount {
-            connection_id: None,
-            name: name.to_owned(),
-            owner_id: owner.id,
-            account_type: AccountType::Depository,
-            notes: None,
-            closed: None,
-            hidden: None,
-        },
-    )
-    .await
+    store::create_manual_account(pool, manual_account(owner, name)).await
+}
+
+pub fn manual_account(owner: &Owner, name: &str) -> CreateManualAccount {
+    CreateManualAccount {
+        connection_id: None,
+        name: name.to_owned(),
+        owner_id: owner.id,
+        account_type: AccountType::Depository,
+        notes: None,
+        closed: None,
+        hidden: None,
+        opened_at: None,
+        closed_at: None,
+        credit_card: None,
+    }
 }
 
 pub async fn plaid_item(pool: &SqlitePool, item_id: i64) -> Result<PlaidItem> {
     Ok(store::plaid_item_by_id(pool, item_id).await?.unwrap().item)
+}
+
+pub fn card_details(limit: Option<i64>, fee_date: Option<Date>) -> CreditCardDetailsInput {
+    CreditCardDetailsInput {
+        credit_limit: limit.map(Cents),
+        annual_fee: None,
+        annual_fee_date: fee_date,
+        is_business: None,
+    }
+}
+
+pub fn manual_card(owner: &Owner, name: &str, credit_card: Option<CreditCardDetailsInput>) -> CreateManualAccount {
+    CreateManualAccount {
+        account_type: AccountType::Credit,
+        credit_card,
+        ..manual_account(owner, name)
+    }
+}
+
+pub fn account_update(account_type: Option<AccountType>, subtype: Option<&str>) -> AccountUpdate {
+    AccountUpdate {
+        name: None,
+        owner_id: None,
+        account_type,
+        subtype: subtype.map(str::to_owned),
+        notes: None,
+        closed: None,
+        hidden: None,
+        opened_at: None,
+        closed_at: None,
+        credit_card: None,
+    }
+}
+
+pub async fn set_card(pool: &SqlitePool, account_id: i64, credit_card: CreditCardDetailsInput) -> Result<Account> {
+    let mut update = account_update(None, None);
+    update.credit_card = Some(credit_card);
+    store::update_account(pool, account_id, update).await
 }

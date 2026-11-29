@@ -102,6 +102,7 @@ html.dark .setup-light {
   --bg-deep: 230 226 220;
   --surface: 255 255 255;
   --surface-2: 235 232 226;
+  --surface-alt: 248 246 243;
   --raised: 243 241 237;
   --raised-nav: 235 231 225;
   --hover: 233 229 223;
@@ -255,6 +256,7 @@ html.dark {
   --bg-deep: 15 14 12;
   --surface: 27 25 23;
   --surface-2: 24 22 20;
+  --surface-alt: 31 28 26;
   --raised: 34 31 28;
   --raised-nav: 38 35 32;
   --hover: 42 39 37;

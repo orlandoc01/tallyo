@@ -10,7 +10,7 @@ import { PORTFOLIO_VIEW_PARAMS, portfolioFilterCount, portfolioViewOption, type 
 import { QueryGate } from '../components/common/QueryGate'
 import { AssetEditModal } from '../components/wealth/AssetEditModal'
 import { isAssetEditTab, type AssetEditTab } from '../components/wealth/assetEditTabs'
-import { amountVisibilityFromParams, HIDE_AMOUNTS_PARAM } from '../hooks/amountVisibilityParam'
+import { useAmountsHidden } from '../hooks/amountVisibilityParam'
 import { useAccounts, useOwners } from '../hooks/useEntityQueries'
 import { useAnalysis } from '../hooks/useAnalysis'
 import { useNormalizeTabParam } from '../hooks/useNormalizeTabParam'
@@ -41,7 +41,7 @@ export function PortfolioPage() {
   const { searchParams, pushParams, replaceParams } = useSearchParamWriters()
   const params = useMemo(() => readParams(PORTFOLIO_PARAMS, searchParams), [searchParams])
   const view = portfolioViewOption(params.view).view
-  const amountsHidden = amountVisibilityFromParams(searchParams)
+  const { amountsHidden, toggleAmountsHidden } = useAmountsHidden(searchParams, pushParams)
   const mobile = useMobileHeader()
   const filters = useMemo<PortfolioFilters>(() => ({
     ownerIds: params.ownerIds,
@@ -70,9 +70,6 @@ export function PortfolioPage() {
   const clearFilters = useCallback(() => {
     pushParams(clearParamUpdates(FILTER_PARAMS))
   }, [pushParams])
-  const toggleAmountsHidden = useCallback(() => {
-    pushParams({ [HIDE_AMOUNTS_PARAM]: amountsHidden ? null : 'true' })
-  }, [amountsHidden, pushParams])
   const retry = useCallback(() => refetch({ requestPolicy: 'network-only' }), [refetch])
 
   useEffect(() => {

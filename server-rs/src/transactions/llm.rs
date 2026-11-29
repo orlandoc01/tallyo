@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fmt::Write};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -69,7 +69,17 @@ impl OllamaCategorizer {
             .client
             .generate(system_prompt, &build_batch_prompt(transactions), &schema)
             .await?;
-        Ok(parse_response(&response, transactions, &self.categories))
+        parse_response(&response, transactions, &self.categories)
+    }
+
+    pub(crate) async fn probe(&self) -> Result<()> {
+        let schema = json!({
+            "type": "object",
+            "properties": { "ok": { "type": "boolean" } },
+            "required": ["ok"],
+        });
+        self.client.generate("", r#"Reply with {"ok": true}."#, &schema).await?;
+        Ok(())
     }
 }
 
@@ -219,19 +229,16 @@ struct Classification {
     confidence: String,
 }
 
-fn parse_response(raw: &str, transactions: &[LlmTransaction], categories: &[CategoryRef]) -> Vec<LlmResult> {
+fn parse_response(raw: &str, transactions: &[LlmTransaction], categories: &[CategoryRef]) -> Result<Vec<LlmResult>> {
     let category_names = categories
         .iter()
         .map(|category| (category.id, category.name.as_str()))
         .collect::<HashMap<_, _>>();
-    let classifications = match serde_json::from_str::<Classifications>(raw) {
-        Ok(response) => response.classifications,
-        Err(error) => {
-            tracing::warn!(raw, %error, "llm: could not parse response");
-            return Vec::new();
-        }
-    };
-    classifications
+    let classifications = serde_json::from_str::<Classifications>(raw)
+        .inspect_err(|error| tracing::warn!(raw, %error, "llm: could not parse response"))
+        .context("decode llm classifications")?
+        .classifications;
+    let results = classifications
         .into_iter()
         .filter_map(|classification| {
             let transaction = transactions.get(classification.transaction_index.checked_sub(1)?)?;
@@ -250,7 +257,8 @@ fn parse_response(raw: &str, transactions: &[LlmTransaction], categories: &[Cate
                 confidence,
             })
         })
-        .collect()
+        .collect();
+    Ok(results)
 }
 
 fn confidence(value: &str) -> Confidence {
@@ -435,26 +443,6 @@ IMPORTANT RULES:
                 expected: &[(10, 3, Confidence::Medium)],
             },
             Case {
-                raw: r#"{"classifications":[{"transaction_index":1,"category_id":1,"confidence":"high"},{"transaction_index":"bad","category_id":2}]}"#,
-                expected: &[],
-            },
-            Case {
-                raw: r#"{"classifications":[{"transaction_index":1,"category_id":1}]}"#,
-                expected: &[],
-            },
-            Case {
-                raw: r#"[{"transaction_index":1,"category_id":1,"confidence":"high"}]"#,
-                expected: &[],
-            },
-            Case {
-                raw: "```json\n{\"classifications\":[{\"transaction_index\":1,\"category_id\":2,\"confidence\":\"high\"}]}\n```",
-                expected: &[],
-            },
-            Case {
-                raw: "I think this is a grocery store",
-                expected: &[],
-            },
-            Case {
                 raw: r#"{"classifications":[]}"#,
                 expected: &[],
             },
@@ -462,10 +450,26 @@ IMPORTANT RULES:
 
         for case in cases {
             let results = parse_response(case.raw, &transactions(), &parser_categories())
+                .unwrap()
                 .into_iter()
                 .map(|result| (result.transaction_id, result.category_id, result.confidence))
                 .collect::<Vec<_>>();
             assert_eq!(results, case.expected, "{}", case.raw);
+        }
+    }
+
+    #[test]
+    fn rejects_unparseable_responses() {
+        let unparseable = [
+            r#"{"classifications":[{"transaction_index":1,"category_id":1,"confidence":"high"},{"transaction_index":"bad","category_id":2}]}"#,
+            r#"{"classifications":[{"transaction_index":1,"category_id":1}]}"#,
+            r#"[{"transaction_index":1,"category_id":1,"confidence":"high"}]"#,
+            "```json\n{\"classifications\":[{\"transaction_index\":1,\"category_id\":2,\"confidence\":\"high\"}]}\n```",
+            "I think this is a grocery store",
+        ];
+        for raw in unparseable {
+            let error = parse_response(raw, &transactions(), &parser_categories()).unwrap_err();
+            assert_eq!(error.to_string(), "decode llm classifications", "{raw}");
         }
     }
 
