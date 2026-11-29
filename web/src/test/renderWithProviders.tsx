@@ -20,6 +20,7 @@ const fullAccessScopes = [
   'read:portfolio',
   'read:budgets', 'write:budgets',
   'read:assets', 'write:assets',
+  'read:taxes', 'write:taxes',
 ]
 
 const defaultAuthContext: AuthContextValue = {
@@ -34,6 +35,7 @@ const defaultAuthContext: AuthContextValue = {
   disableTransactionTracking: false,
   disableWealthTracking: false,
   hideOwners: false,
+  experimental: { taxes: true, creditCardsExtended: true },
   setupComplete: true,
   authConfigLoaded: true,
   login: () => {},
@@ -60,11 +62,11 @@ type TestProvidersProps = { children: ReactNode } & ProviderOptions
 
 function providerTree(ui: ReactNode, options: ProviderOptions = {}) {
   const { initialEntries = ['/'], auth, withGraphql = false, graphqlClient, withMobileHeader = false, router = 'memory', probes } = options
-  const authValue = auth ? { ...defaultAuthContext, ...auth } : null
+  const authValue = { ...defaultAuthContext, ...auth }
   let tree = <>{probes}{ui}</>
 
   if (withMobileHeader) tree = <MobileHeaderProvider>{tree}</MobileHeaderProvider>
-  if (authValue) tree = <AuthContext.Provider value={authValue}>{tree}</AuthContext.Provider>
+  tree = <AuthContext.Provider value={authValue}>{tree}</AuthContext.Provider>
 
   tree = router === 'browser'
     ? <BrowserRouter>{tree}</BrowserRouter>

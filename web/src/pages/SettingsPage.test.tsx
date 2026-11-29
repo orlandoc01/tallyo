@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearMasterPassword, clearTokens, setMasterPassword } from '../auth/tokenStore'
+import { llmCategorizationStatus } from '../mocks/handlers'
+import { mockQuery } from '../test/msw'
 import { renderWithProviders } from '../test/renderWithProviders'
 import { SettingsPage } from './SettingsPage'
 
@@ -12,11 +14,11 @@ vi.mock('../hooks/useIsMobile', () => ({
   useIsMobile: () => mockViewport.isMobile,
 }))
 
-const mockPermissions = vi.hoisted(() => ({ canReadUsers: true }))
+const mockPermissions = vi.hoisted(() => ({ canReadUsers: true, canReadSettings: true }))
 
 vi.mock('../hooks/usePermissions', () => ({
   usePermissions: () => ({
-    canRead: (resource: string) => resource !== 'users' || mockPermissions.canReadUsers,
+    canRead: (resource: string) => resource === 'users' ? mockPermissions.canReadUsers : resource !== 'settings' || mockPermissions.canReadSettings,
     canWrite: (resource: string) => resource === 'owners',
     hasScope: () => true,
   }),
@@ -54,6 +56,7 @@ vi.mock('../components/settings/ConnectionsTab', () => ({
 afterEach(() => {
   mockViewport.isMobile = false
   mockPermissions.canReadUsers = true
+  mockPermissions.canReadSettings = true
   clearMasterPassword()
   clearTokens()
   vi.unstubAllEnvs()
@@ -161,6 +164,26 @@ describe('SettingsPage', () => {
     expect(links.slice(-4)).toEqual(['Security', 'Categories', 'Rules', 'Assets'])
   })
 
+  it('lists Experimental directly after AI Integration and opens it', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    const links = within(screen.getByRole('navigation', { name: /settings sections/i })).getAllByRole('link').map((link) => link.textContent)
+    expect(links.indexOf('Experimental')).toBe(links.indexOf('AI Integration') + 1)
+
+    await user.click(screen.getByRole('link', { name: 'Experimental' }))
+    expect(await screen.findByRole('switch', { name: 'Tax projections' })).toBeInTheDocument()
+  })
+
+  it('hides the Experimental tab without read:settings', () => {
+    mockPermissions.canReadSettings = false
+    renderSettings('/settings/experimental')
+
+    expect(screen.queryByRole('link', { name: 'Experimental' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Settings access required')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /light/i })).toBeInTheDocument()
+  })
+
   it('opens categories from the settings sections', async () => {
     const user = userEvent.setup()
     renderSettings()
@@ -195,5 +218,31 @@ describe('SettingsPage', () => {
     renderSettings('/settings/assets')
 
     expect(screen.getByText('Assets tab content')).toBeInTheDocument()
+  })
+
+  it('badges only AI Integration in the desktop sidebar while categorization is failing', async () => {
+    mockQuery('LlmCategorizationStatus', { llmCategorizationStatus: llmCategorizationStatus(false) })
+    renderSettings()
+
+    const sections = screen.getByRole('navigation', { name: /settings sections/i })
+    expect(await within(sections).findByRole('link', { name: 'AI Integration, needs attention' })).toBeInTheDocument()
+    expect(within(sections).getAllByText('!')).toHaveLength(1)
+  })
+
+  it('badges only AI Integration in the mobile hub while categorization is failing', async () => {
+    mockViewport.isMobile = true
+    mockQuery('LlmCategorizationStatus', { llmCategorizationStatus: llmCategorizationStatus(false) })
+    renderSettings('/settings')
+
+    const sections = screen.getByRole('navigation', { name: /settings sections/i })
+    expect(await within(sections).findByRole('link', { name: 'AI Integration LLM categorization and MCP needs attention' })).toBeInTheDocument()
+    expect(within(sections).getAllByText('!')).toHaveLength(1)
+  })
+
+  it('shows no settings badge while categorization is healthy', async () => {
+    renderSettings()
+
+    await screen.findByText('Owners')
+    expect(within(screen.getByRole('navigation', { name: /settings sections/i })).queryByText('!')).not.toBeInTheDocument()
   })
 })

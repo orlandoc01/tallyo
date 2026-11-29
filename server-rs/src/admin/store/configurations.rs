@@ -56,6 +56,7 @@ fn decode_section_row(
     let result = match id {
         SectionId::Auth => decode(&mut sections.auth, row, false, |_, _| Ok(())),
         SectionId::Email => decode(&mut sections.email, row, false, |_, _| Ok(())),
+        SectionId::Experimental => decode(&mut sections.experimental, row, false, |_, _| Ok(())),
         SectionId::General => decode(&mut sections.general, row, false, |_, _| Ok(())),
         SectionId::Google => decode(&mut sections.google, row, false, |_, _| Ok(())),
         SectionId::Llm => decode(&mut sections.llm, row, false, |_: &LlmConfig, _| Ok(())),
@@ -111,6 +112,7 @@ async fn save_section(executor: impl Executor<'_, Database = Sqlite>, patch: &Pa
     match id {
         SectionId::Auth => save(executor, id, patch.auth.as_ref()).await,
         SectionId::Email => save(executor, id, patch.email.as_ref()).await,
+        SectionId::Experimental => save(executor, id, patch.experimental.as_ref()).await,
         SectionId::General => save(executor, id, patch.general.as_ref()).await,
         SectionId::Google => save(executor, id, patch.google.as_ref()).await,
         SectionId::Llm => save(executor, id, patch.llm.as_ref()).await,
@@ -147,7 +149,10 @@ async fn save<T: serde::Serialize>(
 mod tests {
     use super::{list_sections, save_sections};
     use crate::{
-        admin::{AuthConfig, GeneralConfig, LlmConfig, LocaleConfig, Patch, SectionPatch},
+        admin::{
+            AuthConfig, ExperimentalConfig, ExperimentalFeature, GeneralConfig, LlmConfig, LocaleConfig, Patch,
+            SectionPatch,
+        },
         database::{dbtest, queries},
     };
 
@@ -164,6 +169,13 @@ mod tests {
                         ..Default::default()
                     },
                 }),
+                experimental: Some(SectionPatch {
+                    enabled: true,
+                    fields: ExperimentalConfig {
+                        taxes: true,
+                        credit_cards_extended: false,
+                    },
+                }),
                 general: Some(SectionPatch {
                     enabled: true,
                     fields: GeneralConfig {
@@ -177,6 +189,13 @@ mod tests {
         .await
         .unwrap();
         assert!(sections.auth.stored && sections.auth.enabled);
+        assert!(sections.experimental.fields.allows(ExperimentalFeature::Taxes));
+        assert!(
+            !sections
+                .experimental
+                .fields
+                .allows(ExperimentalFeature::CreditCardsExtended)
+        );
         assert!(sections.general.fields.disable_transaction_tracking);
         assert_eq!(list_sections(&pool).await.unwrap(), sections);
     }
@@ -307,6 +326,7 @@ mod tests {
         for section in [
             "AUTHORIZATION",
             "EMAIL",
+            "EXPERIMENTAL",
             "GENERAL",
             "GOOGLE",
             "LLM",
@@ -331,6 +351,8 @@ mod tests {
         let sections = list_sections(&pool).await.unwrap();
         assert!(sections.auth.stored);
         assert!(sections.email.stored);
+        assert!(sections.experimental.stored);
+        assert_eq!(sections.experimental.fields, ExperimentalConfig::default());
         assert!(sections.general.stored);
         assert!(sections.google.stored);
         assert!(sections.llm.stored);

@@ -1,3 +1,4 @@
+import { useAuth } from '../../auth/useAuth'
 import type { Account } from '../../types/graphql'
 import { accountMaskedName, accountNetContributionUSD } from '../../utils/accounts'
 import { institutionColor } from '../../utils/colors'
@@ -32,6 +33,7 @@ export interface AccountDetailSheetProps {
 }
 
 export function AccountDetailSheet({ account, basePath, canReadValuation, currentTab, error, evmProviderError, institution, loadingEVMProvider, onAccountUpdate, onClose, onDelete, onError, tabSearch }: AccountDetailSheetProps) {
+  const { experimental } = useAuth()
   const form = useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete, onError })
   const balance = accountNetContributionUSD(account)
   const displayName = accountMaskedName(account)
@@ -56,7 +58,7 @@ export function AccountDetailSheet({ account, basePath, canReadValuation, curren
           title={displayName}
           value={balance === null ? '—' : formatSignedCurrency(balance)}
         />
-        <SheetMeta rows={accountMetaRows(account, institution)} />
+        <SheetMeta rows={accountMetaRows(account, institution, experimental?.creditCardsExtended ?? false)} />
         <SheetTabs
           ariaLabel="Account detail sections"
           items={canReadValuation

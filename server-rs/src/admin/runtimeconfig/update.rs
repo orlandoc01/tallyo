@@ -98,6 +98,7 @@ fn validate_patch(patch: &mut Patch) -> Result<()> {
 fn apply_patch(mut sections: Sections, patch: &Patch) -> Sections {
     sections.auth = apply_section_patch(sections.auth, patch.auth.as_ref());
     sections.email = apply_section_patch(sections.email, patch.email.as_ref());
+    sections.experimental = apply_section_patch(sections.experimental, patch.experimental.as_ref());
     sections.general = apply_section_patch(sections.general, patch.general.as_ref());
     sections.google = apply_section_patch(sections.google, patch.google.as_ref());
     sections.llm = apply_section_patch(sections.llm, patch.llm.as_ref());

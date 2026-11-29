@@ -1,6 +1,11 @@
 import { createContext } from 'react'
+import type { ExperimentalConfigurationInput } from '../types/graphql'
 
 export type MasterPasswordStatus = 'DISABLED' | 'ENABLED' | 'ENV_VAR_OVERRIDE'
+
+export type ExperimentalFlags = ExperimentalConfigurationInput
+
+export const EXPERIMENTAL_ALL_OFF: ExperimentalFlags = { taxes: false, creditCardsExtended: false }
 
 export interface AuthContextValue {
   isAuthenticated: boolean
@@ -14,6 +19,8 @@ export interface AuthContextValue {
   disableTransactionTracking: boolean
   disableWealthTracking: boolean
   hideOwners: boolean
+  // null until the flags have loaded for the current sign-in
+  experimental: ExperimentalFlags | null
   setupComplete: boolean
   authConfigLoaded: boolean
   login: () => void

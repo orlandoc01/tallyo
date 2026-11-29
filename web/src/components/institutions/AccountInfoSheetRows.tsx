@@ -6,11 +6,14 @@ import { SheetAccordionRow, SheetField, SheetPickList, SheetStaticRow, SheetTogg
 import { useSheetSections } from '../common/useSheetSections'
 import { accountNumberLabel, titleCase } from './accountCards'
 import { AddressFields } from './AddressFields'
+import { dateChanged } from './accountInfoDraft'
+import { accountCreditCardDraft } from './creditCardDraft'
+import { CreditCardSheetRows, type CreditCardSheetSection } from './CreditCardSheetRows'
 import { OwnerPickRow } from './OwnerPickRow'
 import { formatAddress, joinAddress } from './propertyAddress'
 import type { useAccountInfoForm } from './useAccountInfoForm'
 
-type Section = 'name' | 'owner' | 'type' | 'subtype' | 'address' | 'chains' | 'notes'
+type Section = 'name' | 'owner' | 'type' | 'subtype' | 'address' | 'chains' | 'openedAt' | 'closedAt' | CreditCardSheetSection | 'notes'
 
 function formatSubtype(subtype: string) {
   return subtype ? titleCase(subtype) : 'None'
@@ -75,6 +78,20 @@ export function AccountInfoSheetRows({ account, form }: { account: Account; form
       ) : isProperty ? <SheetStaticRow label="Address" value={formatAddress(account.accountWealthProperty) || 'Address not available'} /> : null}
 
       {evmWallet ? <ChainsRow chainIds={draft.chainIds} changed={form.chainsDirty} expanded={open === 'chains'} onChange={(chainIds) => handleDraftChange({ chainIds })} onToggle={toggle('chains')} /> : null}
+
+      <SheetField changed={dateChanged(draft.openedAt, account.openedAt)} disabled={!canWriteAccounts} expanded={open === 'openedAt'} label="Opened on" onChange={(openedAt) => handleDraftChange({ openedAt })} onToggle={toggle('openedAt')} placeholder="Add date" type="date" value={draft.openedAt} />
+      <SheetField changed={dateChanged(draft.closedAt, account.closedAt)} disabled={!canWriteAccounts} expanded={open === 'closedAt'} label="Closed on" onChange={(closedAt) => handleDraftChange({ closedAt })} onToggle={toggle('closedAt')} placeholder="Add date" type="date" value={draft.closedAt} />
+
+      {form.showCreditCard ? (
+        <CreditCardSheetRows
+          current={accountCreditCardDraft(account)}
+          disabled={!canWriteAccounts}
+          draft={draft.creditCard}
+          onChange={form.handleCreditCardChange}
+          open={open}
+          toggle={toggle}
+        />
+      ) : null}
 
       <SheetStaticRow label="Account number" value={accountNumberLabel(account.mask)} />
       <SheetStaticRow label="Last synced" value={account.lastSyncedAt ? formatRelativeTime(account.lastSyncedAt) : 'Never'} />

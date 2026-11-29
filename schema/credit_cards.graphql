@@ -1,0 +1,45 @@
+# =============================================================================
+# Credit cards domain — per-owner card reporting over CREDIT accounts.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Core Types
+# -----------------------------------------------------------------------------
+
+"""Open credit cards grouped by the linked connection's institution name."""
+type InstitutionCardCount {
+  """Null for manual accounts with no connection."""
+  institutionName: String
+  count: Int!
+}
+
+"""Per-owner card statistics."""
+type CreditCardStats {
+  owner: Owner!
+  openCards: Int!
+  """Open cards per institution, largest count first."""
+  perInstitution: [InstitutionCardCount!]!
+  """Sum of creditLimit over open cards."""
+  totalCreditLimit: Money!
+  """Open cards with an annualFeeDate within the next 60 days, soonest first."""
+  upcomingAnnualFees: [Account!]!
+}
+type CreditCardStatsList { items: [CreditCardStats!]! }
+
+# -----------------------------------------------------------------------------
+# Query Inputs
+# -----------------------------------------------------------------------------
+
+input CreditCardStatsInput {
+  ownerIds: [ID!]
+}
+
+# -----------------------------------------------------------------------------
+# Queries
+# -----------------------------------------------------------------------------
+
+extend type Query {
+  """Card statistics per owner (5/24, recent openings, total limit, upcoming fees)."""
+  creditCardStats(input: CreditCardStatsInput): CreditCardStatsList!
+    @requiresScope(scope: "read:accounts")
+}

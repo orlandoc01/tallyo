@@ -1,4 +1,5 @@
 import type { AccountSnapshot, Asset, Holding } from '../../types/graphql'
+import { roundCents } from '../../utils/amount'
 import { formatUnitPrice } from '../../utils/currency'
 
 // Editable representation of a single holding within an account snapshot, plus
@@ -88,12 +89,6 @@ export function lineMeta(line: SnapshotLine) {
 function parseDecimal(value: string) {
   const parsed = Number.parseFloat(value.replace(',', '.'))
   return Number.isFinite(parsed) ? parsed : 0
-}
-
-// Round a dollar amount to whole cents — mirrors the Money scalar's wire
-// rounding, so a derived valuation shows exactly what gets persisted.
-function roundCents(value: number) {
-  return Math.round(value * 100) / 100
 }
 
 // Strip IEEE-754 noise (e.g. 33.33333333333333) from a derived quantity while

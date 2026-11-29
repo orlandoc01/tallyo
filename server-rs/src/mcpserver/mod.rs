@@ -1,12 +1,18 @@
+mod experimental;
 mod projections;
 mod projections_analysis;
 mod projections_budget;
+mod projections_credit_cards;
 mod projections_networth;
 mod projections_plaid;
 mod projections_rules;
+mod projections_snapshots;
 mod projections_spending;
+mod projections_taxes;
 mod projections_transactions;
 mod tools;
+mod tools_snapshots;
+mod tools_taxes;
 
 use std::{any::Any, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
@@ -21,15 +27,15 @@ use futures_util::FutureExt;
 use rmcp::{
     ErrorData, ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerInfo,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject,
+        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
     },
     service::{RequestContext, RoleServer},
     transport::streamable_http_server::{
         StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
     },
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     apierror::{ApiError, INTERNAL_MESSAGE},
@@ -48,8 +54,8 @@ pub struct Server {
 }
 
 impl ServerHandler for Server {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("Tallyo", "1.0.0"))
             .with_instructions(INSTRUCTIONS)
     }
@@ -59,8 +65,13 @@ impl ServerHandler for Server {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        let flags = self.experimental();
         Ok(ListToolsResult::with_all_items(
-            TOOLS.iter().map(ToolSpec::definition).collect(),
+            TOOLS
+                .iter()
+                .filter(|spec| spec.allowed(flags))
+                .map(|spec| spec.definition(flags))
+                .collect(),
         ))
     }
 
@@ -69,27 +80,28 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let flags = self.experimental();
         let spec = TOOLS
             .iter()
-            .find(|spec| spec.name == request.name)
+            .find(|spec| spec.name == request.name && spec.allowed(flags))
             .ok_or_else(|| ErrorData::invalid_params(format!("unknown tool: {}", request.name), None))?;
-        let arguments = request
-            .arguments
-            .map_or_else(|| Value::Object(Map::new()), Value::Object);
+        let arguments = request.arguments.unwrap_or_default();
         Ok(self.call(spec, identity(&context), arguments).await.into())
     }
 }
 
 impl Server {
     // Go's addTool wrapper: scope check before binding, public errors verbatim, everything else masked.
-    async fn call(&self, spec: &ToolSpec, identity: Option<&Identity>, arguments: Value) -> CallToolResult {
-        let granted =
-            operation_scope(spec.operation(), spec.operation_name).and_then(|scope| require_scope(identity, scope));
+    async fn call(&self, spec: &ToolSpec, identity: Option<&Identity>, arguments: JsonObject) -> CallToolResult {
+        let granted = operation_scope(spec.operation(), spec.operation_name)
+            .and_then(|scope| require_scope(identity, scope))
+            .map_err(anyhow::Error::from)
+            .and_then(|identity| self.ensure_card_details_allowed(spec, &arguments).map(|()| identity));
         let identity = match granted {
             Ok(identity) => identity,
-            Err(error) => return tool_error(spec.name, error.into()),
+            Err(error) => return tool_error(spec.name, error),
         };
-        match AssertUnwindSafe((spec.call)(self, identity, arguments))
+        match AssertUnwindSafe((spec.call)(self, identity, Value::Object(arguments)))
             .catch_unwind()
             .await
         {

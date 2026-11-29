@@ -8,6 +8,7 @@ import { adminMutationUpdaters } from './cache/admin'
 import { budgetMutationUpdaters } from './cache/budgets'
 import { categoryMutationUpdaters } from './cache/categories'
 import { ruleMutationUpdaters } from './cache/rules'
+import { taxMutationUpdaters } from './cache/taxes'
 import { transactionMutationUpdaters, transactionsPagination } from './cache/transactions'
 import { wealthMutationUpdaters } from './cache/wealth'
 
@@ -58,6 +59,7 @@ export function createGraphqlClient(): Client {
           Configuration: () => null,
           Locale: () => null,
           GeneralConfiguration: () => null,
+          ExperimentalConfiguration: () => null,
           AuthorizationConfiguration: () => null,
           LlmCategorizationConfiguration: () => null,
           OllamaProviderConfiguration: () => null,
@@ -65,7 +67,31 @@ export function createGraphqlClient(): Client {
           PassKeyAuthnConfiguration: () => null,
           EmailCodeAuthnConfiguration: () => null,
           McpConfiguration: () => null,
+          LlmCategorizationStatus: () => null,
           SecurityConfiguration: () => null,
+          CreditCardDetails: () => null,
+          CreditCardStats: () => null,
+          TaxEstimate: () => null,
+          TaxComputation: () => null,
+          TaxIncomeComputation: () => null,
+          FederalTaxComputation: () => null,
+          PayrollTaxComputation: () => null,
+          StateTaxComputation: () => null,
+          TaxTotals: () => null,
+          TaxRates: () => null,
+          FederalTaxRates: () => null,
+          StateTaxRates: () => null,
+          TaxBracket: () => null,
+          SetTaxProfilePayload: () => null,
+          CreateTaxPayStubPayload: () => null,
+          UpdateTaxPayStubPayload: () => null,
+          DeleteTaxPayStubPayload: () => null,
+          CreateTaxDividendPayload: () => null,
+          UpdateTaxDividendPayload: () => null,
+          DeleteTaxDividendPayload: () => null,
+          CreateTaxItemPayload: () => null,
+          UpdateTaxItemPayload: () => null,
+          DeleteTaxItemPayload: () => null,
           // Envelope list wrappers
           AccountList: () => null,
           CategoryList: () => null,
@@ -81,6 +107,7 @@ export function createGraphqlClient(): Client {
           ConnectionList: () => null,
           EVMChainList: () => null,
           RecurringChargeList: () => null,
+          CreditCardStatsList: () => null,
           UserList: () => null,
           // Report/aggregate subtypes
           AssetAdapterSource: () => null,
@@ -103,6 +130,7 @@ export function createGraphqlClient(): Client {
             ...wealthMutationUpdaters,
             ...budgetMutationUpdaters,
             ...adminMutationUpdaters,
+            ...taxMutationUpdaters,
           },
         },
       }),

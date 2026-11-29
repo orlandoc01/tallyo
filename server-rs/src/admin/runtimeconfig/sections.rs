@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use strum_macros::{EnumString, IntoStaticStr};
 
-use super::LlmConfig;
+use super::{ExperimentalConfig, LlmConfig};
 
 #[derive(Clone, Copy, Debug, EnumString, IntoStaticStr, Eq, PartialEq)]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
@@ -11,6 +11,7 @@ pub enum SectionId {
     #[strum(serialize = "AUTHORIZATION")]
     Auth,
     Email,
+    Experimental,
     General,
     Google,
     Llm,
@@ -33,6 +34,7 @@ pub struct Section<T> {
 pub struct Sections {
     pub auth: Section<AuthConfig>,
     pub email: Section<EmailConfig>,
+    pub experimental: Section<ExperimentalConfig>,
     pub general: Section<GeneralConfig>,
     pub google: Section<GoogleConfig>,
     pub llm: Section<LlmConfig>,
@@ -73,6 +75,7 @@ impl<T: Default> Default for SectionPatch<T> {
 pub struct Patch {
     pub auth: Option<SectionPatch<AuthConfig>>,
     pub email: Option<SectionPatch<EmailConfig>>,
+    pub experimental: Option<SectionPatch<ExperimentalConfig>>,
     pub general: Option<SectionPatch<GeneralConfig>>,
     pub google: Option<SectionPatch<GoogleConfig>>,
     pub llm: Option<SectionPatch<LlmConfig>>,
@@ -88,6 +91,7 @@ impl Patch {
         [
             self.auth.as_ref().map(|_| SectionId::Auth),
             self.email.as_ref().map(|_| SectionId::Email),
+            self.experimental.as_ref().map(|_| SectionId::Experimental),
             self.general.as_ref().map(|_| SectionId::General),
             self.google.as_ref().map(|_| SectionId::Google),
             self.llm.as_ref().map(|_| SectionId::Llm),
@@ -237,6 +241,7 @@ mod tests {
         assert_eq!(patch.section_ids(), [SectionId::Auth, SectionId::Mcp]);
         assert_eq!(<&str>::from(SectionId::WebAuthn), "WEBAUTHN");
         assert_eq!("LOCALE".parse(), Ok(SectionId::Locale));
+        assert_eq!(<&str>::from(SectionId::Experimental), "EXPERIMENTAL");
         assert!("UNKNOWN".parse::<SectionId>().is_err());
     }
 

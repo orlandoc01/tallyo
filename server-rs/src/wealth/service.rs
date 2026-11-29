@@ -22,6 +22,8 @@ pub struct WealthService {
     pub(super) pool: SqlitePool,
     pub(super) price_provider: Option<super::YahooPriceProvider>,
     pub(super) timezone: Box<dyn Fn() -> String + Send + Sync>,
+    // Serializes the read-merge-write of the snapshot repair operations.
+    pub(super) snapshot_repair: tokio::sync::Mutex<()>,
 }
 
 impl WealthService {
@@ -34,6 +36,7 @@ impl WealthService {
             pool,
             price_provider,
             timezone: Box::new(timezone),
+            snapshot_repair: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -573,6 +576,8 @@ mod tests {
                 notes: None,
                 closed: false,
                 hidden: false,
+                opened_at: None,
+                closed_at: None,
                 needs_review: false,
                 manual: false,
                 created_at: Utc::now(),

@@ -20,6 +20,7 @@ type ListQueryData<T> = Record<string, { items: T[] } | undefined>
 export const TRANSACTION_DERIVED_ROOTS = ['transactionsSummary', 'transactionsStagedForCategorization', 'spendingByCategory', 'cashFlow'] as const
 export const TRANSACTION_ROOTS = ['transactions', ...TRANSACTION_DERIVED_ROOTS] as const
 export const TRANSACTION_RECURRING_ROOTS = [...TRANSACTION_DERIVED_ROOTS, 'recurringCharges'] as const
+export const TAX_ROOTS = ['taxEstimate'] as const
 export const ACCOUNT_ROOTS = ['accounts', 'connections'] as const
 export const ACCOUNT_DERIVED_ROOTS = [...ACCOUNT_ROOTS, 'netWorth'] as const
 export const LINKED_ACCOUNT_ROOTS = ['plaidItems', ...ACCOUNT_ROOTS] as const
@@ -42,6 +43,13 @@ export function invalidateRoot(cache: InvalidatingCache, fieldName: string) {
 
 export function invalidateRoots(cache: InvalidatingCache, ...fieldNames: readonly string[]) {
   for (const fieldName of fieldNames) invalidateRoot(cache, fieldName)
+}
+
+// Unlike invalidateRoots, also clears every cached variant of an argument-bearing root field.
+export function invalidateRootVariants(cache: InvalidatingCache, ...fieldNames: readonly string[]) {
+  for (const field of cache.inspectFields('Query')) {
+    if (fieldNames.includes(field.fieldName)) cache.invalidate('Query', field.fieldName, field.arguments ?? null)
+  }
 }
 
 function cachedQueryInput(field: { arguments?: Record<string, unknown> | null }) {

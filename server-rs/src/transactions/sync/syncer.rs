@@ -22,7 +22,7 @@ use crate::{
     utils::future::BoxFuture,
 };
 
-use super::llm_worker::LlmWorker;
+use super::llm_worker::{LlmHealthSnapshot, LlmWorker};
 
 const NO_TRANSACTION_SYNC_ADAPTER: &str = "no transaction sync adapter for provider";
 
@@ -169,6 +169,10 @@ impl Syncer {
 
     pub async fn reprocess_uncategorized(&self) -> Result<u64> {
         self.llm.reprocess_uncategorized().await
+    }
+
+    pub async fn llm_health(&self) -> LlmHealthSnapshot {
+        self.llm.health_snapshot().await
     }
 
     pub async fn run_account_events(&self, mut events: Receiver<AccountsCreated>, cancel: CancellationToken) {

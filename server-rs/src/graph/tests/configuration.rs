@@ -1,25 +1,38 @@
+use std::sync::Arc;
+
 use anyhow::Result;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path},
+};
 
 use super::{all_scopes, seed};
 use crate::{
     admin::{
-        AuthConfig, EmailConfig, GoogleConfig, McpConfig, Patch, SectionPatch, SecurityConfig, store as admin_store,
+        AuthConfig, EmailConfig, ExperimentalConfig, GoogleConfig, McpConfig, Patch, SectionPatch, SecurityConfig,
+        store as admin_store,
     },
     auth::Scope,
-    clients::ollama::BATCH_SIZE_RANGE,
+    clients::ollama::{BATCH_SIZE_RANGE, GenerationOptions},
     graph::configuration::OBFUSCATED_SECRET,
     schema::{
         AuthorizationConfigurationInput, EmailCodeAuthnConfigurationInput, GeneralConfigurationInput,
-        GoogleAuthnConfigurationInput, LlmCategorizationConfigurationInput, LlmProvider, McpConfigurationInput,
-        OllamaProviderConfigurationInput, SecurityConfigurationInput, UpdateConfigurationInput,
+        GoogleAuthnConfigurationInput, LlmCategorizationConfigurationInput, LlmCategorizationStatus, LlmProvider,
+        McpConfigurationInput, OllamaProviderConfigurationInput, SecurityConfigurationInput, UpdateConfigurationInput,
     },
+    testutil::wait_for,
+    transactions::{LlmHealth, LlmHealthSnapshot, llm::OllamaCategorizer, store::llm_store},
 };
+
+const LLM_STATUS_QUERY: &str = "{ llmCategorizationStatus { healthy lastError lastErrorAt lastSuccessAt } }";
 
 fn update_input() -> UpdateConfigurationInput {
     UpdateConfigurationInput {
         locale: None,
         general: None,
+        experimental: None,
         authorization: None,
         llm_categorization: None,
         google_authn: None,
@@ -139,6 +152,81 @@ async fn ollama_models_requires_write_settings_and_rejects_invalid_urls() -> Res
         response.errors[0].message,
         "invalid ollama url \"ollama:11434\": must be an absolute http(s) URL without query or fragment"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn llm_categorization_status_requires_read_settings_and_is_healthy_when_disabled() -> Result<()> {
+    let fixture = seed().await?;
+    let (_, errors) = fixture.execute(LLM_STATUS_QUERY, vec![Scope::ReadOwners]).await?;
+    assert_eq!(errors[0].message, "forbidden: read:settings access required");
+
+    let (data, errors) = fixture.execute(LLM_STATUS_QUERY, all_scopes()).await?;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        data["llmCategorizationStatus"],
+        json!({"healthy": true, "lastError": null, "lastErrorAt": null, "lastSuccessAt": null})
+    );
+    Ok(())
+}
+
+#[test]
+fn llm_categorization_status_is_healthy_when_disabled_despite_a_recorded_error() {
+    let health = LlmHealth {
+        last_error: Some("ollama returned 502".to_owned()),
+        last_error_at: Some(chrono::Utc::now()),
+        last_success_at: None,
+    };
+    let disabled = LlmCategorizationStatus::from(LlmHealthSnapshot {
+        enabled: false,
+        health: health.clone(),
+    });
+    assert!(disabled.healthy);
+    assert_eq!(disabled.last_error.as_deref(), Some("ollama returned 502"));
+    let enabled = LlmCategorizationStatus::from(LlmHealthSnapshot { enabled: true, health });
+    assert!(!enabled.healthy);
+}
+
+#[tokio::test]
+async fn llm_categorization_status_reports_the_last_failure_while_enabled() -> Result<()> {
+    let fixture = seed().await?;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/generate"))
+        .respond_with(ResponseTemplate::new(502))
+        .mount(&server)
+        .await;
+    let resolver = fixture.resolver();
+    let syncer = Arc::clone(&resolver.syncer);
+    let cancel = CancellationToken::new();
+    let worker = tokio::spawn({
+        let syncer = Arc::clone(&syncer);
+        let cancel = cancel.clone();
+        async move { syncer.run_llm_worker(cancel).await }
+    });
+    llm_store::stage_uncategorized(&fixture.pool).await?;
+    syncer
+        .set_llm(Some(
+            OllamaCategorizer::new(&fixture.pool, server.uri(), "test", GenerationOptions::default()).await?,
+        ))
+        .await?;
+    wait_for("the llm worker to record the failure", async || {
+        Ok(syncer.llm_health().await.health.last_error.is_some())
+    })
+    .await?;
+    cancel.cancel();
+    worker.await?;
+
+    let response = crate::graph::build_schema(resolver)
+        .execute(super::request(LLM_STATUS_QUERY, all_scopes()))
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let status = &response.data.into_json()?["llmCategorizationStatus"];
+    assert_eq!(status["healthy"], false);
+    assert_eq!(status["lastError"], "ollama returned 502");
+    assert!(status["lastErrorAt"].is_string());
+    assert_eq!(status["lastSuccessAt"], Value::Null);
+    assert_eq!(llm_store::count_staged(&fixture.pool).await?, 0);
     Ok(())
 }
 
@@ -439,5 +527,66 @@ async fn update_configuration_marks_setup_complete_through_graphql() -> Result<(
         ))
         .await;
     assert_eq!(super::code(&response.errors[0]), "BAD_USER_INPUT");
+    Ok(())
+}
+
+#[tokio::test]
+async fn experimental_flags_persist_and_are_readable_by_any_signed_in_user() -> Result<()> {
+    let fixture = seed().await?;
+    let resolver = fixture.resolver();
+    resolver.admin.manager.load(true, false).await?;
+    let schema = crate::graph::build_schema(resolver);
+    let update = async |input: &str| -> Result<Value> {
+        let response = schema
+            .execute(super::request(
+                &format!(
+                    "mutation {{ updateConfiguration(input: {input}) {{ configuration {{ experimental {{ taxes creditCardsExtended }} }} }} }}"
+                ),
+                all_scopes(),
+            ))
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        Ok(response.data.into_json()?["updateConfiguration"]["configuration"]["experimental"].take())
+    };
+    let read = async || -> Result<Value> {
+        let response = schema
+            .execute(super::request(
+                "{ experimentalConfiguration { taxes creditCardsExtended } }",
+                vec![Scope::ReadOwners],
+            ))
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        Ok(response.data.into_json()?["experimentalConfiguration"].take())
+    };
+
+    assert_eq!(read().await?, json!({"taxes": false, "creditCardsExtended": false}));
+
+    let taxes_only = json!({"taxes": true, "creditCardsExtended": false});
+    assert_eq!(
+        update("{ experimental: { taxes: true, creditCardsExtended: false } }").await?,
+        taxes_only
+    );
+    assert_eq!(read().await?, taxes_only);
+    assert_eq!(
+        admin_store::list_sections(&fixture.pool).await?.experimental.fields,
+        ExperimentalConfig {
+            taxes: true,
+            credit_cards_extended: false,
+        }
+    );
+
+    assert_eq!(
+        update("{ general: { disableTransactionTracking: false, disableWealthTracking: false, hideOwners: true } }")
+            .await?,
+        taxes_only
+    );
+    assert_eq!(read().await?, taxes_only);
+
+    let cards_only = json!({"taxes": false, "creditCardsExtended": true});
+    assert_eq!(
+        update("{ experimental: { taxes: false, creditCardsExtended: true } }").await?,
+        cards_only
+    );
+    assert_eq!(read().await?, cards_only);
     Ok(())
 }

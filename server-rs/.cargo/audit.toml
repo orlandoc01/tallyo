@@ -1,5 +1,20 @@
 [advisories]
-# rsa is lockfile-only: pulled in via sqlx-mysql, which is never enabled (we
-# build sqlite only — `cargo tree -i rsa` resolves to nothing). No fixed rsa
-# release exists yet; drop this when one ships and `cargo update -p rsa` clears it.
-ignore = ["RUSTSEC-2023-0071"]
+ignore = [
+    # rsa: reached only through jsonwebtoken's `rust_crypto` backend; we sign with
+    # ES256, so the RSA paths never run. No fixed rsa release exists yet; drop
+    # this when one ships and `cargo update -p rsa` clears it.
+    "RUSTSEC-2023-0071",
+    # crypto-bigint 0.5: timing variability, fixed only in 0.7.6 (which we already
+    # use). The 0.5 line is pinned by jsonwebtoken's `rust_crypto` backend via
+    # p256/p384 0.13 and has no fixed release. Switching jsonwebtoken to the
+    # `aws_lc_rs` backend was declined for now because aws-lc-sys complicates the
+    # zigbuild musl release builds. Drop this when jsonwebtoken moves to p256 0.14.
+    "RUSTSEC-2026-0387",
+    # libsqlite3-sys / SQLite < 3.54: uninitialized page-cache read when opening a
+    # database with a crafted sibling -wal file. Local vector only; the server
+    # opens just its own database, which nothing less trusted can write. No usable
+    # fix yet: sqlx 0.8 pins libsqlite3-sys 0.30, and our `bundled-sqlcipher`
+    # build stays affected even on 0.39 (sqlcipher-src bundles SQLite 3.53.4).
+    # Drop this when a sqlx release carries a SQLCipher build on SQLite >= 3.54.
+    "RUSTSEC-2026-0459",
+]

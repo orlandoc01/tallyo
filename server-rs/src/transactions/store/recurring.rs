@@ -127,7 +127,7 @@ fn next_expected_date(last_date: &Date, interval: Option<RecurrenceInterval>) ->
         RecurrenceInterval::Quarterly => date.checked_add_months(Months::new(3))?,
         RecurrenceInterval::Yearly => date.checked_add_months(Months::new(12))?,
     };
-    Date::new(next.to_string()).ok()
+    Some(Date::from(next))
 }
 
 fn status(value: &str) -> RecurringStreamStatus {

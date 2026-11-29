@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import type { NetWorthRange } from '../types/graphql'
-import { amountVisibilityFromParams, HIDE_AMOUNTS_PARAM } from './amountVisibilityParam'
+import { useAmountsHidden } from './amountVisibilityParam'
 import { clearParamUpdates, dateParam, enumParam, listParam, paramUpdate, readParams } from './urlParams'
 import { useSearchParamWriters } from './useSearchParamWriters'
 
@@ -17,7 +17,7 @@ type ListUpdate = string[] | ((ids: string[]) => string[])
 export function useNetWorthParams() {
   const { searchParams, pushParams, replaceParams } = useSearchParamWriters()
   const { range, ownerIds, accountIds, focusDate } = useMemo(() => readParams(NET_WORTH_PARAMS, searchParams), [searchParams])
-  const amountsHidden = amountVisibilityFromParams(searchParams)
+  const { amountsHidden, toggleAmountsHidden } = useAmountsHidden(searchParams, pushParams)
 
   const setRange = useCallback((v: NetWorthRange) => {
     pushParams(paramUpdate(NET_WORTH_PARAMS.range, v))
@@ -34,10 +34,6 @@ export function useNetWorthParams() {
   const setFocusDate = useCallback((date: string | null) => {
     pushParams(paramUpdate(NET_WORTH_PARAMS.focusDate, date ?? undefined))
   }, [pushParams])
-
-  const toggleAmountsHidden = useCallback(() => {
-    pushParams({ [HIDE_AMOUNTS_PARAM]: amountsHidden ? null : 'true' })
-  }, [amountsHidden, pushParams])
 
   const clearAccountFilters = useCallback(() => {
     pushParams(paramUpdate(NET_WORTH_PARAMS.accountIds, []))

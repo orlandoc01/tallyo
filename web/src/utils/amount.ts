@@ -10,6 +10,11 @@ export function parseOptionalAmount(value: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+/** Rounds a dollar amount to whole cents, mirroring the Money scalar's wire rounding. */
+export function roundCents(value: number) {
+  return Math.round(value * 100) / 100
+}
+
 const standardQuantityFormatter = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 8 })
 const scientificQuantityFormatter = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6, notation: 'scientific' })
 

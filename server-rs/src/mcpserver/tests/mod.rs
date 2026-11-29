@@ -1,6 +1,11 @@
+mod credit_cards;
+mod experimental;
 mod payload;
 mod schema;
 mod server;
+mod snapshots;
+mod taxes;
+mod taxes_pairing;
 mod tools;
 
 use std::{
@@ -24,8 +29,8 @@ use tower::ServiceExt;
 
 use super::{Server, router};
 use crate::{
-    accounts::{EventBus, LinkService, PlaidClientFactory, SimpleFinService},
-    admin::{Manager, Service as AdminService},
+    accounts::{EventBus, LinkService, Owner, PlaidClientFactory, SimpleFinService},
+    admin::{ExperimentalConfig, Manager, Patch, SectionPatch, Service as AdminService, store as admin_store},
     apierror::ApiError,
     auth::{ALL_SCOPES, Identity, Scope},
     clients::simplefin::SimpleFinClient,
@@ -33,6 +38,7 @@ use crate::{
     database::dbtest,
     graph::Resolver,
     ids::{GlobalId, GlobalIdType},
+    testutil::store::{create_owner, seed_plaid_account, seed_plaid_item},
     transactions::Syncer,
     wealth::{ManualSyncAdapter, WealthService},
 };
@@ -45,6 +51,42 @@ pub(super) async fn server() -> Result<(SqlitePool, Server)> {
             resolver: resolver(pool),
         },
     ))
+}
+
+const ALL_EXPERIMENTAL: ExperimentalConfig = ExperimentalConfig {
+    taxes: true,
+    credit_cards_extended: true,
+};
+
+pub(super) async fn experimental_server() -> Result<(SqlitePool, Server)> {
+    let (pool, server) = server().await?;
+    set_experimental(&pool, &server, ALL_EXPERIMENTAL).await?;
+    Ok((pool, server))
+}
+
+// Manager::update_sections rejects every patch on a never-loaded manager, so seed the row and load.
+pub(super) async fn set_experimental(pool: &SqlitePool, server: &Server, fields: ExperimentalConfig) -> Result<()> {
+    admin_store::save_sections(
+        pool,
+        &Patch {
+            experimental: Some(SectionPatch { enabled: true, fields }),
+            ..Patch::default()
+        },
+    )
+    .await?;
+    server.resolver.admin.manager.load(true, false).await
+}
+
+pub(super) struct Seeded {
+    pub(super) owner: Owner,
+    pub(super) account_id: i64,
+}
+
+pub(super) async fn seed_account(pool: &SqlitePool) -> Result<Seeded> {
+    let owner = create_owner(pool, "Alex").await?;
+    let (_, connection) = seed_plaid_item(pool, &owner, "item").await?;
+    let account_id = seed_plaid_account(pool, &owner, &connection, "acc").await?;
+    Ok(Seeded { owner, account_id })
 }
 
 // Mirrors graph::tests::resolver: every domain handle over one in-memory database.

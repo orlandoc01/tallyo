@@ -61,6 +61,10 @@ export interface Account extends Node {
   notes?: Maybe<Scalars['String']['output']>;
   closed: Scalars['Boolean']['output'];
   hidden: Scalars['Boolean']['output'];
+  /** Date the account was opened, if known. Set manually; providers do not supply it. */
+  openedAt?: Maybe<Scalars['Date']['output']>;
+  /** Date the account was closed, if known. Informational; does not drive `closed`. */
+  closedAt?: Maybe<Scalars['Date']['output']>;
   /**
    * True when the provider could not infer the account type and defaulted it.
    * Cleared when a user sets or confirms the type via updateAccount.
@@ -71,6 +75,8 @@ export interface Account extends Node {
   /** True when the account type is managed by its backing link and cannot be edited directly. */
   typeLocked: Scalars['Boolean']['output'];
   lastSyncedAt?: Maybe<Scalars['DateTime']['output']>;
+  /** Type-specific details. Currently only CREDIT accounts carry any; null otherwise. */
+  details?: Maybe<AccountDetails>;
   createdAt: Scalars['DateTime']['output'];
   updatedAt: Scalars['DateTime']['output'];
   /** Most recent account snapshot, including the per-asset holdings captured for that local day. */
@@ -82,6 +88,20 @@ export interface Account extends Node {
 export interface AccountList {
   __typename?: 'AccountList';
   items: Array<Account>;
+}
+
+/** Per-type account details. One member per account type that has any. */
+export type AccountDetails = CreditCardDetails;
+
+/** Card metadata for CREDIT accounts. */
+export interface CreditCardDetails {
+  __typename?: 'CreditCardDetails';
+  creditLimit?: Maybe<Scalars['Money']['output']>;
+  annualFee?: Maybe<Scalars['Money']['output']>;
+  /** Next annual fee date. Rolled forward one year by a daily job once it passes, while the card is open. */
+  annualFeeDate?: Maybe<Scalars['Date']['output']>;
+  /** Business cards do not count toward Chase 5/24. */
+  isBusiness: Scalars['Boolean']['output'];
 }
 
 /** An EVM wallet. Balances are synced across chains via an external provider. */
@@ -215,6 +235,14 @@ export interface CreateOwnerInput {
   name: Scalars['String']['input'];
 }
 
+/** Replaces the account's card details as a whole. Omitted fields become null. */
+export interface CreditCardDetailsInput {
+  creditLimit?: InputMaybe<Scalars['Money']['input']>;
+  annualFee?: InputMaybe<Scalars['Money']['input']>;
+  annualFeeDate?: InputMaybe<Scalars['Date']['input']>;
+  isBusiness?: InputMaybe<Scalars['Boolean']['input']>;
+}
+
 export interface CreateManualAccountInput {
   /** The Connection (provider) this account is grouped under. Null for truly manual accounts. */
   connectionId?: InputMaybe<Scalars['ID']['input']>;
@@ -224,6 +252,10 @@ export interface CreateManualAccountInput {
   notes?: InputMaybe<Scalars['String']['input']>;
   closed?: InputMaybe<Scalars['Boolean']['input']>;
   hidden?: InputMaybe<Scalars['Boolean']['input']>;
+  openedAt?: InputMaybe<Scalars['Date']['input']>;
+  closedAt?: InputMaybe<Scalars['Date']['input']>;
+  /** Only valid when type is CREDIT. */
+  creditCard?: InputMaybe<CreditCardDetailsInput>;
 }
 
 export interface CreateManualAccountPayload {
@@ -241,6 +273,12 @@ export interface UpdateAccountInput {
   notes?: InputMaybe<Scalars['String']['input']>;
   closed?: InputMaybe<Scalars['Boolean']['input']>;
   hidden?: InputMaybe<Scalars['Boolean']['input']>;
+  /** Omitted or null leaves the stored date unchanged; it cannot be cleared. */
+  openedAt?: InputMaybe<Scalars['Date']['input']>;
+  /** Omitted or null leaves the stored date unchanged; it cannot be cleared. */
+  closedAt?: InputMaybe<Scalars['Date']['input']>;
+  /** Only valid when the account type is CREDIT. */
+  creditCard?: InputMaybe<CreditCardDetailsInput>;
 }
 
 export interface UpdateAccountPayload {
@@ -358,6 +396,7 @@ export interface Configuration {
   syncOff: Scalars['Boolean']['output'];
   locale: Locale;
   general: GeneralConfiguration;
+  experimental: ExperimentalConfiguration;
   authorization: AuthorizationConfiguration;
   llmCategorization: LlmCategorizationConfiguration;
   googleAuthn: GoogleAuthnConfiguration;
@@ -372,6 +411,18 @@ export interface GeneralConfiguration {
   disableTransactionTracking: Scalars['Boolean']['output'];
   disableWealthTracking: Scalars['Boolean']['output'];
   hideOwners: Scalars['Boolean']['output'];
+}
+
+/**
+ * Opt-in switches for features still in development. Their APIs may change in breaking ways between releases.
+ * A disabled feature is hidden from the web app and its MCP tools are unavailable; stored data is kept.
+ */
+export interface ExperimentalConfiguration {
+  __typename?: 'ExperimentalConfiguration';
+  /** Tax projections: the Taxes page and the tax MCP tools. */
+  taxes: Scalars['Boolean']['output'];
+  /** Credit card details on accounts (limit, annual fee, business flag) and card statistics. */
+  creditCardsExtended: Scalars['Boolean']['output'];
 }
 
 export interface AuthorizationConfiguration {
@@ -396,6 +447,16 @@ export interface LlmCategorizationConfiguration {
   /** Providers selectable in this deployment. */
   allowedProviders: Array<LlmProvider>;
   ollama: OllamaProviderConfiguration;
+}
+
+/** Health of the background LLM categorization worker. */
+export interface LlmCategorizationStatus {
+  __typename?: 'LlmCategorizationStatus';
+  /** False when categorization is enabled and its most recent batch failed. Always true when disabled. */
+  healthy: Scalars['Boolean']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastErrorAt?: Maybe<Scalars['DateTime']['output']>;
+  lastSuccessAt?: Maybe<Scalars['DateTime']['output']>;
 }
 
 export interface OllamaProviderConfiguration {
@@ -616,9 +677,16 @@ export interface GeneralConfigurationInput {
   hideOwners: Scalars['Boolean']['input'];
 }
 
+/** Replaces every experimental switch; send the current value for the ones left unchanged. */
+export interface ExperimentalConfigurationInput {
+  taxes: Scalars['Boolean']['input'];
+  creditCardsExtended: Scalars['Boolean']['input'];
+}
+
 export interface UpdateConfigurationInput {
   locale?: InputMaybe<LocaleConfigurationInput>;
   general?: InputMaybe<GeneralConfigurationInput>;
+  experimental?: InputMaybe<ExperimentalConfigurationInput>;
   authorization?: InputMaybe<AuthorizationConfigurationInput>;
   llmCategorization?: InputMaybe<LlmCategorizationConfigurationInput>;
   googleAuthn?: InputMaybe<GoogleAuthnConfigurationInput>;
@@ -686,16 +754,32 @@ export interface Query {
   generalConfiguration: GeneralConfiguration;
   /** The instance timezone (IANA). Readable by any authenticated user. */
   instanceTimezone: Scalars['String']['output'];
+  /** Experimental feature switches. Readable by any authenticated user. */
+  experimentalConfiguration: ExperimentalConfiguration;
   /** Model names reported by the Ollama-compatible server at `url` (GET /api/tags). Admin only. */
   ollamaModels: Array<Scalars['String']['output']>;
+  /** Background LLM categorization health. Admin only. */
+  llmCategorizationStatus: LlmCategorizationStatus;
   node?: Maybe<Node>;
   nodes?: Maybe<Array<Maybe<Node>>>;
   /** Aggregate budget totals for months with budget history. */
   budgetReportHistory: BudgetReportHistory;
   /** Budget report for a month, grouped by category group with actual-vs-budgeted lines. */
   budgetReport: BudgetReport;
+  /** Card statistics per owner (5/24, recent openings, total limit, upcoming fees). */
+  creditCardStats: CreditCardStatsList;
   /** Portfolio allocation analysis across multiple views. */
   analysis: AnalysisReport;
+  /** Tax profiles per owner and year, newest year first. */
+  taxProfiles: TaxProfileList;
+  /**
+   * Inputs and computed estimate for one owner and year; combined with the
+   * partner's sources when the owner files MARRIED_FILING_JOINTLY with a partner
+   * (see TaxEstimate). Null when the owner has no profile for that year.
+   */
+  taxEstimate?: Maybe<TaxEstimate>;
+  /** Rate constants and bracket tables. Errors when no table exists for the year, filing status and state. */
+  taxRates: TaxRates;
   /** Paginated transaction list with filtering and sorting. */
   transactions: TransactionConnection;
   /** Single transaction by ID. */
@@ -780,8 +864,28 @@ export interface QuerybudgetReportArgs {
 }
 
 
+export interface QuerycreditCardStatsArgs {
+  input?: InputMaybe<CreditCardStatsInput>;
+}
+
+
 export interface QueryanalysisArgs {
   input: AnalysisInput;
+}
+
+
+export interface QuerytaxProfilesArgs {
+  input?: InputMaybe<TaxProfilesInput>;
+}
+
+
+export interface QuerytaxEstimateArgs {
+  input: TaxEstimateInput;
+}
+
+
+export interface QuerytaxRatesArgs {
+  input: TaxRatesInput;
 }
 
 
@@ -894,6 +998,17 @@ export interface Mutation {
   deleteBudget: DeleteBudgetPayload;
   /** Copy all category budgets from one month to another, skipping existing rows. */
   copyBudgets: CopyBudgetsPayload;
+  setTaxProfile: SetTaxProfilePayload;
+  deleteTaxProfile: DeleteTaxProfilePayload;
+  createTaxPayStub: CreateTaxPayStubPayload;
+  updateTaxPayStub: UpdateTaxPayStubPayload;
+  deleteTaxPayStub: DeleteTaxPayStubPayload;
+  createTaxDividend: CreateTaxDividendPayload;
+  updateTaxDividend: UpdateTaxDividendPayload;
+  deleteTaxDividend: DeleteTaxDividendPayload;
+  createTaxItem: CreateTaxItemPayload;
+  updateTaxItem: UpdateTaxItemPayload;
+  deleteTaxItem: DeleteTaxItemPayload;
   createCategoryGroup: CreateCategoryGroupPayload;
   updateCategoryGroup: UpdateCategoryGroupPayload;
   deleteCategoryGroup: DeleteCategoryGroupPayload;
@@ -1070,6 +1185,61 @@ export interface MutationdeleteBudgetArgs {
 
 export interface MutationcopyBudgetsArgs {
   input: CopyBudgetsInput;
+}
+
+
+export interface MutationsetTaxProfileArgs {
+  input: SetTaxProfileInput;
+}
+
+
+export interface MutationdeleteTaxProfileArgs {
+  input: DeleteTaxProfileInput;
+}
+
+
+export interface MutationcreateTaxPayStubArgs {
+  input: CreateTaxPayStubInput;
+}
+
+
+export interface MutationupdateTaxPayStubArgs {
+  input: UpdateTaxPayStubInput;
+}
+
+
+export interface MutationdeleteTaxPayStubArgs {
+  input: DeleteTaxPayStubInput;
+}
+
+
+export interface MutationcreateTaxDividendArgs {
+  input: CreateTaxDividendInput;
+}
+
+
+export interface MutationupdateTaxDividendArgs {
+  input: UpdateTaxDividendInput;
+}
+
+
+export interface MutationdeleteTaxDividendArgs {
+  input: DeleteTaxDividendInput;
+}
+
+
+export interface MutationcreateTaxItemArgs {
+  input: CreateTaxItemInput;
+}
+
+
+export interface MutationupdateTaxItemArgs {
+  input: UpdateTaxItemInput;
+}
+
+
+export interface MutationdeleteTaxItemArgs {
+  input: DeleteTaxItemInput;
 }
 
 
@@ -1294,6 +1464,36 @@ export interface CopyBudgetsPayload {
   copiedCount: Scalars['Int']['output'];
 }
 
+/** Open credit cards grouped by the linked connection's institution name. */
+export interface InstitutionCardCount {
+  __typename?: 'InstitutionCardCount';
+  /** Null for manual accounts with no connection. */
+  institutionName?: Maybe<Scalars['String']['output']>;
+  count: Scalars['Int']['output'];
+}
+
+/** Per-owner card statistics. */
+export interface CreditCardStats {
+  __typename?: 'CreditCardStats';
+  owner: Owner;
+  openCards: Scalars['Int']['output'];
+  /** Open cards per institution, largest count first. */
+  perInstitution: Array<InstitutionCardCount>;
+  /** Sum of creditLimit over open cards. */
+  totalCreditLimit: Scalars['Money']['output'];
+  /** Open cards with an annualFeeDate within the next 60 days, soonest first. */
+  upcomingAnnualFees: Array<Account>;
+}
+
+export interface CreditCardStatsList {
+  __typename?: 'CreditCardStatsList';
+  items: Array<CreditCardStats>;
+}
+
+export interface CreditCardStatsInput {
+  ownerIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+}
+
 export type AnalysisView =
   | 'COMPOSITION'
   | 'MORNINGSTAR_CATEGORY'
@@ -1339,6 +1539,569 @@ export interface AnalysisReport {
   totalValueUSD: Scalars['Money']['output'];
   /** Breakdown segments, sorted descending by valueUSD. */
   slices: Array<AnalysisSlice>;
+}
+
+export type FilingStatus =
+  | 'SINGLE'
+  | 'MARRIED_FILING_JOINTLY'
+  | 'MARRIED_FILING_SEPARATELY'
+  | 'HEAD_OF_HOUSEHOLD';
+
+/** Manual line-item buckets. Gains are entered net; negative = loss. */
+export type TaxItemGroup =
+  | 'INTEREST'
+  | 'OTHER_WAGES'
+  | 'SHORT_TERM_CAPITAL_GAIN'
+  | 'LONG_TERM_CAPITAL_GAIN'
+  | 'FEDERAL_ESTIMATED_PAYMENT'
+  | 'STATE_ESTIMATED_PAYMENT';
+
+/** One owner's filing choices for one tax year. Required before any estimate. */
+export interface TaxProfile extends Node {
+  __typename?: 'TaxProfile';
+  id: Scalars['ID']['output'];
+  owner: Owner;
+  year: Scalars['Int']['output'];
+  filingStatus: FilingStatus;
+  /** Two-letter USPS state code, e.g. "CA". */
+  residentState: Scalars['String']['output'];
+  /**
+   * The owner this profile files with. Set only when filingStatus is
+   * MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY, and optional even then.
+   * The partner's profile for the same year always mirrors it: same
+   * filingStatus and residentState, with its partner pointing back at this
+   * profile's owner. Deleting the partner's profile (deleteTaxProfile) or the
+   * partner owner (deleteOwner) un-pairs this profile: partner is cleared and
+   * filingStatus is reset to SINGLE; residentState is kept.
+   */
+  partner?: Maybe<Owner>;
+  updatedAt: Scalars['DateTime']['output'];
+}
+
+export interface TaxProfileList {
+  __typename?: 'TaxProfileList';
+  items: Array<TaxProfile>;
+}
+
+/**
+ * Year-to-date W-2 box values for one employer. Values the caller omits on
+ * creation are derived from Medicare wages at the year's rates (see
+ * CreateTaxPayStubInput) and stored, so every field here is concrete.
+ */
+export interface TaxPayStub extends Node {
+  __typename?: 'TaxPayStub';
+  id: Scalars['ID']['output'];
+  /** The owner whose profile the pay stub was entered under. */
+  owner: Owner;
+  employer: Scalars['String']['output'];
+  /** Box 5. */
+  medicareWages: Scalars['Money']['output'];
+  /**
+   * Box 1 / Box 16: medicareWages less k401Deferrals (capped at the year's
+   * elective deferral limit when a rate table exists) and otherPreTax.
+   */
+  taxableWages: Scalars['Money']['output'];
+  /** Box 12D as entered; capped at the year's elective deferral limit when computing. */
+  k401Deferrals: Scalars['Money']['output'];
+  /** Section 125 / HSA pre-tax deductions. */
+  otherPreTax: Scalars['Money']['output'];
+  /**
+   * Payroll HSA contributions already excluded from medicareWages. California
+   * does not recognize HSAs, so they are added back to state AGI when the
+   * resident state is CA.
+   */
+  hsaContributions: Scalars['Money']['output'];
+  /** Box 3. */
+  socialSecurityWages: Scalars['Money']['output'];
+  /** Box 2. */
+  federalWithheld: Scalars['Money']['output'];
+  /** Box 4. */
+  socialSecurityWithheld: Scalars['Money']['output'];
+  /** Box 6. */
+  medicareWithheld: Scalars['Money']['output'];
+  /** Box 17. */
+  stateWithheld: Scalars['Money']['output'];
+  sdiWithheld: Scalars['Money']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+}
+
+/** Dividends from one fund at one institution for the year (1099-DIV). */
+export interface TaxDividend extends Node {
+  __typename?: 'TaxDividend';
+  id: Scalars['ID']['output'];
+  /** The owner whose profile the dividend was entered under. */
+  owner: Owner;
+  fund: Scalars['String']['output'];
+  institution?: Maybe<Scalars['String']['output']>;
+  /** Box 1a. */
+  gross: Scalars['Money']['output'];
+  /** Box 1b; taxed at preferential rates federally, ordinary for the state. */
+  qualified: Scalars['Money']['output'];
+  /** gross less qualified. */
+  nonQualified: Scalars['Money']['output'];
+  /** Portion attributable to US government obligations; exempt from state income tax. */
+  usGovernment: Scalars['Money']['output'];
+  /** Box 7; credited against federal income tax (see FederalTaxComputation.foreignTaxCredit). */
+  foreignTaxPaid: Scalars['Money']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+}
+
+export interface TaxItem extends Node {
+  __typename?: 'TaxItem';
+  id: Scalars['ID']['output'];
+  /** The owner whose profile the item was entered under. */
+  owner: Owner;
+  group: TaxItemGroup;
+  name: Scalars['String']['output'];
+  amount: Scalars['Money']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+}
+
+export interface TaxBracket {
+  __typename?: 'TaxBracket';
+  from: Scalars['Money']['output'];
+  /** Null for the top bracket. */
+  to?: Maybe<Scalars['Money']['output']>;
+  rate: Scalars['Float']['output'];
+  /** Tax accumulated through the brackets below this one. */
+  cumulativeTax: Scalars['Money']['output'];
+}
+
+export interface FederalTaxRates {
+  __typename?: 'FederalTaxRates';
+  standardDeduction: Scalars['Money']['output'];
+  socialSecurityWageBase: Scalars['Money']['output'];
+  socialSecurityRate: Scalars['Float']['output'];
+  medicareRate: Scalars['Float']['output'];
+  additionalMedicareThreshold: Scalars['Money']['output'];
+  additionalMedicareRate: Scalars['Float']['output'];
+  netInvestmentIncomeThreshold: Scalars['Money']['output'];
+  netInvestmentIncomeRate: Scalars['Float']['output'];
+  capitalLossDeductionCap: Scalars['Money']['output'];
+  k401DeferralLimit: Scalars['Money']['output'];
+  /** Foreign tax at or under this amount, all from 1099 passive income, is credited in full without the Form 1116 limit. */
+  foreignTaxCreditDeMinimis: Scalars['Money']['output'];
+  incomeBrackets: Array<TaxBracket>;
+  /** Qualified dividend / long-term capital gain brackets, stacked on ordinary income. */
+  preferentialBrackets: Array<TaxBracket>;
+}
+
+export interface StateTaxRates {
+  __typename?: 'StateTaxRates';
+  /** Two-letter USPS state code. */
+  state: Scalars['String']['output'];
+  standardDeduction: Scalars['Money']['output'];
+  /** State disability insurance rate on wages; 0 where the state has none. */
+  sdiRate: Scalars['Float']['output'];
+  /** Nonrefundable personal exemption credit before any phase-out; 0 where the state has none. */
+  personalExemptionCredit: Scalars['Money']['output'];
+  /** Federal AGI above which the exemption credit phases out. */
+  exemptionPhaseOutThreshold: Scalars['Money']['output'];
+  /** Width of each phase-out step of federal AGI over the threshold. */
+  exemptionPhaseOutStep: Scalars['Money']['output'];
+  /** Credit lost per step, or fraction of a step, over the threshold. */
+  exemptionPhaseOutReduction: Scalars['Money']['output'];
+  /** Empty for states without an income tax; marginal rate and income tax are then 0. */
+  incomeBrackets: Array<TaxBracket>;
+  /** Caveat shown under the bracket table, e.g. a surcharge folded into the top row. */
+  note?: Maybe<Scalars['String']['output']>;
+}
+
+/** Constants for one year, filing status and state. Maintained by hand in the server. */
+export interface TaxRates {
+  __typename?: 'TaxRates';
+  year: Scalars['Int']['output'];
+  filingStatus: FilingStatus;
+  federal: FederalTaxRates;
+  state: StateTaxRates;
+}
+
+/**
+ * Income reconciliation. Wages, dividends and items are summed across all of the
+ * estimate's sources: both owners' on a joint estimate (see TaxEstimate).
+ */
+export interface TaxIncomeComputation {
+  __typename?: 'TaxIncomeComputation';
+  medicareWages: Scalars['Money']['output'];
+  /** Sum of per-stub k401Deferrals, each capped at the elective deferral limit. */
+  k401Deferrals: Scalars['Money']['output'];
+  otherPreTax: Scalars['Money']['output'];
+  /** Sum of per-stub hsaContributions; added back to stateAgi when the state is CA. */
+  hsaContributions: Scalars['Money']['output'];
+  otherWages: Scalars['Money']['output'];
+  /** Box 1 / Box 16: Medicare wages less pre-tax deductions, plus other wages. */
+  taxableWages: Scalars['Money']['output'];
+  interest: Scalars['Money']['output'];
+  grossDividends: Scalars['Money']['output'];
+  qualifiedDividends: Scalars['Money']['output'];
+  nonQualifiedDividends: Scalars['Money']['output'];
+  usGovernmentDividends: Scalars['Money']['output'];
+  foreignTaxPaid: Scalars['Money']['output'];
+  /** Approximation of foreign-source income: the gross dividends of every fund that reported foreign tax paid. */
+  foreignSourceDividends: Scalars['Money']['output'];
+  shortTermCapitalGain: Scalars['Money']['output'];
+  longTermCapitalGain: Scalars['Money']['output'];
+  netCapitalGain: Scalars['Money']['output'];
+  /** Short-term gain remaining after a long-term loss offsets it; taxed as ordinary income. */
+  ordinaryShortTermGain: Scalars['Money']['output'];
+  /** Long-term gain remaining after a short-term loss offsets it; taxed at preferential rates. */
+  preferentialLongTermGain: Scalars['Money']['output'];
+  /** Negative or zero; net loss capped at the year's deduction cap. */
+  capitalLossDeduction: Scalars['Money']['output'];
+  federalAgi: Scalars['Money']['output'];
+  /** Federal AGI less US government obligation dividends, plus HSA contributions when the state is CA. */
+  stateAgi: Scalars['Money']['output'];
+  /** federalAgi less W-2 taxable wages (taxableWages − otherWages). */
+  netInvestmentIncome: Scalars['Money']['output'];
+  /** Qualified dividends plus preferential long-term gain. */
+  preferentialIncome: Scalars['Money']['output'];
+  /** Denominator for the total-tax percentage: Medicare wages + interest + gross dividends + positive net gain. */
+  grossIncome: Scalars['Money']['output'];
+}
+
+export interface FederalTaxComputation {
+  __typename?: 'FederalTaxComputation';
+  agi: Scalars['Money']['output'];
+  standardDeduction: Scalars['Money']['output'];
+  taxableIncome: Scalars['Money']['output'];
+  ordinaryTaxableIncome: Scalars['Money']['output'];
+  preferentialTaxableIncome: Scalars['Money']['output'];
+  ordinaryIncomeTax: Scalars['Money']['output'];
+  preferentialTax: Scalars['Money']['output'];
+  /**
+   * Nonrefundable credit against ordinary + preferential tax: all of
+   * foreignTaxPaid when at or under the de minimis amount, otherwise capped at
+   * the Form 1116 limit approximated as regular tax × foreignSourceDividends ÷
+   * taxableIncome. Never offsets NIIT.
+   */
+  foreignTaxCredit: Scalars['Money']['output'];
+  /** The limit foreignTaxCredit was capped at; equals foreignTaxPaid under the de minimis amount. */
+  foreignTaxCreditLimit: Scalars['Money']['output'];
+  netInvestmentIncomeTax: Scalars['Money']['output'];
+  /** ordinaryIncomeTax + preferentialTax − foreignTaxCredit + netInvestmentIncomeTax. */
+  totalIncomeTax: Scalars['Money']['output'];
+  /** Rate of the ordinary bracket containing the last ordinary dollar; 0 when ordinaryTaxableIncome is 0. */
+  marginalRate: Scalars['Float']['output'];
+  /** Rate of the preferential bracket containing the last stacked dollar; 0 when preferentialTaxableIncome is 0. */
+  preferentialMarginalRate: Scalars['Float']['output'];
+  /** totalIncomeTax / agi; 0 when agi is 0. */
+  effectiveRate: Scalars['Float']['output'];
+  withheld: Scalars['Money']['output'];
+  estimatedPayments: Scalars['Money']['output'];
+  /** Positive = owed, negative = refund. */
+  owed: Scalars['Money']['output'];
+  /** 90% of totalIncomeTax. */
+  safeHarborLiability: Scalars['Money']['output'];
+  /** Zero when withholding plus estimated payments meet the safe harbor. */
+  safeHarborShortfall: Scalars['Money']['output'];
+}
+
+export interface PayrollTaxComputation {
+  __typename?: 'PayrollTaxComputation';
+  medicareWages: Scalars['Money']['output'];
+  medicareTax: Scalars['Money']['output'];
+  additionalMedicareTax: Scalars['Money']['output'];
+  /**
+   * 6.2% of each pay stub's Social Security wages, summed per owner and capped
+   * per owner at 6.2% of the wage base.
+   */
+  socialSecurityTax: Scalars['Money']['output'];
+  totalLiability: Scalars['Money']['output'];
+  /**
+   * Each pay stub counts at most 6.2% of its own Social Security wages up to the
+   * wage base; an employer refunds its own over-withholding.
+   */
+  socialSecurityWithheld: Scalars['Money']['output'];
+  medicareWithheld: Scalars['Money']['output'];
+  totalWithheld: Scalars['Money']['output'];
+  /** Negative = excess withheld across employers (refundable credit). */
+  owed: Scalars['Money']['output'];
+}
+
+export interface StateTaxComputation {
+  __typename?: 'StateTaxComputation';
+  /** Two-letter USPS state code. */
+  state: Scalars['String']['output'];
+  agi: Scalars['Money']['output'];
+  standardDeduction: Scalars['Money']['output'];
+  taxableIncome: Scalars['Money']['output'];
+  /** Tax from the brackets before credits. */
+  bracketTax: Scalars['Money']['output'];
+  /** Personal exemption credit after its phase-out, floored at 0 and never more than bracketTax. */
+  exemptionCredit: Scalars['Money']['output'];
+  /** bracketTax less exemptionCredit, floored at 0. */
+  incomeTax: Scalars['Money']['output'];
+  /** 0 when taxableIncome is 0. */
+  marginalRate: Scalars['Float']['output'];
+  withheld: Scalars['Money']['output'];
+  estimatedPayments: Scalars['Money']['output'];
+  owed: Scalars['Money']['output'];
+  sdiWithheld: Scalars['Money']['output'];
+}
+
+export interface TaxTotals {
+  __typename?: 'TaxTotals';
+  /** Federal income tax + payroll tax + state income tax + SDI. */
+  totalTaxes: Scalars['Money']['output'];
+  /** Sum of federal, payroll, and state owed; negative = net refund. */
+  totalOwed: Scalars['Money']['output'];
+  /** totalTaxes / grossIncome; 0 when grossIncome is 0. */
+  effectiveRateOfGrossIncome: Scalars['Float']['output'];
+}
+
+export interface TaxComputation {
+  __typename?: 'TaxComputation';
+  income: TaxIncomeComputation;
+  federal: FederalTaxComputation;
+  payroll: PayrollTaxComputation;
+  state: StateTaxComputation;
+  totals: TaxTotals;
+}
+
+/**
+ * Everything the Taxes page needs for one owner and year.
+ *
+ * When the profile is MARRIED_FILING_JOINTLY with a partner, the estimate is
+ * joint: payStubs, dividends and items hold both owners' sources (each record's
+ * owner says whose it is) and computation is the single joint computation over
+ * all of them. The Social Security wage base still applies per owner and the
+ * elective deferral limit per pay stub. Because paired profiles share filingStatus
+ * and residentState, supported, rates and computation are identical whichever
+ * of the two owners is requested.
+ *
+ * Every other case, including MARRIED_FILING_SEPARATELY with a partner and
+ * MARRIED_FILING_JOINTLY without one, covers only the requested owner's sources.
+ */
+export interface TaxEstimate {
+  __typename?: 'TaxEstimate';
+  /** The requested owner's profile, also on a joint estimate. */
+  profile: TaxProfile;
+  /** In insertion order; on a joint estimate the profile owner's first, then the partner's. */
+  payStubs: Array<TaxPayStub>;
+  /** In insertion order; on a joint estimate the profile owner's first, then the partner's. */
+  dividends: Array<TaxDividend>;
+  /** In insertion order; on a joint estimate the profile owner's first, then the partner's. */
+  items: Array<TaxItem>;
+  /**
+   * False when no rate table exists for the profile's year, filing status and
+   * resident state. rates and computation are then null.
+   */
+  supported: Scalars['Boolean']['output'];
+  /** False when payStubs, dividends, and items are all empty. */
+  hasSourceData: Scalars['Boolean']['output'];
+  rates?: Maybe<TaxRates>;
+  computation?: Maybe<TaxComputation>;
+}
+
+export interface TaxProfilesInput {
+  ownerIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+}
+
+export interface TaxEstimateInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+}
+
+export interface TaxRatesInput {
+  year: Scalars['Int']['input'];
+  filingStatus: FilingStatus;
+  /** Two-letter USPS state code. */
+  state: Scalars['String']['input'];
+}
+
+/**
+ * Creates or replaces the profile for the owner and year. Every field is
+ * replaced, the partner link included; pay stubs, dividends and items are kept.
+ */
+export interface SetTaxProfileInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+  filingStatus: FilingStatus;
+  /** Two-letter USPS state code, upper-cased on save. States without a rate table save but mark the estimate unsupported. */
+  residentState: Scalars['String']['input'];
+  /**
+   * The owner this profile files with. Errors unless filingStatus is
+   * MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY and the partner is an
+   * existing owner other than ownerId. A married status without a partner is
+   * allowed.
+   *
+   * When set, the partner's profile for the same year is created or updated to
+   * mirror this one: same filingStatus, same residentState, partner = ownerId.
+   *
+   * When omitted or null, the profile has no partner. In either case, any owner
+   * who was partnered with ownerId or with partnerOwnerId for the year and is
+   * not part of the new pairing has its partner cleared and its filingStatus
+   * reset to SINGLE; its residentState is kept.
+   */
+  partnerOwnerId?: InputMaybe<Scalars['ID']['input']>;
+}
+
+export interface SetTaxProfilePayload {
+  __typename?: 'SetTaxProfilePayload';
+  profile: TaxProfile;
+  /**
+   * The partner's profile whenever partnerOwnerId is set, plus every former
+   * partner that was un-paired; empty when none.
+   */
+  affectedProfiles: Array<TaxProfile>;
+}
+
+/**
+ * Deletes the profile and every pay stub, dividend, and item under it. A
+ * partner's profile is kept, with its partner cleared and its filingStatus
+ * reset to SINGLE; its residentState is kept.
+ */
+export interface DeleteTaxProfileInput {
+  id: Scalars['ID']['input'];
+}
+
+export interface DeleteTaxProfilePayload {
+  __typename?: 'DeleteTaxProfilePayload';
+  success: Scalars['Boolean']['output'];
+  /** The un-paired partner profile; empty when none. */
+  affectedProfiles: Array<TaxProfile>;
+}
+
+/**
+ * Omitted federal withholdings are derived from the federal table for the
+ * profile's year and filing status (error when none exists); omitted sdiWithheld
+ * is derived from the state table, or 0 when the state has none.
+ */
+export interface CreateTaxPayStubInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+  employer: Scalars['String']['input'];
+  medicareWages: Scalars['Money']['input'];
+  federalWithheld: Scalars['Money']['input'];
+  stateWithheld: Scalars['Money']['input'];
+  /** Default 0. */
+  k401Deferrals?: InputMaybe<Scalars['Money']['input']>;
+  /** Default 0. */
+  otherPreTax?: InputMaybe<Scalars['Money']['input']>;
+  /** Default 0. */
+  hsaContributions?: InputMaybe<Scalars['Money']['input']>;
+  /** Default: medicareWages. */
+  socialSecurityWages?: InputMaybe<Scalars['Money']['input']>;
+  /** Default: socialSecurityWages (capped at the wage base) × the Social Security rate. */
+  socialSecurityWithheld?: InputMaybe<Scalars['Money']['input']>;
+  /** Default: medicareWages × the Medicare rate. */
+  medicareWithheld?: InputMaybe<Scalars['Money']['input']>;
+  /** Default: medicareWages × the state SDI rate, 0 when the state has no table. */
+  sdiWithheld?: InputMaybe<Scalars['Money']['input']>;
+}
+
+export interface CreateTaxPayStubPayload {
+  __typename?: 'CreateTaxPayStubPayload';
+  payStub: TaxPayStub;
+}
+
+/** Only supplied fields change; omitted withholdings are not re-derived. */
+export interface UpdateTaxPayStubInput {
+  id: Scalars['ID']['input'];
+  employer?: InputMaybe<Scalars['String']['input']>;
+  medicareWages?: InputMaybe<Scalars['Money']['input']>;
+  k401Deferrals?: InputMaybe<Scalars['Money']['input']>;
+  otherPreTax?: InputMaybe<Scalars['Money']['input']>;
+  hsaContributions?: InputMaybe<Scalars['Money']['input']>;
+  socialSecurityWages?: InputMaybe<Scalars['Money']['input']>;
+  federalWithheld?: InputMaybe<Scalars['Money']['input']>;
+  socialSecurityWithheld?: InputMaybe<Scalars['Money']['input']>;
+  medicareWithheld?: InputMaybe<Scalars['Money']['input']>;
+  stateWithheld?: InputMaybe<Scalars['Money']['input']>;
+  sdiWithheld?: InputMaybe<Scalars['Money']['input']>;
+}
+
+export interface UpdateTaxPayStubPayload {
+  __typename?: 'UpdateTaxPayStubPayload';
+  payStub: TaxPayStub;
+}
+
+export interface DeleteTaxPayStubInput {
+  id: Scalars['ID']['input'];
+}
+
+export interface DeleteTaxPayStubPayload {
+  __typename?: 'DeleteTaxPayStubPayload';
+  success: Scalars['Boolean']['output'];
+}
+
+export interface CreateTaxDividendInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+  fund: Scalars['String']['input'];
+  institution?: InputMaybe<Scalars['String']['input']>;
+  gross: Scalars['Money']['input'];
+  /** Must not exceed gross. */
+  qualified: Scalars['Money']['input'];
+  /** Default 0. Must not exceed gross. */
+  usGovernment?: InputMaybe<Scalars['Money']['input']>;
+  /** Default 0. */
+  foreignTaxPaid?: InputMaybe<Scalars['Money']['input']>;
+}
+
+export interface CreateTaxDividendPayload {
+  __typename?: 'CreateTaxDividendPayload';
+  dividend: TaxDividend;
+}
+
+/** Only supplied fields change. institution cannot be cleared. */
+export interface UpdateTaxDividendInput {
+  id: Scalars['ID']['input'];
+  fund?: InputMaybe<Scalars['String']['input']>;
+  institution?: InputMaybe<Scalars['String']['input']>;
+  gross?: InputMaybe<Scalars['Money']['input']>;
+  qualified?: InputMaybe<Scalars['Money']['input']>;
+  usGovernment?: InputMaybe<Scalars['Money']['input']>;
+  foreignTaxPaid?: InputMaybe<Scalars['Money']['input']>;
+}
+
+export interface UpdateTaxDividendPayload {
+  __typename?: 'UpdateTaxDividendPayload';
+  dividend: TaxDividend;
+}
+
+export interface DeleteTaxDividendInput {
+  id: Scalars['ID']['input'];
+}
+
+export interface DeleteTaxDividendPayload {
+  __typename?: 'DeleteTaxDividendPayload';
+  success: Scalars['Boolean']['output'];
+}
+
+export interface CreateTaxItemInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+  group: TaxItemGroup;
+  name: Scalars['String']['input'];
+  amount: Scalars['Money']['input'];
+}
+
+export interface CreateTaxItemPayload {
+  __typename?: 'CreateTaxItemPayload';
+  item: TaxItem;
+}
+
+/** Only supplied fields change. */
+export interface UpdateTaxItemInput {
+  id: Scalars['ID']['input'];
+  group?: InputMaybe<TaxItemGroup>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  amount?: InputMaybe<Scalars['Money']['input']>;
+}
+
+export interface UpdateTaxItemPayload {
+  __typename?: 'UpdateTaxItemPayload';
+  item: TaxItem;
+}
+
+export interface DeleteTaxItemInput {
+  id: Scalars['ID']['input'];
+}
+
+export interface DeleteTaxItemPayload {
+  __typename?: 'DeleteTaxItemPayload';
+  success: Scalars['Boolean']['output'];
 }
 
 export type CategoryKind =

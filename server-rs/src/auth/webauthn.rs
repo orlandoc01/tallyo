@@ -531,7 +531,10 @@ mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use url::Url;
     use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
-    use webauthn_rs_core::proto::{AuthenticatorAttachment, AuthenticatorTransport, UserVerificationPolicy};
+    use webauthn_rs_core::{
+        error::WebauthnError,
+        proto::{AuthenticatorAttachment, AuthenticatorTransport, UserVerificationPolicy},
+    };
 
     use super::{
         Credential, RegistrationAttestation, RegistrationResponse, StoredCredential, WebAuthnRpConfig,
@@ -690,6 +693,31 @@ mod tests {
                 .as_slice(),
             stored.id
         );
+    }
+
+    #[test]
+    fn registration_requires_the_configured_origin_port() {
+        let core = new_core(&WebAuthnRpConfig {
+            rp_id: "tallyo.test".to_owned(),
+            rp_display_name: "Tallyo".to_owned(),
+            rp_origins: vec!["https://tallyo.test:8443".to_owned()],
+        })
+        .unwrap();
+        let register_from = |origin: &str| {
+            let builder = core
+                .new_challenge_register_builder(b"7", "person@example.com", "person@example.com")
+                .unwrap();
+            let (options, state) = core.generate_challenge_register(builder).unwrap();
+            let registration = WebauthnAuthenticator::new(SoftPasskey::new(true))
+                .do_registration(Url::parse(origin).unwrap(), options)
+                .unwrap();
+            core.register_credential(&registration, &state, None)
+        };
+        assert!(register_from("https://tallyo.test:8443").is_ok());
+        assert!(matches!(
+            register_from("https://tallyo.test"),
+            Err(WebauthnError::InvalidRPOrigin)
+        ));
     }
 
     fn object_keys(value: &serde_json::Value) -> Vec<&str> {

@@ -6,7 +6,7 @@ use axum::{
 use rmcp::ServerHandler;
 use tower::ServiceExt;
 
-use super::{Client, all_scopes, server};
+use super::{Client, all_scopes, experimental_server, server};
 use crate::mcpserver::{ALLOWED_ORIGIN, INSTRUCTIONS, router};
 
 #[tokio::test]
@@ -19,7 +19,12 @@ async fn router_serves_mcp() -> Result<()> {
 
     let client = Client::connect(server, Some(all_scopes())).await?;
     let tools = client.request("tools/list", serde_json::json!({})).await?;
-    assert_eq!(tools["tools"].as_array().map(Vec::len), Some(26));
+    assert_eq!(tools["tools"].as_array().map(Vec::len), Some(31));
+
+    let (_, server) = experimental_server().await?;
+    let client = Client::connect(server, Some(all_scopes())).await?;
+    let tools = client.request("tools/list", serde_json::json!({})).await?;
+    assert_eq!(tools["tools"].as_array().map(Vec::len), Some(43));
     Ok(())
 }
 

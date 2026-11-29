@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use sha2::{Digest, Sha256};
 use sqlx::{Executor, Sqlite, SqlitePool};
 
@@ -8,9 +8,18 @@ use crate::{
     accounts::{Account, AccountRecord, AccountType, AccountUpdate, CreateManualAccount, SourceTable, UpsertAccount},
     apierror::ApiError,
     database::{self, queries},
+    ids::Date,
+    schema::CreditCardDetailsInput,
 };
 
-use super::{connection_by_id, owner_by_id, subtypes::is_valid_subtype_for_type};
+use super::{
+    connection_by_id,
+    credit_card_details::{
+        CREDIT_CARD_DETAILS_REQUIRE_CREDIT, delete_credit_card_details, replace_credit_card_details,
+    },
+    owner_by_id,
+    subtypes::is_valid_subtype_for_type,
+};
 
 pub async fn accounts(executor: impl Executor<'_, Database = Sqlite>) -> Result<Vec<Account>> {
     queries::account_records(executor, queries::AccountRecordsParams::default())
@@ -224,33 +233,50 @@ pub async fn create_manual_account(pool: &SqlitePool, input: CreateManualAccount
             return Err(ApiError::bad_input(format!("connection {connection_id} not found")).into());
         }
     }
+    ensure!(
+        input.credit_card.is_none() || input.account_type == AccountType::Credit,
+        ApiError::bad_input(CREDIT_CARD_DETAILS_REQUIRE_CREDIT)
+    );
 
     let external_id = manual_account_id(input.connection_id, &input.name, input.owner_id);
-    let notes = normalized_notes(input.notes.as_deref());
-    let row = queries::insert_manual_account_opt(
-        pool,
-        queries::InsertManualAccountParams {
-            external_id: &external_id,
-            connection_id: input.connection_id,
-            owner_id: input.owner_id,
-            name: &input.name,
-            r#type: &input.account_type.to_string(),
-            notes: notes.as_deref(),
-            is_closed: input.closed.unwrap_or(false),
-            is_hidden: input.hidden.unwrap_or(false),
-        },
-    )
-    .await
-    .context("insert manual account")?;
-    let id = match row {
-        Some(row) => row.id,
-        None => {
-            account_by_external_id(pool, &external_id)
-                .await?
-                .ok_or_else(|| anyhow!("manual account {external_id} not found"))?
-                .id
-        }
-    };
+    let id = database::with_tx(pool, |transaction| {
+        Box::pin(async move {
+            let notes = normalized_notes(input.notes.as_deref());
+            let row = queries::insert_manual_account_opt(
+                &mut **transaction,
+                queries::InsertManualAccountParams {
+                    external_id: &external_id,
+                    connection_id: input.connection_id,
+                    owner_id: input.owner_id,
+                    name: &input.name,
+                    r#type: &input.account_type.to_string(),
+                    notes: notes.as_deref(),
+                    is_closed: input.closed.unwrap_or(false),
+                    is_hidden: input.hidden.unwrap_or(false),
+                    opened_at: input.opened_at,
+                    closed_at: input.closed_at,
+                },
+            )
+            .await
+            .context("insert manual account")?;
+            // Details only attach to a freshly inserted account; the conflict branch may belong to another type.
+            match row {
+                Some(row) => {
+                    if let Some(credit_card) = input.credit_card {
+                        replace_credit_card_details(&mut **transaction, row.id, credit_card)
+                            .await
+                            .context("replace credit card details")?;
+                    }
+                    Ok(row.id)
+                }
+                None => Ok(account_by_external_id(&mut **transaction, &external_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("manual account {external_id} not found"))?
+                    .id),
+            }
+        })
+    })
+    .await?;
     account_by_id(pool, id)
         .await?
         .ok_or_else(|| anyhow!("account {id} not found"))
@@ -279,6 +305,15 @@ pub async fn update_account(pool: &SqlitePool, id: i64, update: AccountUpdate) -
                 )
                 .await
                 .context("update transactions hidden")?;
+            }
+            if let Some(credit_card) = params.credit_card {
+                replace_credit_card_details(&mut **transaction, id, credit_card)
+                    .await
+                    .context("replace credit card details")?;
+            } else if params.leaves_credit {
+                delete_credit_card_details(&mut **transaction, id)
+                    .await
+                    .context("delete credit card details")?;
             }
             Ok(())
         })
@@ -343,6 +378,10 @@ struct AccountUpdateParams {
     notes: Option<Option<String>>,
     closed: Option<bool>,
     hidden: Option<bool>,
+    opened_at: Option<Date>,
+    closed_at: Option<Date>,
+    credit_card: Option<CreditCardDetailsInput>,
+    leaves_credit: bool,
     changed: bool,
 }
 
@@ -363,6 +402,10 @@ impl AccountUpdateParams {
             is_closed: self.closed.unwrap_or(false),
             set_hidden: self.hidden.is_some(),
             is_hidden: self.hidden.unwrap_or(false),
+            set_opened_at: self.opened_at.is_some(),
+            opened_at: self.opened_at.clone(),
+            set_closed_at: self.closed_at.is_some(),
+            closed_at: self.closed_at.clone(),
             id: self.id,
         }
     }
@@ -374,7 +417,7 @@ async fn account_update_params(pool: &SqlitePool, id: i64, update: &AccountUpdat
     {
         return Err(anyhow!("unknown owner id {owner_id}"));
     }
-    let current = if update.account_type.is_some() || update.subtype.is_some() {
+    let current = if update.account_type.is_some() || update.subtype.is_some() || update.credit_card.is_some() {
         Some(
             account_by_id(pool, id)
                 .await
@@ -412,6 +455,16 @@ async fn account_update_params(pool: &SqlitePool, id: i64, update: &AccountUpdat
             .into());
         }
     }
+    if update.credit_card.is_some() {
+        let account_type = update
+            .account_type
+            .or_else(|| current.as_ref().map(|account| account.r#type))
+            .expect("credit card lookup loads account");
+        ensure!(
+            account_type == AccountType::Credit,
+            ApiError::bad_input(CREDIT_CARD_DETAILS_REQUIRE_CREDIT)
+        );
+    }
     Ok(AccountUpdateParams {
         id,
         name: update.name.clone(),
@@ -421,13 +474,22 @@ async fn account_update_params(pool: &SqlitePool, id: i64, update: &AccountUpdat
         notes: update.notes.as_deref().map(|notes| normalized_notes(Some(notes))),
         closed: update.closed,
         hidden: update.hidden,
+        opened_at: update.opened_at.clone(),
+        closed_at: update.closed_at.clone(),
+        credit_card: update.credit_card.clone(),
+        leaves_credit: update
+            .account_type
+            .is_some_and(|account_type| account_type != AccountType::Credit),
         changed: update.name.is_some()
             || update.owner_id.is_some()
             || update.account_type.is_some()
             || update.subtype.is_some()
             || update.notes.is_some()
             || update.closed.is_some()
-            || update.hidden.is_some(),
+            || update.hidden.is_some()
+            || update.opened_at.is_some()
+            || update.closed_at.is_some()
+            || update.credit_card.is_some(),
     })
 }
 
@@ -438,10 +500,10 @@ mod tests {
     use crate::{
         accounts::{AccountType, CreateManualAccount},
         database::dbtest,
-        testutil::store::{create_owner, linked_account, seed_plaid_account, seed_plaid_item},
+        testutil::store::{account_update, create_owner, linked_account, seed_plaid_account, seed_plaid_item},
     };
 
-    use super::{super::test_support::account_update, *};
+    use super::*;
 
     #[tokio::test]
     async fn needs_review_is_set_once_and_cleared_by_type_update() -> Result<()> {
@@ -511,6 +573,9 @@ mod tests {
                 notes: None,
                 closed: None,
                 hidden: None,
+                opened_at: None,
+                closed_at: None,
+                credit_card: None,
             },
         )
         .await?;
@@ -539,6 +604,9 @@ mod tests {
                 notes: None,
                 closed: None,
                 hidden: None,
+                opened_at: None,
+                closed_at: None,
+                credit_card: None,
             },
         )
         .await?;
@@ -593,6 +661,9 @@ mod tests {
             notes: None,
             closed: None,
             hidden: None,
+            opened_at: None,
+            closed_at: None,
+            credit_card: None,
         };
         let first = create_manual_account(&pool, input.clone()).await?;
         let second = create_manual_account(&pool, input).await?;

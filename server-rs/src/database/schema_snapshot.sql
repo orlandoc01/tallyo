@@ -67,7 +67,7 @@ CREATE TABLE accounts (
     subtype TEXT,
     type TEXT NOT NULL,
     updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-);
+, opened_at TEXT, closed_at TEXT);
 
 CREATE INDEX idx_accounts_connection
 ON accounts(connection_id);
@@ -227,6 +227,16 @@ CREATE INDEX idx_connections_owner
 ON connections(owner_id);
 
 CREATE UNIQUE INDEX idx_connections_source ON connections(source_table, source_id);
+
+CREATE TABLE credit_card_details (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    annual_fee_cents INTEGER,
+    annual_fee_date TEXT,
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    credit_limit_cents INTEGER,
+    is_business BOOLEAN NOT NULL DEFAULT 0,
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
 
 CREATE TABLE evm_wallets (
     address TEXT NOT NULL,
@@ -532,6 +542,63 @@ CREATE TABLE tags (
     name TEXT NOT NULL UNIQUE,
     transaction_count INTEGER NOT NULL DEFAULT 0,
     updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE tax_dividends (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES tax_profiles(id) ON DELETE CASCADE,
+    fund TEXT NOT NULL,
+    institution TEXT,
+    gross_cents INTEGER NOT NULL,
+    qualified_cents INTEGER NOT NULL,
+    us_government_cents INTEGER NOT NULL,
+    foreign_tax_paid_cents INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE INDEX idx_tax_dividends_profile ON tax_dividends(profile_id);
+
+CREATE TABLE tax_items (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES tax_profiles(id) ON DELETE CASCADE,
+    item_group TEXT NOT NULL,
+    name TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE INDEX idx_tax_items_profile ON tax_items(profile_id);
+
+CREATE TABLE tax_pay_stubs (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES tax_profiles(id) ON DELETE CASCADE,
+    employer TEXT NOT NULL,
+    medicare_wages_cents INTEGER NOT NULL,
+    k401_deferrals_cents INTEGER NOT NULL,
+    other_pre_tax_cents INTEGER NOT NULL,
+    social_security_wages_cents INTEGER NOT NULL,
+    federal_withheld_cents INTEGER NOT NULL,
+    social_security_withheld_cents INTEGER NOT NULL,
+    medicare_withheld_cents INTEGER NOT NULL,
+    state_withheld_cents INTEGER NOT NULL,
+    sdi_withheld_cents INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+, hsa_contributions_cents INTEGER NOT NULL DEFAULT 0);
+
+CREATE INDEX idx_tax_pay_stubs_profile ON tax_pay_stubs(profile_id);
+
+CREATE TABLE tax_profiles (
+    id INTEGER PRIMARY KEY,
+    owner_id INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+    year INTEGER NOT NULL,
+    filing_status TEXT NOT NULL,
+    resident_state TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')), partner_owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+    UNIQUE (owner_id, year)
 );
 
 CREATE TABLE transaction_tags (

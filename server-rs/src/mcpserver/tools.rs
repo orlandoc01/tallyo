@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use async_graphql::ID;
-use rmcp::model::{JsonObject, Tool, ToolAnnotations};
+use rmcp::model::{JsonObject, ToolAnnotations};
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -9,11 +9,12 @@ use strum_macros::IntoStaticStr;
 use super::{
     Server,
     projections::{
-        LeanAccount, LeanAccountPayload, LeanCategory, LeanCategoryGroup, LeanList, LeanOwner, map_account,
-        map_category, map_category_group, map_list, map_owner,
+        LeanAccount, LeanAccountPayload, LeanCategory, LeanCategoryGroup, LeanList, LeanOwner, map_category,
+        map_category_group, map_list, map_owner,
     },
     projections_analysis::{LeanAnalysisReport, map_analysis_report},
     projections_budget::{LeanBudgetPayload, LeanBudgetReport, map_budget, map_budget_report},
+    projections_credit_cards::{LeanCreditCardStats, map_credit_card_stats},
     projections_networth::{LeanNetWorthReport, map_net_worth_report},
     projections_plaid::{LeanPlaidCredential, LeanPlaidItem, map_plaid_credential_list, map_plaid_item_list},
     projections_rules::{
@@ -27,16 +28,24 @@ use super::{
         map_bulk_update_transactions_payload, map_transaction_connection, map_transaction_payload,
         map_transactions_summary,
     },
+    tools_snapshots::{
+        CopySnapshotInput, DeleteSnapshotHoldingsInput, DeleteSnapshotInput, ListSnapshotsInput,
+        UpdateSnapshotHoldingsInput,
+    },
+    tools_taxes::DeleteTaxEntryInput,
 };
 use crate::{
+    admin::ExperimentalFeature,
     apierror::ApiError,
     auth::Identity,
     ids::GlobalId,
     money::Cents,
     schema::{
-        AnalysisInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput,
-        CreateManualAccountInput, CreateRuleInput, CreateTransactionInput, NetWorthInput, PlaidItemsInput, RulesInput,
-        SetBudgetInput, SpendingFilter, TransactionsFilter, TransactionsInput, UpdateAccountInput,
+        Account, AnalysisInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput,
+        CreateManualAccountInput, CreateRuleInput, CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput,
+        CreateTransactionInput, CreditCardStatsInput, NetWorthInput, PlaidItemsInput, RulesInput, SetBudgetInput,
+        SetTaxProfileInput, SpendingFilter, TaxEstimateInput, TaxProfilesInput, TaxRatesInput, TransactionsFilter,
+        TransactionsInput, UpdateAccountInput, UpdateTaxDividendInput, UpdateTaxItemInput, UpdateTaxPayStubInput,
         UpdateTransactionInput,
     },
     utils::future::BoxFuture,
@@ -85,7 +94,7 @@ impl Kind {
         }
     }
 
-    fn annotations(self) -> ToolAnnotations {
+    pub(super) fn annotations(self) -> ToolAnnotations {
         match self {
             Self::Query => ToolAnnotations::new().read_only(true),
             Self::Mutation => ToolAnnotations::new().read_only(false),
@@ -101,6 +110,8 @@ pub(super) struct ToolSpec {
     pub(super) kind: Kind,
     pub(super) operation_name: &'static str,
     pub(super) description: &'static str,
+    pub(super) feature: Option<ExperimentalFeature>,
+    pub(super) card_details: Option<&'static str>,
     pub(super) input_schema: fn() -> JsonObject,
     pub(super) call: Call,
 }
@@ -108,10 +119,6 @@ pub(super) struct ToolSpec {
 impl ToolSpec {
     pub(super) fn operation(&self) -> &'static str {
         self.kind.operation().into()
-    }
-
-    pub(super) fn definition(&self) -> Tool {
-        Tool::new(self.name, self.description, (self.input_schema)()).with_annotations(self.kind.annotations())
     }
 }
 
@@ -134,12 +141,23 @@ fn bind<T: DeserializeOwned>(arguments: Value) -> Result<T> {
 }
 
 macro_rules! tool {
-    ($name:literal, $kind:ident, $operation:literal, $description:literal, |$server:ident, $identity:pat_param, $input:ident: $ty:ty| $call:expr) => {
+    ($name:literal, $kind:ident, $operation:literal, $description:literal, |$($call:tt)*) => {
+        tool!(@spec $name, $kind, $operation, $description, None, None, |$($call)*)
+    };
+    ($name:literal, $kind:ident, $operation:literal, feature: $feature:ident, $description:literal, |$($call:tt)*) => {
+        tool!(@spec $name, $kind, $operation, $description, Some(ExperimentalFeature::$feature), None, |$($call)*)
+    };
+    ($name:literal, $kind:ident, $operation:literal, $description:literal, card_details: $suffix:literal, |$($call:tt)*) => {
+        tool!(@spec $name, $kind, $operation, $description, None, Some($suffix), |$($call)*)
+    };
+    (@spec $name:literal, $kind:ident, $operation:literal, $description:literal, $feature:expr, $card_details:expr, |$server:ident, $identity:pat_param, $input:ident: $ty:ty| $call:expr) => {
         ToolSpec {
             name: $name,
             kind: Kind::$kind,
             operation_name: $operation,
             description: $description,
+            feature: $feature,
+            card_details: $card_details,
             input_schema: input_schema::<$ty>,
             call: |$server, $identity, arguments| {
                 Box::pin(async move {
@@ -151,7 +169,7 @@ macro_rules! tool {
     };
 }
 
-pub(super) static TOOLS: [ToolSpec; 26] = [
+pub(super) static TOOLS: [ToolSpec; 43] = [
     tool!(
         "list_transactions",
         Query,
@@ -205,8 +223,17 @@ pub(super) static TOOLS: [ToolSpec; 26] = [
         "list_accounts",
         Query,
         "accounts",
-        "List all linked and manual accounts.",
+        "List all linked and manual accounts with mask, institutionName, openedAt, and closedAt.",
+        card_details: "CREDIT accounts also carry creditCard details (creditLimit, annualFee, annualFeeDate, isBusiness). Derive Chase 5/24 and last-90-day counts from this list: personal (isBusiness false) CREDIT accounts with openedAt in the window, closed cards included.",
         |server, _, _input: NoInput| server.list_accounts()
+    ),
+    tool!(
+        "credit_card_stats",
+        Query,
+        "creditCardStats",
+        feature: CreditCardsExtended,
+        "Per-owner credit card stats over open CREDIT accounts: open card count, open cards per institution, total credit limit, and cards with an annual fee due within 60 days. 5/24 and last-90-day counts are not included; derive them from list_accounts.",
+        |server, _, input: CreditCardStatsInput| server.credit_card_stats(input)
     ),
     tool!(
         "net_worth",
@@ -221,6 +248,13 @@ pub(super) static TOOLS: [ToolSpec; 26] = [
         "analysis",
         "Get portfolio allocation analysis by composition, Morningstar category/group, or sectors.",
         |server, _, input: AnalysisInput| server.portfolio_analysis(input)
+    ),
+    tool!(
+        "list_snapshots",
+        Query,
+        "accountSnapshots",
+        "List one account's daily balance snapshots, newest first, each with its date, balance, flagged state, and per-asset holdings. A date is a household-timezone local day; a day can list two stored snapshots, and the editing tools act on the newest. Optional inclusive startDate/endDate; page with first (default 20, max 100) and after (pageInfo.endCursor). totalCount counts the snapshots in the date range.",
+        |server, identity, input: ListSnapshotsInput| server.list_snapshots(identity, input)
     ),
     tool!(
         "list_recurring_charges",
@@ -263,6 +297,30 @@ pub(super) static TOOLS: [ToolSpec; 26] = [
         "budgetReport",
         "Get budget targets vs actual spending for a month, grouped by category group.",
         |server, identity, input: BudgetReportInput| server.budget_report(identity, input)
+    ),
+    tool!(
+        "tax_estimate",
+        Query,
+        "taxEstimate",
+        feature: Taxes,
+        "Federal + state tax estimate for one owner and year from the stored pay stubs, dividends, and line items, with the profile, inputs, rate tables, and a full computation breakdown. A MARRIED_FILING_JOINTLY profile with a partner gives the joint estimate: both owners' inputs (each with its owner) and one computation, identical for either spouse. Null estimate when the owner has no tax profile for the year; rates and computation are omitted when no rate table exists for the profile's year, filing status, and state.",
+        |server, _, input: TaxEstimateInput| server.tax_estimate(input)
+    ),
+    tool!(
+        "list_tax_profiles",
+        Query,
+        "taxProfiles",
+        feature: Taxes,
+        "List tax profiles (owner, year, filing status, resident state, partner), newest year first, optionally filtered by owner IDs.",
+        |server, _, input: TaxProfilesInput| server.list_tax_profiles(input)
+    ),
+    tool!(
+        "tax_rates",
+        Query,
+        "taxRates",
+        feature: Taxes,
+        "Rate constants and bracket tables for a year, filing status, and two-letter state. Errors when no table exists.",
+        |server, _, input: TaxRatesInput| server.tax_rates(input)
     ),
     tool!(
         "bulk_update_transactions",
@@ -317,14 +375,16 @@ pub(super) static TOOLS: [ToolSpec; 26] = [
         "update_account",
         Mutation,
         "updateAccount",
-        "Update account name, owner, type, subtype, closed, or hidden state.",
+        "Update account name, owner, type, subtype, notes, closed, hidden, openedAt, or closedAt. openedAt/closedAt omitted or null leave the stored date unchanged (they cannot be cleared).",
+        card_details: "Also accepts creditCard details: only valid on CREDIT accounts, and it replaces the whole details object (omitted fields become null), so read the account first and resend every field.",
         |server, _, input: UpdateAccountInput| server.update_account(input)
     ),
     tool!(
         "create_manual_account",
         Mutation,
         "createManualAccount",
-        "Create a manual account, optionally under an existing connection.",
+        "Create a manual account, optionally under an existing connection. Accepts openedAt and closedAt.",
+        card_details: "Also accepts creditCard details (CREDIT accounts only).",
         |server, _, input: CreateManualAccountInput| server.create_manual_account(input)
     ),
     tool!(
@@ -333,6 +393,98 @@ pub(super) static TOOLS: [ToolSpec; 26] = [
         "setBudget",
         "Set (insert or update) the budget target for a category in a month.",
         |server, _, input: SetBudgetInput| server.set_budget(input)
+    ),
+    tool!(
+        "update_snapshot_holdings",
+        Mutation,
+        "changeAccountSnapshot",
+        "Upsert holdings in the newest snapshot one account has for a local day (a date list_snapshots returns): a listed asset's line is replaced whole (quantity omitted or null stores a value-only line) or added, every other line is kept. The snapshot balance becomes the sum of its holdings, even if it had a balance and no holdings. For cash, quantity defaults to valueUSD. On manual and real-estate accounts the edit also applies to the following carry-forward days. A sync later the same day replaces today's snapshot; edits to past days stick.",
+        |server, identity, input: UpdateSnapshotHoldingsInput| server.update_snapshot_holdings(identity, input)
+    ),
+    tool!(
+        "delete_snapshot_holdings",
+        Destructive,
+        "changeAccountSnapshot",
+        "Remove holdings from the newest snapshot one account has for a local day (a date list_snapshots returns). Every assetId must be in the snapshot. The snapshot balance becomes the sum of the remaining holdings. On manual and real-estate accounts the edit also applies to the following carry-forward days. Requires confirm=true.",
+        |server, identity, input: DeleteSnapshotHoldingsInput| server.delete_snapshot_holdings(identity, input)
+    ),
+    tool!(
+        "copy_snapshot",
+        Destructive,
+        "changeAccountSnapshot",
+        "Replace the balance and holdings of one account's toDate snapshot with an exact copy of its fromDate snapshot. Both local days must already have a snapshot (dates list_snapshots returns; the newest stored for each day is used). On manual and real-estate accounts the edit also applies to the carry-forward days following toDate. Requires confirm=true.",
+        |server, identity, input: CopySnapshotInput| server.copy_snapshot(identity, input)
+    ),
+    tool!(
+        "delete_snapshot",
+        Destructive,
+        "changeAccountSnapshot",
+        "Delete the newest snapshot one account has for a local day (a date list_snapshots returns), so the previous snapshot carries forward. An account's only snapshot cannot be deleted. Requires confirm=true.",
+        |server, _, input: DeleteSnapshotInput| server.delete_snapshot(input)
+    ),
+    tool!(
+        "set_tax_profile",
+        Mutation,
+        "setTaxProfile",
+        feature: Taxes,
+        "Create or replace an owner's tax profile for a year: filing status, two-letter resident state, and optionally the partner owner a married status files with. Required before adding pay stubs, dividends, or items. Every field is replaced: omitting partnerOwnerId un-pairs. Setting it writes the partner's profile for the year as the mirror (same filing status and state), and any former partner of either owner reverts to SINGLE; affectedProfiles lists those other profiles.",
+        |server, _, input: SetTaxProfileInput| server.set_tax_profile(input)
+    ),
+    tool!(
+        "create_tax_pay_stub",
+        Mutation,
+        "createTaxPayStub",
+        feature: Taxes,
+        "Add an employer's year-to-date W-2 figures to an owner's tax year. Omitted Social Security/Medicare withholdings are derived from the federal rates (error when none exist for the year); omitted SDI from the state rates, or 0.",
+        |server, _, input: CreateTaxPayStubInput| server.create_tax_pay_stub(input)
+    ),
+    tool!(
+        "update_tax_pay_stub",
+        Mutation,
+        "updateTaxPayStub",
+        feature: Taxes,
+        "Change fields of a pay stub. Only supplied fields change; withholdings are not re-derived.",
+        |server, _, input: UpdateTaxPayStubInput| server.update_tax_pay_stub(input)
+    ),
+    tool!(
+        "create_tax_dividend",
+        Mutation,
+        "createTaxDividend",
+        feature: Taxes,
+        "Add a fund's 1099-DIV figures (gross, qualified, US-government portion, foreign tax paid) to an owner's tax year.",
+        |server, _, input: CreateTaxDividendInput| server.create_tax_dividend(input)
+    ),
+    tool!(
+        "update_tax_dividend",
+        Mutation,
+        "updateTaxDividend",
+        feature: Taxes,
+        "Change fields of a dividend row. Only supplied fields change; institution cannot be cleared.",
+        |server, _, input: UpdateTaxDividendInput| server.update_tax_dividend(input)
+    ),
+    tool!(
+        "create_tax_item",
+        Mutation,
+        "createTaxItem",
+        feature: Taxes,
+        "Add a manual line item (interest, other wages, short/long-term capital gain, federal/state estimated payment) to an owner's tax year. Gains are net; negative = loss.",
+        |server, _, input: CreateTaxItemInput| server.create_tax_item(input)
+    ),
+    tool!(
+        "update_tax_item",
+        Mutation,
+        "updateTaxItem",
+        feature: Taxes,
+        "Change the group, name, or amount of a line item. Only supplied fields change.",
+        |server, _, input: UpdateTaxItemInput| server.update_tax_item(input)
+    ),
+    tool!(
+        "delete_tax_entry",
+        Destructive,
+        "deleteTaxProfile",
+        feature: Taxes,
+        "Delete a tax profile (with every pay stub, dividend, and item under it), or one pay stub, dividend, or item, by its ID. Deleting a paired profile un-pairs the partner's profile, which reverts to SINGLE and is returned in affectedProfiles. Requires confirm=true.",
+        |server, _, input: DeleteTaxEntryInput| server.delete_tax_entry(input)
     ),
 ];
 
@@ -382,7 +534,7 @@ fn require_ids(ids: Option<Vec<Option<ID>>>, field: &str) -> Result<Option<Vec<I
     .transpose()
 }
 
-fn dollars(cents: Cents) -> String {
+pub(super) fn dollars(cents: Cents) -> String {
     format!("{:.2}", cents.dollars())
 }
 
@@ -472,9 +624,73 @@ impl Server {
 
     pub(super) async fn list_accounts(&self) -> Result<Output<LeanList<LeanAccount>>> {
         let list = self.resolver.accounts().await?;
+        let accounts = self.resolver.hydrate_accounts(list.items).await?;
         Ok(Output {
-            summary: format!("Fetched {} accounts.", list.items.len()),
-            value: map_list(list.items, map_account),
+            summary: format!("Fetched {} accounts.", accounts.len()),
+            value: map_list(accounts, self.account_mapper()),
+        })
+    }
+
+    pub(super) async fn credit_card_stats(
+        &self,
+        input: CreditCardStatsInput,
+    ) -> Result<Output<LeanList<LeanCreditCardStats>>> {
+        let list = self.resolver.credit_card_stats(Some(input)).await?;
+        let summary = if list.items.is_empty() {
+            "No credit cards.".to_owned()
+        } else {
+            list.items
+                .iter()
+                .map(|stats| {
+                    format!(
+                        "{}: {} open cards across {} institutions, ${} total limit.",
+                        stats.owner.name,
+                        stats.open_cards,
+                        stats
+                            .per_institution
+                            .iter()
+                            .filter(|count| count.institution_name.is_some())
+                            .count(),
+                        dollars(stats.total_credit_limit)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let (items, upcoming): (Vec<_>, Vec<_>) = list
+            .items
+            .into_iter()
+            .map(|mut stats| {
+                let upcoming = std::mem::take(&mut stats.upcoming_annual_fees);
+                (stats, upcoming)
+            })
+            .unzip();
+        let counts: Vec<usize> = upcoming.iter().map(Vec::len).collect();
+        let mut hydrated = self
+            .resolver
+            .hydrate_accounts(upcoming.into_iter().flatten().collect())
+            .await?
+            .into_iter();
+        let items = items
+            .into_iter()
+            .zip(counts)
+            .map(|(stats, count)| map_credit_card_stats(stats, hydrated.by_ref().take(count).collect()))
+            .collect();
+        Ok(Output {
+            summary,
+            value: LeanList { items },
+        })
+    }
+
+    async fn account_payload(&self, account: Account) -> Result<LeanAccountPayload> {
+        let account = self
+            .resolver
+            .hydrate_accounts(vec![account])
+            .await?
+            .pop()
+            .context("hydrated account missing")?;
+        Ok(LeanAccountPayload {
+            account: self.account_mapper()(account),
         })
     }
 
@@ -662,9 +878,7 @@ impl Server {
     pub(super) async fn update_account(&self, input: UpdateAccountInput) -> Result<Output<LeanAccountPayload>> {
         let payload = self.resolver.update_account(input).await?;
         Ok(Output {
-            value: LeanAccountPayload {
-                account: map_account(payload.account),
-            },
+            value: self.account_payload(payload.account).await?,
             summary: "Updated account.".to_owned(),
         })
     }
@@ -675,9 +889,7 @@ impl Server {
     ) -> Result<Output<LeanAccountPayload>> {
         let payload = self.resolver.create_manual_account(input).await?;
         Ok(Output {
-            value: LeanAccountPayload {
-                account: map_account(payload.account),
-            },
+            value: self.account_payload(payload.account).await?,
             summary: "Created manual account.".to_owned(),
         })
     }

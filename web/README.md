@@ -89,9 +89,9 @@ src/
 ├── auth/                 # PKCE flow, token store, email/webauthn helpers, scope parsing
 ├── hooks/                # data hooks over urql; usePermissions (canRead/canWrite)
 ├── components/           # by domain: layout, reports, transactions, categories,
-│                         #   institutions, budgets, portfolio, wealth, settings, common
+│                         #   institutions, budgets, portfolio, wealth, taxes, settings, common
 ├── pages/                # route-level pages (Reports, Net Worth, Portfolio, Cash Flow,
-│                         #   Budgets, Transactions, Review, Recurring, Accounts, Settings)
+│                         #   Taxes, Budgets, Transactions, Review, Recurring, Accounts, Settings)
 ├── mocks/                # MSW handlers + fixtures (stub mode and tests)
 └── utils/                # currency, dates, colors, api base URL, CSV export
 ```

@@ -256,6 +256,9 @@ mod tests {
                 notes: None,
                 closed: None,
                 hidden: None,
+                opened_at: None,
+                closed_at: None,
+                credit_card: None,
             },
         )
         .await?;

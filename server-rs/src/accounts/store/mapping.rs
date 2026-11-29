@@ -5,8 +5,20 @@ use crate::{
         types::{account_type_from_db, plaid_item_health_state_from_db},
     },
     database::queries,
+    schema::CreditCardDetails,
 };
 use anyhow::{Context, Result};
+
+impl From<queries::CreditCardDetailsByAccountIdsRow> for CreditCardDetails {
+    fn from(row: queries::CreditCardDetailsByAccountIdsRow) -> Self {
+        Self {
+            credit_limit: row.credit_limit_cents,
+            annual_fee: row.annual_fee_cents,
+            annual_fee_date: row.annual_fee_date,
+            is_business: row.is_business,
+        }
+    }
+}
 
 impl From<(queries::Accounts, String)> for Account {
     fn from((row, owner_name): (queries::Accounts, String)) -> Self {
@@ -23,6 +35,8 @@ impl From<(queries::Accounts, String)> for Account {
             notes: row.notes,
             closed: row.is_closed,
             hidden: row.is_hidden,
+            opened_at: row.opened_at,
+            closed_at: row.closed_at,
             needs_review: row.needs_review,
             manual: row.manual,
             created_at: row.created_at.into(),
@@ -35,6 +49,7 @@ impl From<queries::AccountRecordsRow> for AccountRecord {
     fn from(row: queries::AccountRecordsRow) -> Self {
         Self {
             connection_id: row.accounts.connection_id,
+            institution_name: row.connection_name,
             account: (row.accounts, row.owner_name).into(),
         }
     }

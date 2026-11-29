@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use strum_macros::{Display, EnumString};
 
-use crate::clients::plaid::AccountBase;
+use crate::{clients::plaid::AccountBase, ids::Date, schema::CreditCardDetailsInput};
 
 pub use crate::database::queries::PlaidItemsDueRow as PlaidItemSecret;
 pub use crate::schema::{AccountType, PlaidItemHealthState};
@@ -50,6 +50,7 @@ pub use crate::schema::{
 pub struct AccountRecord {
     pub account: Account,
     pub connection_id: Option<i64>,
+    pub institution_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +154,9 @@ pub struct AccountUpdate {
     pub notes: Option<String>,
     pub closed: Option<bool>,
     pub hidden: Option<bool>,
+    pub opened_at: Option<Date>,
+    pub closed_at: Option<Date>,
+    pub credit_card: Option<CreditCardDetailsInput>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +168,9 @@ pub struct CreateManualAccount {
     pub notes: Option<String>,
     pub closed: Option<bool>,
     pub hidden: Option<bool>,
+    pub opened_at: Option<Date>,
+    pub closed_at: Option<Date>,
+    pub credit_card: Option<CreditCardDetailsInput>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

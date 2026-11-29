@@ -1,5 +1,6 @@
 import type { Account, AccountType, EVMWallet, UpdateAccountInput, UpdateRealEstateInput } from '../../types/graphql'
 import { emptyAddressDraft } from './addressDraft'
+import { accountCreditCardDraft, buildCreditCardInput, creditCardDirty, type CreditCardDraft } from './creditCardDraft'
 
 type AccountAddressDraft = ReturnType<typeof emptyAddressDraft>
 
@@ -7,9 +8,12 @@ export type AccountInfoDraft = {
   address: AccountAddressDraft
   chainIds: string[]
   closed: boolean
+  closedAt: string
+  creditCard: CreditCardDraft
   hidden: boolean
   name: string
   notes: string
+  openedAt: string
   ownerId: string
   subtype: string
   type: AccountType
@@ -39,16 +43,19 @@ export function accountInfoDraft(account: Account): AccountInfoDraft {
     address: accountAddressDraft(account),
     chainIds: accountEVMWallet(account)?.chainIds ?? [],
     closed: account.closed,
+    closedAt: account.closedAt ?? '',
+    creditCard: accountCreditCardDraft(account),
     hidden: account.hidden,
     name: account.name,
     notes: account.notes ?? '',
+    openedAt: account.openedAt ?? '',
     ownerId: account.owner.id,
     subtype: account.subtype ?? '',
     type: account.type,
   }
 }
 
-export function accountInfoDirty(account: Account, draft: AccountInfoDraft, needsTypeReview: boolean) {
+export function accountInfoDirty(account: Account, draft: AccountInfoDraft, needsTypeReview: boolean, cardDetailsEnabled: boolean) {
   return needsTypeReview ||
     draft.name !== account.name ||
     draft.ownerId !== account.owner.id ||
@@ -56,7 +63,19 @@ export function accountInfoDirty(account: Account, draft: AccountInfoDraft, need
     draft.subtype !== (account.subtype ?? '') ||
     draft.notes !== (account.notes ?? '') ||
     draft.closed !== account.closed ||
-    draft.hidden !== account.hidden
+    draft.hidden !== account.hidden ||
+    dateChanged(draft.openedAt, account.openedAt) ||
+    dateChanged(draft.closedAt, account.closedAt) ||
+    (cardDetailsEnabled && accountCreditCardDirty(account, draft))
+}
+
+// The server cannot clear dates yet, so an emptied date is never dirty.
+export function dateChanged(draft: string, current: string | null | undefined) {
+  return !!draft && draft !== (current ?? null)
+}
+
+function accountCreditCardDirty(account: Account, draft: AccountInfoDraft) {
+  return draft.type === 'CREDIT' && creditCardDirty(accountCreditCardDraft(account), draft.creditCard)
 }
 
 export function addressDirty(current: AccountAddressDraft, draft: AccountAddressDraft) {
@@ -67,7 +86,7 @@ export function addressDirty(current: AccountAddressDraft, draft: AccountAddress
     draft.homeType !== current.homeType
 }
 
-export function buildAccountInfoInput(account: Account, draft: AccountInfoDraft): Omit<UpdateAccountInput, 'id'> {
+export function buildAccountInfoInput(account: Account, draft: AccountInfoDraft, cardDetailsEnabled: boolean): Omit<UpdateAccountInput, 'id'> {
   const input: Omit<UpdateAccountInput, 'id'> = {}
   if (draft.name !== account.name) input.name = draft.name
   if (draft.ownerId !== account.owner.id) input.ownerId = draft.ownerId
@@ -76,6 +95,9 @@ export function buildAccountInfoInput(account: Account, draft: AccountInfoDraft)
   if (draft.notes !== (account.notes ?? '')) input.notes = draft.notes
   if (draft.closed !== account.closed) input.closed = draft.closed
   if (draft.hidden !== account.hidden) input.hidden = draft.hidden
+  if (dateChanged(draft.openedAt, account.openedAt)) input.openedAt = draft.openedAt
+  if (dateChanged(draft.closedAt, account.closedAt)) input.closedAt = draft.closedAt
+  if (cardDetailsEnabled && accountCreditCardDirty(account, draft)) input.creditCard = buildCreditCardInput(draft.creditCard)
   return input
 }
 

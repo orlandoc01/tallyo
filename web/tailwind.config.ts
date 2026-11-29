@@ -27,6 +27,7 @@ export default {
         'bg-deep': token('bg-deep'),
         surface: token('surface'),
         'surface-2': token('surface-2'),
+        'surface-alt': token('surface-alt'),
         raised: token('raised'),
         'raised-nav': token('raised-nav'),
         hover: token('hover'),

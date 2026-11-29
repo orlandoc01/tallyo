@@ -1,4 +1,4 @@
-import { graphql, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import {
   accounts,
   accountSnapshots,
@@ -27,12 +27,13 @@ import {
   demoNetWorthReport,
   persistAccountSnapshot,
 } from './fixtures'
+import { api } from './graphqlLink'
+import { taxHandlers } from './taxHandlers'
 import { stubClassifierBreakdown, stubNetWorthAssetsUSD, stubNetWorthHistory } from './netWorthFixtures'
 import { cashFlowPeriodsForFilter, spendingReportForFilter, type ReportFilter } from './reportFixtures'
-import type { Account, AccountSnapshot, AccountSnapshotInput, AccountSnapshotsInput, AddUserInput, AnalysisInput, Asset, AssetsInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput, CashFlowPeriod, ChangeAccountSnapshotInput, CopyBudgetsInput, CreateAssetInput, CreateCategoryGroupInput, CreateCategoryInput, CreateManualAccountInput, CreateOwnerInput, CreatePlaidCredentialInput, CreateRuleInput, CreateSimpleFinAccessTokenInput, CreateTagInput, CreateTransactionInput, LinkEVMWalletInput, LinkRealEstateInput, MergeAssetInput, ReorderCategoriesInput, RulesInput, SetBudgetInput, SpendingByCategoryReport, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateCategoryGroupInput, UpdateCategoryInput, UpdateConnectionInput, UpdatePlaidCredentialInput, UpdateRuleInput, UpdateTagInput, UpdateTransactionInput, UpdateUserInput, User } from '../types/graphql'
+import type { Account, AccountSnapshot, AccountSnapshotInput, AccountSnapshotsInput, AddUserInput, AnalysisInput, Asset, AssetsInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput, CashFlowPeriod, ChangeAccountSnapshotInput, CopyBudgetsInput, CreateAssetInput, CreateCategoryGroupInput, CreateCategoryInput, CreateManualAccountInput, CreateOwnerInput, CreatePlaidCredentialInput, CreateRuleInput, CreateSimpleFinAccessTokenInput, CreateTagInput, CreateTransactionInput, LinkEVMWalletInput, LinkRealEstateInput, MergeAssetInput, ReorderCategoriesInput, RulesInput, SetBudgetInput, SpendingByCategoryReport, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateCategoryGroupInput, UpdateCategoryInput, UpdateConnectionInput, UpdatePlaidCredentialInput, UpdateRuleInput, UpdateTagInput, UpdateTransactionInput, UpdateUserInput, User, UpdateConfigurationInput } from '../types/graphql'
 
 const base = import.meta.env.BASE_URL
-const api = graphql.link(`${base}query`)
 
 // Rule payload shared by the CreateRule and UpdateRule mutation handlers.
 function ruleFromInput(input: CreateRuleInput | UpdateRuleInput, rule: { id: string; priority: number; createdAt: string }) {
@@ -222,6 +223,7 @@ export const configuration = {
   syncOff: false,
   locale: { __typename: 'Locale', timezone: 'America/New_York' },
   general: { __typename: 'GeneralConfiguration', disableTransactionTracking: false, disableWealthTracking: false, hideOwners: false },
+  experimental: { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true },
   authorization: {
     __typename: 'AuthorizationConfiguration',
     masterPassword: '********',
@@ -244,6 +246,10 @@ export const configuration = {
   emailCodeAuthn: { __typename: 'EmailCodeAuthnConfiguration', enabled: true, smtpHost: 'smtp.example.com', smtpPort: '587', smtpFrom: 'noreply@example.com', smtpUsername: 'stub-user', smtpPassword: '********' },
   mcp: { __typename: 'McpConfiguration', enabled: true, dynamicRedirectHosts: [] },
   security: { __typename: 'SecurityConfiguration', trustedProxyCidrs: [] },
+}
+
+export function llmCategorizationStatus(healthy: boolean) {
+  return { __typename: 'LlmCategorizationStatus' as const, healthy }
 }
 
 // Add __typename to SpendingByCategoryReport and all nested types
@@ -342,10 +348,15 @@ export const handlers = [
   }),
   api.query('PlaidCredentials', () => HttpResponse.json({ data: { plaidCredentials: { __typename: 'PlaidCredentialList', items: plaidCredentials } } })),
   api.query('Configuration', () => HttpResponse.json({ data: { configuration } })),
-  api.query('GeneralConfiguration', () => HttpResponse.json({ data: { generalConfiguration: configuration.general } })),
+  api.query('GeneralConfiguration', () => HttpResponse.json({ data: { generalConfiguration: configuration.general, experimentalConfiguration: configuration.experimental } })),
   api.query('InstanceTimezone', () => HttpResponse.json({ data: { instanceTimezone: configuration.locale.timezone } })),
   api.query('OllamaModels', () => HttpResponse.json({ data: { ollamaModels: ['llama3', 'qwen2.5:7b-instruct'] } })),
-  api.mutation('UpdateConfiguration', () => HttpResponse.json({ data: { updateConfiguration: { __typename: 'UpdateConfigurationPayload', configuration } } })),
+  api.query('LlmCategorizationStatus', () => HttpResponse.json({ data: { llmCategorizationStatus: llmCategorizationStatus(true) } })),
+  api.mutation('UpdateConfiguration', ({ variables }) => {
+    const { experimental } = variables.input as UpdateConfigurationInput
+    if (experimental) configuration.experimental = { __typename: 'ExperimentalConfiguration', ...experimental }
+    return HttpResponse.json({ data: { updateConfiguration: { __typename: 'UpdateConfigurationPayload', configuration } } })
+  }),
   api.mutation('ResolveBalanceReview', () => HttpResponse.json({ data: { resolveBalanceReview: { __typename: 'ResolveBalanceReviewPayload', success: true } } })),
   api.mutation('ChangeAccountSnapshot', ({ variables }) => {
     const input = variables.input as ChangeAccountSnapshotInput
@@ -633,14 +644,22 @@ export const handlers = [
   }),
   api.mutation('DeleteConnection', () => HttpResponse.json({ data: { deleteConnection: { __typename: 'DeleteConnectionPayload', success: true } } })),
   api.mutation('UpdateAccount', ({ variables }) => {
-    const input = variables.input as UpdateAccountInput
+    const { closedAt, creditCard, openedAt, ...input } = variables.input as UpdateAccountInput
     const account = accounts.find((a) => a.id === input.id) ?? accounts[0]
     const updatedOwner = input.ownerId ? (owners.find((o) => o.id === input.ownerId) ?? account.owner) : account.owner
+    const details = input.type != null && input.type !== 'CREDIT'
+      ? null
+      : creditCard
+        ? { __typename: 'CreditCardDetails' as const, creditLimit: creditCard.creditLimit ?? null, annualFee: creditCard.annualFee ?? null, annualFeeDate: creditCard.annualFeeDate ?? null, isBusiness: creditCard.isBusiness ?? false }
+        : account.details
     const updatedAccount = {
       ...account,
       ...input,
       owner: updatedOwner,
       needsReview: input.type == null ? account.needsReview : false,
+      openedAt: openedAt ?? account.openedAt,
+      closedAt: closedAt ?? account.closedAt,
+      details,
     }
     return HttpResponse.json({ data: { updateAccount: { __typename: 'UpdateAccountPayload', account: updatedAccount } } })
   }),
@@ -883,4 +902,5 @@ export const handlers = [
     headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="transactions.csv"' },
   })),
   http.post(`${base}transactions/import`, () => HttpResponse.json({ processed: 2, skipped: 0, errors: [] })),
+  ...taxHandlers,
 ]

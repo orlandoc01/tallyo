@@ -183,7 +183,7 @@ impl Manager {
                         auth.update_setup_complete(self.sections().setup_complete.enabled);
                     }
                 }
-                SectionId::Auth | SectionId::Llm | SectionId::WebAuthn => continue,
+                SectionId::Auth | SectionId::Experimental | SectionId::Llm | SectionId::WebAuthn => continue,
             }
             self.record("callback");
         }

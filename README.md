@@ -265,6 +265,8 @@ The API is schema-first GraphQL served at `POST /query` (an authenticated playgr
 | `accounts.graphql` | Accounts, connections (Plaid / SimpleFIN / EVM wallets), owners, link flow |
 | `wealth.graphql` | Assets, holdings, snapshots, net worth, manual holdings/liabilities, wealth-owned Account extensions |
 | `budgets.graphql` | Budgets and budget reports |
+| `credit_cards.graphql` | Per-owner credit card statistics (open cards per institution, limits, upcoming annual fees) |
+| `taxes.graphql` | Per-owner tax profiles, manual pay stubs / dividends / line items, rate tables, and the computed estimate |
 | `portfolio.graphql` | Portfolio analysis views (composition, Morningstar category/group, sectors) |
 | `admin.graphql` | Users, roles, runtime configuration |
 

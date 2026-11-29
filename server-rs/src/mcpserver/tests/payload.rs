@@ -6,11 +6,12 @@ use super::{all_scopes, identity};
 use crate::wealth::LiabilityAccountBalance;
 use crate::{
     auth::Scope,
+    graph::HydratedAccount,
     graph::HydratedRule,
     ids::Date,
     ids::GlobalIdType,
     mcpserver::{
-        projections::map_account,
+        projections::{map_account, map_hydrated_account},
         projections_analysis::map_analysis_report,
         projections_networth::{map_holding_rollups, map_net_worth_report},
         projections_plaid::map_plaid_credential_list,
@@ -22,10 +23,10 @@ use crate::{
     money::Cents,
     schema::{
         Account, AccountType, AnalysisHolding, AnalysisReport, AnalysisSlice, AnalysisView, Asset, AssetClassifier,
-        AssetType, Category, CategoryKind, ClassifierBreakdown, ConnectivityStatus, Holding, HoldingRollup,
-        LiabilityBreakdown, LiabilityCategory, NetWorthReport, Owner, PageInfo, PlaidCredential, PlaidEnvironment,
-        RecurrenceInterval, RecurringCharge, RecurringStreamStatus, Rule, Transaction, TransactionConnection,
-        TransactionEdge, TransactionsSummary,
+        AssetType, Category, CategoryKind, ClassifierBreakdown, ConnectivityStatus, CreditCardDetails, Holding,
+        HoldingRollup, LiabilityBreakdown, LiabilityCategory, NetWorthReport, Owner, PageInfo, PlaidCredential,
+        PlaidEnvironment, RecurrenceInterval, RecurringCharge, RecurringStreamStatus, Rule, Transaction,
+        TransactionConnection, TransactionEdge, TransactionsSummary,
     },
 };
 
@@ -48,6 +49,8 @@ fn fixture_accounts(n: i64) -> Vec<Account> {
             notes: None,
             closed: false,
             hidden: false,
+            opened_at: None,
+            closed_at: None,
             needs_review: false,
             manual: false,
             created_at: now(),
@@ -337,6 +340,19 @@ fn lean_account_omits_false_flags_and_missing_subtype() -> Result<()> {
             "ownerName": "Alex"
         })
     );
+    let hydrated = map_hydrated_account(HydratedAccount {
+        account: fixture_accounts(1).remove(0),
+        institution_name: Some("Bank".to_owned()),
+        credit_card: Some(CreditCardDetails {
+            credit_limit: Some(Cents(50_000)),
+            annual_fee: None,
+            annual_fee_date: None,
+            is_business: true,
+        }),
+    });
+    let json = serde_json::to_value(hydrated)?;
+    assert_eq!(json["institutionName"], "Bank");
+    assert_eq!(json["creditCard"], json!({"creditLimit": 500, "isBusiness": true}));
     Ok(())
 }
 

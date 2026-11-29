@@ -12,6 +12,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use llm_worker::{LlmHealth, LlmHealthSnapshot};
 pub use persister::Persister;
 pub use plaid::PlaidSync;
 pub use simplefin::SimpleFinSync;

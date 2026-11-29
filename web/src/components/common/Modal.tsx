@@ -1,6 +1,9 @@
 import clsx from 'clsx'
 import type { ComponentProps, ReactNode } from 'react'
+import { useModalLayer } from '../../hooks/useModalLayer'
 import { Button } from './Button'
+
+const MODAL_SIZE_CLASS = { sm: 'max-w-[420px]', md: 'max-w-[520px]', lg: 'max-w-lg' } as const
 
 /**
  * Centered modal scaffold: the dimmed backdrop plus the white dialog panel.
@@ -24,12 +27,14 @@ export function Modal({
   label?: string
   /** id of an element that labels the dialog (alternative to `label`). */
   labelledBy?: string
-  size?: 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg'
   /** Top-align and let the overlay scroll, for forms taller than the viewport. */
   scrollable?: boolean
-  /** Close when the backdrop is clicked. Disable for flows that shouldn't be dismissed by accident. */
+  /** Close when the backdrop is clicked or Escape is pressed. Disable for flows that shouldn't be dismissed by accident. */
   dismissOnBackdrop?: boolean
 }) {
+  useModalLayer(dismissOnBackdrop ? onClose : undefined)
+
   return (
     <div
       className={clsx(
@@ -46,7 +51,7 @@ export function Modal({
         aria-modal="true"
         className={clsx(
           'relative w-full rounded-lg border border-border-strong bg-surface p-6 shadow-modal',
-          size === 'lg' ? 'max-w-lg' : 'max-w-[520px]',
+          MODAL_SIZE_CLASS[size],
           className,
         )}
         onClick={(event) => event.stopPropagation()}

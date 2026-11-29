@@ -1,15 +1,20 @@
-import { invalidateRoot, type MutationUpdater, type MutationUpdaters } from './shared'
+import { invalidateRoot, invalidateRootVariants, TAX_ROOTS, type MutationUpdater, type MutationUpdaters } from './shared'
 
 const adminMutationRoots = {
   createOwner: 'owners',
-  deleteOwner: 'owners',
   addUser: 'users',
   removeUser: 'users',
   updateUser: 'users',
+  updateConfiguration: 'llmCategorizationStatus',
 } as const
 
 const invalidatesRoot = (fieldName: string): MutationUpdater => (_result, _args, cache) => invalidateRoot(cache, fieldName)
 
-export const adminMutationUpdaters = Object.fromEntries(
-  Object.entries(adminMutationRoots).map(([mutationName, fieldName]) => [mutationName, invalidatesRoot(fieldName)]),
-) satisfies MutationUpdaters
+export const adminMutationUpdaters: MutationUpdaters = {
+  ...Object.fromEntries(Object.entries(adminMutationRoots).map(([mutationName, fieldName]) => [mutationName, invalidatesRoot(fieldName)])),
+  // The server un-pairs the deleted owner's filing partner, but deleteOwner returns only a Boolean.
+  deleteOwner: (_result, _args, cache) => {
+    invalidateRoot(cache, 'owners')
+    invalidateRootVariants(cache, ...TAX_ROOTS)
+  },
+}

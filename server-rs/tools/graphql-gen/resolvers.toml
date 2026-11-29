@@ -24,6 +24,10 @@ field = "accountWealthProperty"
 
 [[resolver]]
 type = "Account"
+field = "details"
+
+[[resolver]]
+type = "Account"
 field = "typeLocked"
 
 [[resolver]]

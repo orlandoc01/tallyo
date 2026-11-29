@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-type MutationResult = { error?: { message: string } | null }
+export type MutationResult = { error?: { message: string } | null }
 
 export function useSaveAction() {
   const [error, setError] = useState<string | null>(null)

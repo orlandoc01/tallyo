@@ -1,11 +1,14 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { graphql, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
-import { setMasterPassword, setTokens } from './auth/tokenStore'
+import { AuthProvider } from './auth/AuthContext'
+import { useAuth } from './auth/useAuth'
+import { clearTokens, setMasterPassword, setTokens } from './auth/tokenStore'
+import { configuration, llmCategorizationStatus } from './mocks/handlers'
 import { server } from './mocks/server'
-import type { SpendingByCategoryReport } from './types/graphql'
+import type { SpendingByCategoryReport, UpdateConfigurationInput } from './types/graphql'
 
 const writerScopes = [
   'read:transactions',
@@ -27,6 +30,8 @@ const writerScopes = [
   'read:portfolio',
   'read:budgets',
   'write:budgets',
+  'read:taxes',
+  'write:taxes',
   'read:tags',
   'write:tags',
 ]
@@ -201,6 +206,91 @@ describe('App integration', () => {
     await user.click(await screen.findByRole('button', { name: /sign out/i }))
 
     await waitFor(() => expect(screen.getByRole('button', { name: /sign in with google/i })).toBeInTheDocument())
+  })
+
+  it('redirects /taxes away without read:taxes', async () => {
+    setTokens(createTestToken(writerScopes.filter((scope) => !scope.endsWith(':taxes'))), 'test-refresh-token')
+    window.history.pushState({}, '', '/taxes/summary')
+    render(<App />)
+
+    await waitFor(() => expect(window.location.pathname).toBe('/expenses/breakdown'))
+    expect(screen.queryByRole('link', { name: 'Taxes' })).not.toBeInTheDocument()
+    window.history.pushState({}, '', '/')
+  })
+
+  it('keeps a direct /taxes visit when the session starts signed out and the flag is on', async () => {
+    server.use(
+      http.get('/auth/config', () => HttpResponse.json({
+        master_password_status: 'DISABLED',
+        email_auth_enabled: false,
+        google_auth_enabled: false,
+        webauthn_enabled: false,
+        disable_all_auth: true,
+        setup_complete: true,
+        scopes: [],
+      })),
+    )
+    clearTokens()
+    window.history.pushState({}, '', '/taxes/summary')
+    render(<App />)
+
+    expect(screen.getByRole('heading', { name: 'Tallyo' })).toBeInTheDocument()
+    expect((await screen.findAllByRole('link', { name: 'Taxes' })).length).toBeGreaterThan(0)
+    expect(await screen.findByText(/^Year to date · alex/)).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/taxes/summary')
+    window.history.pushState({}, '', '/')
+  })
+
+  it('redirects /taxes away and hides its nav entry when the taxes experiment is off', async () => {
+    server.use(graphql.link('/query').query('GeneralConfiguration', () => HttpResponse.json({ data: {
+      generalConfiguration: configuration.general,
+      experimentalConfiguration: { __typename: 'ExperimentalConfiguration', taxes: false, creditCardsExtended: true },
+    } })))
+    setTokens(writerToken, 'test-refresh-token')
+    window.history.pushState({}, '', '/taxes/summary')
+    render(<App />)
+
+    await waitFor(() => expect(window.location.pathname).toBe('/expenses/breakdown'))
+    expect(await screen.findByRole('tab', { name: 'Breakdown' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Taxes' })).not.toBeInTheDocument()
+    window.history.pushState({}, '', '/')
+  })
+
+  it('treats the experiments as off when the flags request fails', async () => {
+    server.use(graphql.link('/query').query('GeneralConfiguration', () => HttpResponse.json({ errors: [{ message: 'unavailable' }] })))
+    setTokens(writerToken, 'test-refresh-token')
+    window.history.pushState({}, '', '/taxes/summary')
+    render(<App />)
+
+    await waitFor(() => expect(window.location.pathname).toBe('/expenses/breakdown'))
+    expect(screen.queryByRole('link', { name: 'Taxes' })).not.toBeInTheDocument()
+    window.history.pushState({}, '', '/')
+  })
+
+  it('drops the Taxes link without a reload after the taxes experiment is saved off', async () => {
+    const user = userEvent.setup()
+    let experimental = { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true }
+    const current = () => ({ ...configuration, experimental })
+    const api = graphql.link('/query')
+    server.use(
+      api.query('Configuration', () => HttpResponse.json({ data: { configuration: current() } })),
+      api.query('GeneralConfiguration', () => HttpResponse.json({ data: { generalConfiguration: configuration.general, experimentalConfiguration: experimental } })),
+      api.mutation('UpdateConfiguration', ({ variables }) => {
+        experimental = { ...experimental, ...(variables.input as UpdateConfigurationInput).experimental }
+        return HttpResponse.json({ data: { updateConfiguration: { __typename: 'UpdateConfigurationPayload', configuration: current() } } })
+      }),
+    )
+    setTokens(createTestToken([...writerScopes, 'read:settings', 'write:settings']), 'test-refresh-token')
+    window.history.pushState({}, '', '/settings/experimental')
+    render(<App />)
+
+    expect(await screen.findByRole('link', { name: 'Taxes' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('switch', { name: 'Tax projections' }))
+    await user.click(screen.getByRole('button', { name: 'save' }))
+
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Taxes' })).not.toBeInTheDocument())
+    expect(window.location.pathname).toBe('/settings/experimental')
+    window.history.pushState({}, '', '/')
   })
 
   it('shows a back chevron in the mobile header on settings tabs', async () => {
@@ -453,6 +543,26 @@ describe('App integration', () => {
     await user.click(signOutButtons[signOutButtons.length - 1])
 
     await waitFor(() => expect(screen.getByRole('button', { name: /sign in with google/i })).toBeInTheDocument())
+  })
+
+  it('marks the mobile menu button, not the back chevron, while LLM categorization is failing', async () => {
+    server.use(graphql.link('/query').query('LlmCategorizationStatus', () => HttpResponse.json({ data: { llmCategorizationStatus: llmCategorizationStatus(false) } })))
+    setTokens(createTestToken([...writerScopes, 'read:settings']), 'test-refresh-token')
+    window.history.pushState({}, '', '/')
+    render(<App />)
+
+    await screen.findByRole('tab', { name: 'Breakdown' })
+    const menuButton = await screen.findByRole('button', { name: 'Open menu, settings need attention' })
+    expect(within(menuButton).getByTestId('attention-dot')).toBeInTheDocument()
+
+    fireEvent.click(menuButton)
+    const drawerSettings = screen.getAllByRole('link', { name: 'Settings, needs attention' })
+    expect(drawerSettings.length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(drawerSettings[drawerSettings.length - 1])
+
+    const back = await screen.findByRole('button', { name: 'Back to settings' })
+    expect(within(back).queryByTestId('attention-dot')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /open menu/i })).not.toBeInTheDocument()
   })
 
   it('renders the Access settings page with user management when signed in as admin', async () => {
@@ -831,5 +941,91 @@ describe('App integration', () => {
     expect(css).toMatch(/\.mobile-bottom-nav\s*\{[^}]*top:\s*auto\s*!important/)
     expect(css).toMatch(/\.mobile-bottom-nav\s*\{[^}]*width:\s*100vw\s*!important/)
     expect(css).toMatch(/\.mobile-bottom-nav\s*\{[^}]*max-width:\s*none\s*!important/)
+  })
+})
+
+function FlagsProbe() {
+  const { experimental, logout, refreshGeneralConfiguration } = useAuth()
+  return (
+    <>
+      <output aria-label="flags">{JSON.stringify(experimental)}</output>
+      <button onClick={logout} type="button">probe sign out</button>
+      <button onClick={() => void refreshGeneralConfiguration().catch(() => undefined)} type="button">probe refresh</button>
+    </>
+  )
+}
+
+describe('AuthProvider experimental flags', () => {
+  const flagsOn = { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true }
+  const flagsData = { data: { generalConfiguration: configuration.general, experimentalConfiguration: flagsOn } }
+  const flagsError = { errors: [{ message: 'unavailable' }] }
+
+  function holdFlagsResponse(body: typeof flagsData | typeof flagsError) {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const state = { requested: false, responded: false }
+    server.use(graphql.link('/query').query('GeneralConfiguration', async () => {
+      state.requested = true
+      await held
+      state.responded = true
+      return HttpResponse.json(body)
+    }))
+    return {
+      requested: () => waitFor(() => expect(state.requested).toBe(true)),
+      async land() {
+        release()
+        await waitFor(() => expect(state.responded).toBe(true))
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+      },
+    }
+  }
+
+  function renderProbe() {
+    setTokens(writerToken, 'test-refresh-token')
+    render(<AuthProvider><FlagsProbe /></AuthProvider>)
+    return userEvent.setup()
+  }
+
+  const flags = () => screen.getByLabelText('flags').textContent
+
+  afterEach(() => {
+    clearTokens()
+  })
+
+  it('loads the flags after sign-in and resets them to null on sign-out', async () => {
+    const user = renderProbe()
+
+    expect(flags()).toBe('null')
+    await waitFor(() => expect(JSON.parse(flags() ?? 'null')).toMatchObject({ taxes: true, creditCardsExtended: true }))
+
+    await user.click(screen.getByRole('button', { name: 'probe sign out' }))
+    await waitFor(() => expect(flags()).toBe('null'))
+  })
+
+  it.each([
+    ['response', flagsData],
+    ['failure', flagsError],
+  ])('ignores a sign-in %s that lands after sign-out', async (_, body) => {
+    const response = holdFlagsResponse(body)
+    const user = renderProbe()
+    await response.requested()
+
+    await user.click(screen.getByRole('button', { name: 'probe sign out' }))
+    await response.land()
+
+    expect(flags()).toBe('null')
+  })
+
+  it('ignores a refresh that lands after sign-out', async () => {
+    const user = renderProbe()
+    await waitFor(() => expect(flags()).not.toBe('null'))
+
+    const response = holdFlagsResponse(flagsData)
+    await user.click(screen.getByRole('button', { name: 'probe refresh' }))
+    await response.requested()
+    await user.click(screen.getByRole('button', { name: 'probe sign out' }))
+    await response.land()
+
+    expect(flags()).toBe('null')
   })
 })

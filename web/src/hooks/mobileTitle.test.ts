@@ -7,6 +7,7 @@ describe('mobileTitle', () => {
     expect(mobileTitle('/net-worth/accounts/acct-1/valuation')).toBe('Net Worth')
     expect(mobileTitle('/expenses/trends')).toBe('Expenses')
     expect(mobileTitle('/budgets/2026-09')).toBe('Budget')
+    expect(mobileTitle('/taxes/sources/pay-stubs')).toBe('Taxes')
   })
 
   it('titles the settings root and settings tabs', () => {

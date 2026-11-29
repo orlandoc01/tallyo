@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation } from 'urql'
 import { useNavigate } from 'react-router'
+import { useAuth } from '../../auth/useAuth'
 import type { Account, AccountType, UpdateConnectionInput, UpdateConnectionPayload, UpdateRealEstatePayload } from '../../types/graphql'
 import { REMOVE_MANUAL_ACCOUNT_MUTATION, UPDATE_ACCOUNT_MUTATION, UPDATE_CONNECTION_MUTATION, UPDATE_REAL_ESTATE_MUTATION } from '../../graphql/mutations'
 import { useOwners } from '../../hooks/useEntityQueries'
@@ -20,6 +21,7 @@ import {
   type AccountInfoDraft,
 } from './accountInfoDraft'
 import { accountNeedsReview } from './connectionReview'
+import { creditCardDraftValid, type CreditCardDraft } from './creditCardDraft'
 
 // Draft state, dirty tracking, save and (manual-account) removal for the
 // account Info tab, shared by the desktop form and the mobile sheet rows.
@@ -33,6 +35,7 @@ export function useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete
   const navigate = useNavigate()
   const { owners } = useOwners()
   const { canWrite } = usePermissions()
+  const cardDetailsEnabled = useAuth().experimental?.creditCardsExtended ?? false
   const canWriteAccounts = canWrite('accounts')
   const [, updateAccount] = useMutation(UPDATE_ACCOUNT_MUTATION)
   const [, updateRealEstate] = useMutation<{ updateRealEstate: UpdateRealEstatePayload }>(UPDATE_REAL_ESTATE_MUTATION)
@@ -53,11 +56,13 @@ export function useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete
 
   const canEditPropertyAddress = isProperty && !!account.connection
   const needsTypeReview = accountNeedsReview(account) && !account.typeLocked
-  const infoDirty = accountInfoDirty(account, draft, needsTypeReview)
+  const infoDirty = accountInfoDirty(account, draft, needsTypeReview, cardDetailsEnabled)
   const propertyAddressDirty = canEditPropertyAddress && addressDirty(currentAddress, draft.address)
   const chainsDirty = !!evmWallet && !sameIds(draft.chainIds, currentChainIds)
   const isDirty = infoDirty || propertyAddressDirty || chainsDirty
-  const disableSave = isSaving || isDeleting || !isDirty || !draft.name.trim() || (!!evmWallet && draft.chainIds.length === 0)
+  const showCreditCard = cardDetailsEnabled && draft.type === 'CREDIT'
+  const creditCardValid = !showCreditCard || creditCardDraftValid(draft.creditCard)
+  const disableSave = isSaving || isDeleting || !isDirty || !draft.name.trim() || !creditCardValid || (!!evmWallet && draft.chainIds.length === 0)
 
   // Changing the type narrows the valid subtypes; clear the subtype if it no
   // longer belongs to the newly selected type (the backend enforces the same).
@@ -80,6 +85,13 @@ export function useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete
     }))
   }
 
+  function handleCreditCardChange(changes: Partial<CreditCardDraft>) {
+    setDraft((current) => ({
+      ...current,
+      creditCard: { ...current.creditCard, ...changes },
+    }))
+  }
+
   function handleViewTransactions() {
     onClose()
     navigate(`/transactions?account_ids=${account.id}`)
@@ -94,7 +106,7 @@ export function useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete
     let updatedAccount: Account | null = null
     try {
       if (infoDirty) {
-        const input = buildAccountInfoInput(account, draft)
+        const input = buildAccountInfoInput(account, draft, cardDetailsEnabled)
         const result = await updateAccount({ input: { id: account.id, ...input } })
         if (result.error) {
           onError(result.error.message)
@@ -171,6 +183,7 @@ export function useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete
     draft,
     evmWallet,
     handleAddressChange,
+    handleCreditCardChange,
     handleDraftChange,
     handleRemoveManualAccount,
     handleSave,
@@ -183,5 +196,6 @@ export function useAccountInfoForm({ account, onAccountUpdate, onClose, onDelete
     owners,
     propertyAddressDirty,
     removeAccount,
+    showCreditCard,
   }
 }

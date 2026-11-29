@@ -10,7 +10,8 @@ use crate::{
 use anyhow::{Result, ensure};
 
 use super::{
-    AccountSnapshot, ChangeAccountSnapshotResult, SnapshotHolding, SnapshotRow, WealthService,
+    AccountSnapshot, ChangeAccountSnapshotResult, SnapshotEdit, SnapshotEditHolding, SnapshotHolding, SnapshotRow,
+    WealthService,
     liabilities::is_liability_type,
     snapshot_edit::{is_manual_snapshot_source, propagated_manual_snapshot_edits, snapshot_edit_holdings},
     store,
@@ -51,26 +52,37 @@ impl WealthService {
         let manual = is_manual_snapshot_source(&row.source);
         let holdings = holdings
             .into_iter()
-            .map(|holding| super::SnapshotEditHolding { manual, ..holding })
+            .map(|holding| SnapshotEditHolding { manual, ..holding })
             .collect::<Vec<_>>();
-        let edit = super::SnapshotEdit {
+        let balance_usd = snapshot_edit_balance_usd(&holdings);
+        self.apply_snapshot_edit(row, &previous_holdings, holdings, balance_usd)
+            .await
+    }
+
+    pub(super) async fn apply_snapshot_edit(
+        &self,
+        row: SnapshotRow,
+        previous_holdings: &[SnapshotHolding],
+        holdings: Vec<SnapshotEditHolding>,
+        balance_usd: Cents,
+    ) -> Result<ChangeAccountSnapshotResult> {
+        let edit = SnapshotEdit {
             id: row.id,
             account_id: row.account_id,
             date: row.date.clone(),
-            balance_usd: snapshot_edit_balance_usd(&holdings),
-            holdings: holdings.clone(),
+            balance_usd,
+            holdings,
         };
-        let propagated = if manual {
-            propagated_manual_snapshot_edits(&self.pool, &row, &previous_holdings, &holdings).await?
+        let propagated = if is_manual_snapshot_source(&row.source) {
+            propagated_manual_snapshot_edits(&self.pool, &row, previous_holdings, &edit).await?
         } else {
             Vec::new()
         };
-        let mut edits = vec![edit];
-        edits.extend(propagated);
+        let edits = std::iter::once(edit).chain(propagated).collect::<Vec<_>>();
         store::update_account_snapshots(&self.pool, &edits).await?;
         let updated = store::snapshot_by_id(&self.pool, row.id)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("snapshot {:?} not found after update", input.snapshot_id.as_str()))?;
+            .ok_or_else(|| anyhow::anyhow!("snapshot {} not found after update", row.id))?;
         let account = account_by_id(&self.pool, row.account_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("account {} not found", row.account_id))?;
@@ -92,21 +104,23 @@ impl WealthService {
             (None, Some(account_id)) => {
                 let account_id = local_id(&account_id, GlobalIdType::Account)?;
                 match input.date {
-                    Some(date) => {
-                        let window = super::timezone::local_day_window(&date, &(self.timezone)())?;
-                        store::latest_snapshot_in_window(
-                            &self.pool,
-                            account_id,
-                            &window.start.to_rfc3339(),
-                            &window.end.to_rfc3339(),
-                        )
-                        .await
-                    }
+                    Some(date) => self.snapshot_on_day(account_id, &date).await,
                     None => store::latest_snapshot_for_account(&self.pool, account_id).await,
                 }
             }
             _ => unreachable!("validated exactly one snapshot selector"),
         }
+    }
+
+    pub(super) async fn snapshot_on_day(&self, account_id: i64, date: &Date) -> Result<Option<SnapshotRow>> {
+        let window = super::timezone::local_day_window(date, &(self.timezone)())?;
+        store::latest_snapshot_in_window(
+            &self.pool,
+            account_id,
+            &window.start.to_rfc3339(),
+            &window.end.to_rfc3339(),
+        )
+        .await
     }
 
     async fn account_snapshot_model(&self, row: SnapshotRow) -> Result<AccountSnapshot> {
@@ -153,7 +167,7 @@ pub(super) fn snapshot_edit_balance_usd(holdings: &[super::SnapshotEditHolding])
         .sum()
 }
 
-fn local_id(value: &async_graphql::ID, expected: GlobalIdType) -> Result<i64> {
+pub(super) fn local_id(value: &async_graphql::ID, expected: GlobalIdType) -> Result<i64> {
     GlobalId::decode(value.as_str())?.i64_of_type(expected)
 }
 

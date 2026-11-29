@@ -1,17 +1,18 @@
 use anyhow::Result;
+use async_graphql::ID;
 
 use super::{
     Resolver,
-    ids::{local_id, validate_id, validate_optional_id},
+    ids::{local_id, validate_id, validate_ids, validate_optional_id},
 };
 use crate::{
-    ids::GlobalIdType,
+    ids::{Date, GlobalIdType},
     schema::{
         AccountSnapshot, AccountSnapshotConnection, AccountSnapshotInput, AccountSnapshotsInput, BalanceReviewAction,
         BalanceSnapshotReviewList, ChangeAccountSnapshotInput, ChangeAccountSnapshotPayload, ResolveBalanceReviewInput,
-        ResolveBalanceReviewPayload,
+        ResolveBalanceReviewPayload, SnapshotHoldingInput,
     },
-    wealth::store,
+    wealth::{SnapshotDateRange, SnapshotDay, store},
 };
 
 impl Resolver {
@@ -57,5 +58,45 @@ impl Resolver {
             snapshot: changed.snapshot,
             account: changed.account,
         })
+    }
+
+    pub async fn account_snapshots_in_range(
+        &self,
+        input: AccountSnapshotsInput,
+        range: SnapshotDateRange,
+    ) -> Result<AccountSnapshotConnection> {
+        validate_id(&input.account_id, GlobalIdType::Account)?;
+        self.wealth.account_snapshots_in_range(input, range).await
+    }
+
+    pub async fn upsert_snapshot_holdings(
+        &self,
+        day: &SnapshotDay,
+        holdings: Vec<SnapshotHoldingInput>,
+    ) -> Result<AccountSnapshot> {
+        validate_id(&day.account_id, GlobalIdType::Account)?;
+        for holding in &holdings {
+            validate_id(&holding.asset_id, GlobalIdType::Asset)?;
+        }
+        let changed = self.wealth.upsert_snapshot_holdings(day, holdings).await?;
+        Ok(changed.snapshot)
+    }
+
+    pub async fn remove_snapshot_holdings(&self, day: &SnapshotDay, asset_ids: &[ID]) -> Result<AccountSnapshot> {
+        validate_id(&day.account_id, GlobalIdType::Account)?;
+        validate_ids(Some(asset_ids), GlobalIdType::Asset)?;
+        let changed = self.wealth.remove_snapshot_holdings(day, asset_ids).await?;
+        Ok(changed.snapshot)
+    }
+
+    pub async fn copy_account_snapshot(&self, from: SnapshotDay, to: Date) -> Result<AccountSnapshot> {
+        validate_id(&from.account_id, GlobalIdType::Account)?;
+        let changed = self.wealth.copy_account_snapshot(from, to).await?;
+        Ok(changed.snapshot)
+    }
+
+    pub async fn delete_account_snapshot(&self, day: &SnapshotDay) -> Result<()> {
+        validate_id(&day.account_id, GlobalIdType::Account)?;
+        self.wealth.delete_account_snapshot(day).await
     }
 }

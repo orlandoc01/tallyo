@@ -7,6 +7,7 @@ use super::Resolver;
 use crate::{
     accounts::{self, Account, AccountRecord, ConnectionRecord, EvmWallet, PlaidItemRecord, SimpleFinConnection},
     admin::{self, PlaidCredential},
+    schema::CreditCardDetails,
     transactions::{self, Tag},
     wealth::{self, AccountSnapshot, AssetAdapterSource, AssetRecord, AssetSnapshot},
 };
@@ -63,6 +64,7 @@ loader!(AssetAdapterSourcesKey(i64) => Vec<AssetAdapterSource>, |resolver, ids| 
 loader!(AssetLatestSnapshotKey(i64) => AssetSnapshot, |resolver, ids| resolver.wealth.asset_snapshots_by_ids(&ids));
 loader!(RuleAccountsKey(i64) => Vec<Account>, |resolver, ids| accounts::store::accounts_by_rule_ids(&resolver.pool, &ids));
 loader!(RuleTagsKey(i64) => Vec<Tag>, |resolver, ids| transactions::store::tags_by_rule_ids(&resolver.pool, &ids));
+loader!(CreditCardDetailsKey(i64) => CreditCardDetails, |resolver, ids| accounts::store::credit_card_details_by_account_ids(&resolver.pool, &ids));
 loader!(ConnectionKey(i64) => ConnectionRecord, |resolver, ids| accounts::store::connections_by_ids(&resolver.pool, &ids));
 loader!(PlaidItemKey(i64) => PlaidItemRecord, |resolver, ids| accounts::store::plaid_items_by_ids(&resolver.pool, &ids));
 loader!(EvmWalletKey(i64) => EvmWallet, |resolver, ids| accounts::store::evm_wallets_by_connection_ids(&resolver.pool, &ids));

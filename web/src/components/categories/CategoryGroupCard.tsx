@@ -1,4 +1,3 @@
-import clsx from 'clsx'
 import { GripVertical, Pencil, Trash2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useMutation } from 'urql'
@@ -7,6 +6,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from '@dnd-kit/utilities'
 import { DELETE_CATEGORY_GROUP_MUTATION, REORDER_CATEGORIES_MUTATION } from '../../graphql/mutations'
 import type { Category, CategoryGroup } from '../../types/graphql'
+import { Caret } from '../common/Caret'
 import { IconButton } from '../common/Button'
 import { ClickableRow } from '../common/ClickableRow'
 import { Card } from '../common/FormControls'
@@ -79,7 +79,7 @@ export function CategoryGroupCard({ group, canWrite, onEditGroup, onAddCategory,
     <Card as="section" overflow="visible">
       <div className="flex h-[52px] items-center gap-2 pl-4 pr-3 lg:h-12">
         <ClickableRow ariaControls={bodyId} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left" expanded={!collapsed} onClick={() => setCollapsed((current) => !current)}>
-          <span aria-hidden className={clsx('inline-block w-3 text-[10px] text-text-muted transition-transform duration-150', !collapsed && 'rotate-90')}>▶</span>
+          <Caret open={!collapsed} />
           <span aria-hidden className="text-base leading-none">{group.emoji}</span>
           <span className="truncate text-sm font-semibold text-text-1">{group.name}</span>
           <Tag size="badge" tint={CATEGORY_KIND_TINT[group.kind]}>{group.kind}</Tag>

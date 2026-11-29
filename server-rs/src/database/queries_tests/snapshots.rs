@@ -108,6 +108,7 @@ async fn snapshots_page_omits_or_applies_cursor() -> Result<()> {
             after_date: Some("2026-01-02"),
             account_id: 100,
             row_limit: 10,
+            ..Default::default()
         },
     )
     .await?;

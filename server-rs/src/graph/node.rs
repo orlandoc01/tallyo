@@ -11,6 +11,7 @@ use crate::{
     budgets::store as budgets,
     ids::{GlobalId, GlobalIdType},
     schema::{AccountSnapshotInput, Node},
+    taxes::{self, store as taxes_store},
     transactions::store as transactions,
     wealth::store as wealth,
 };
@@ -88,6 +89,10 @@ impl Resolver {
                 .await?
                 .map(Node::Transaction),
             GlobalIdType::User => admin::find_user(pool, local).await?.map(Node::User),
+            GlobalIdType::TaxProfile => taxes_store::profile_by_id(pool, local).await?.map(Node::TaxProfile),
+            GlobalIdType::TaxPayStub => taxes::pay_stub_by_id(pool, local).await?.map(Node::TaxPayStub),
+            GlobalIdType::TaxDividend => taxes_store::dividend_by_id(pool, local).await?.map(Node::TaxDividend),
+            GlobalIdType::TaxItem => taxes_store::item_by_id(pool, local).await?.map(Node::TaxItem),
         })
     }
 }
@@ -111,6 +116,8 @@ const fn node_scope_query(typ: GlobalIdType) -> &'static str {
         GlobalIdType::SimpleFinAccessToken => "simpleFinAccessTokens",
         GlobalIdType::Transaction => "transaction",
         GlobalIdType::User => "users",
+        GlobalIdType::TaxProfile => "taxProfiles",
+        GlobalIdType::TaxPayStub | GlobalIdType::TaxDividend | GlobalIdType::TaxItem => "taxEstimate",
     }
 }
 

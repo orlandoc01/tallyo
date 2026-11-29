@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { configuration as configurationHandlerFixture } from '../../mocks/handlers'
+import { configuration as configurationHandlerFixture, llmCategorizationStatus } from '../../mocks/handlers'
 import { captureMutation, captureQuery, mockGraphqlError, mockQuery } from '../../test/msw'
 import { renderWithProviders } from '../../test/renderWithProviders'
 import type { Configuration } from '../../types/graphql'
@@ -160,6 +160,84 @@ describe('AiIntegrationTab', () => {
 
     await waitFor(() => expect(update.called).toBe(true))
     expect(update.input).toEqual({ mcp: { enabled: true, dynamicRedirectHosts: ['claude.ai', 'mcp.example.com'] } })
+  })
+
+  it('warns inside the LLM card while the worker is failing', async () => {
+    mockConfigurationQuery(configuration())
+    mockQuery('LlmCategorizationStatus', { llmCategorizationStatus: llmCategorizationStatus(false) })
+    renderTab()
+
+    const banner = (await screen.findByText('LLM connection is experiencing issues. Please fix or disable.')).closest<HTMLElement>('[role="status"]')
+    const llmForm = sectionForm('LLM Categorization')
+    expect(llmForm).toContainElement(banner)
+    expect(llmForm).toHaveClass('border-[rgba(255,178,36,.45)]')
+    expect(within(llmForm).getByText('Enabled')).toBeInTheDocument()
+    expect(within(llmForm).getByLabelText('Ollama URL')).toHaveValue('http://ollama:11434')
+    expect(screen.queryByText('ollama http: error sending request')).not.toBeInTheDocument()
+    expect(sectionForm('MCP')).not.toHaveClass('border-[rgba(255,178,36,.45)]')
+  })
+
+  it('shows no warning while the worker is healthy', async () => {
+    mockConfigurationQuery(configuration())
+    renderTab()
+
+    await screen.findByText('LLM Categorization')
+    expect(screen.queryByText(/experiencing issues/)).not.toBeInTheDocument()
+    expect(sectionForm('LLM Categorization')).toHaveClass('border-border')
+  })
+
+  it('refetches the status after a successful save', async () => {
+    mockConfigurationQuery(configuration())
+    const status = captureQuery('LlmCategorizationStatus', (calls) => ({ llmCategorizationStatus: llmCategorizationStatus(calls === 1) }))
+    captureMutation('UpdateConfiguration', {
+      updateConfiguration: { __typename: 'UpdateConfigurationPayload', configuration: configuration() },
+    })
+    renderTab()
+
+    await screen.findByText('LLM Categorization')
+    await waitFor(() => expect(status.calls).toBe(1))
+    expect(screen.queryByText(/experiencing issues/)).not.toBeInTheDocument()
+
+    const llmForm = sectionForm('LLM Categorization')
+    fireEvent.click(within(llmForm).getByRole('switch', { name: 'Enabled' }))
+    fireEvent.submit(llmForm)
+
+    await waitFor(() => expect(status.calls).toBe(2))
+    expect(await screen.findByText('LLM connection is experiencing issues. Please fix or disable.')).toBeInTheDocument()
+  })
+
+  it('refetches the status after saving the MCP section too', async () => {
+    mockConfigurationQuery(configuration())
+    const status = captureQuery('LlmCategorizationStatus', { llmCategorizationStatus: llmCategorizationStatus(true) })
+    captureMutation('UpdateConfiguration', {
+      updateConfiguration: { __typename: 'UpdateConfigurationPayload', configuration: configuration() },
+    })
+    renderTab()
+
+    await screen.findByText('MCP')
+    await waitFor(() => expect(status.calls).toBe(1))
+    const mcpForm = sectionForm('MCP')
+    fireEvent.change(within(mcpForm).getByLabelText('Redirect hosts (comma-separated)'), { target: { value: 'mcp.example.com' } })
+    fireEvent.submit(mcpForm)
+
+    await waitFor(() => expect(status.calls).toBe(2))
+  })
+
+  it('does not refetch the status when the save fails', async () => {
+    mockConfigurationQuery(configuration())
+    const status = captureQuery('LlmCategorizationStatus', { llmCategorizationStatus: llmCategorizationStatus(true) })
+    mockGraphqlError('UpdateConfiguration', 'invalid ollama url', { kind: 'mutation' })
+    renderTab()
+
+    await screen.findByText('LLM Categorization')
+    await waitFor(() => expect(status.calls).toBe(1))
+    const llmForm = sectionForm('LLM Categorization')
+    fireEvent.change(within(llmForm).getByLabelText('Ollama URL'), { target: { value: 'nope' } })
+    fireEvent.submit(llmForm)
+
+    expect(await screen.findByText(/invalid ollama url/)).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(status.calls).toBe(1)
   })
 
   it('disables Ollama inputs while categorization is off', async () => {

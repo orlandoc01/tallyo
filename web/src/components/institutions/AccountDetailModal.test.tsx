@@ -262,6 +262,226 @@ describe('AccountDetailModal', () => {
     expect(await screen.findByText(/Could not update wallet chains/)).toBeInTheDocument()
   })
 
+  it('shows card fields and meta rows only for CREDIT accounts', () => {
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const { unmount } = render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    expect(screen.getByLabelText('Opened on')).toHaveValue('2022-02-14')
+    expect(screen.getByLabelText('Closed on')).toHaveValue('')
+    expect(screen.getByLabelText('Credit limit')).toHaveValue(15000)
+    expect(screen.getByLabelText('Annual fee')).toHaveValue(95)
+    expect(screen.getByLabelText('Annual fee date')).toHaveValue('2027-02-14')
+    expect(screen.getByLabelText('Business card')).not.toBeChecked()
+    expect(screen.getByText('Opened').nextSibling).toHaveTextContent('Feb 14, 2022')
+    expect(screen.getByText('Limit').nextSibling).toHaveTextContent('$15,000.00')
+    expect(screen.getByText('Annual fee', { selector: 'dt' }).nextSibling).toHaveTextContent('$95.00 on Feb 14, 2027')
+    unmount()
+
+    render(<AccountDetailModal account={accounts[0]} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+    expect(screen.getByLabelText('Opened on')).toHaveValue('')
+    expect(screen.queryByLabelText('Credit limit')).not.toBeInTheDocument()
+    expect(screen.queryByText('Limit')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['off', { taxes: true, creditCardsExtended: false }],
+    ['not loaded', null],
+  ])('hides card fields and meta rows and never sends creditCard while the experiment is %s', async (_, experimental) => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(
+      <TestProviders auth={{ experimental }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+        <AccountDetailModal account={card} onClose={vi.fn()} />
+      </TestProviders>,
+    )
+
+    expect(screen.getByLabelText('Opened on')).toHaveValue('2022-02-14')
+    expect(screen.queryByLabelText('Credit limit')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Business card')).not.toBeInTheDocument()
+    expect(screen.queryByText('Limit')).not.toBeInTheDocument()
+    expect(screen.queryByText('Annual fee')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled()
+
+    await user.type(screen.getByLabelText('Notes'), 'Groceries card')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({ id: 'acct-4', notes: 'Groceries card' }))
+  })
+
+  it('does not write a stale hidden card draft back after a type round trip with the experiment off', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const inputs: unknown[] = []
+    server.use(graphql.link('/query').mutation('UpdateAccount', ({ variables }) => {
+      inputs.push(variables.input)
+      const account = inputs.length === 1 ? { ...card, type: 'DEPOSITORY', subtype: null, details: null } : { ...card, subtype: null, details: null }
+      return HttpResponse.json({ data: { updateAccount: { __typename: 'UpdateAccountPayload', account } } })
+    }))
+    render(
+      <TestProviders auth={{ experimental: { taxes: true, creditCardsExtended: false } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+        <AccountDetailModal account={card} onClose={vi.fn()} />
+      </TestProviders>,
+    )
+
+    await user.selectOptions(screen.getByLabelText('Type'), 'DEPOSITORY')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+    await waitFor(() => expect(inputs).toEqual([{ id: 'acct-4', type: 'DEPOSITORY', subtype: '' }]))
+    await waitFor(() => expect(screen.getByRole('button', { name: /save/i })).toBeDisabled())
+
+    await user.selectOptions(screen.getByLabelText('Type'), 'CREDIT')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+    await waitFor(() => expect(inputs).toHaveLength(2))
+    expect(inputs[1]).toEqual({ id: 'acct-4', type: 'CREDIT' })
+  })
+
+  it('lets a hidden invalid card draft through Save while the experiment is off', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const invalidCard = { ...card, details: { ...card.details!, creditLimit: -5 } }
+    render(
+      <TestProviders auth={{ experimental: { taxes: true, creditCardsExtended: false } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+        <AccountDetailModal account={invalidCard} onClose={vi.fn()} />
+      </TestProviders>,
+    )
+
+    await user.type(screen.getByLabelText('Notes'), 'Groceries card')
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled()
+  })
+
+  it('sends the full card object when only the limit changes', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.clear(screen.getByLabelText('Credit limit'))
+    await user.type(screen.getByLabelText('Credit limit'), '20000')
+    await user.click(screen.getByLabelText('Business card'))
+    await user.click(screen.getByLabelText('Business card'))
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-4',
+      creditCard: { creditLimit: 20000, annualFee: 95, annualFeeDate: '2027-02-14', isBusiness: false },
+    }))
+  })
+
+  it('never sends card details for a non-CREDIT type', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.click(screen.getByLabelText('Business card'))
+    await user.selectOptions(screen.getByLabelText('Type'), 'DEPOSITORY')
+    expect(screen.queryByLabelText('Credit limit')).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText('Closed on'), '2026-01-31')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({ id: 'acct-4', type: 'DEPOSITORY', subtype: '', closedAt: '2026-01-31' }))
+  })
+
+  it('sends the full card object for an isBusiness-only change and omits an emptied Opened date', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.clear(screen.getByLabelText('Opened on'))
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled()
+    await user.click(screen.getByLabelText('Business card'))
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-4',
+      creditCard: { creditLimit: 15000, annualFee: 95, annualFeeDate: '2027-02-14', isBusiness: true },
+    }))
+  })
+
+  it('sends a null limit inside the full card object when the limit is cleared', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.clear(screen.getByLabelText('Credit limit'))
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-4',
+      creditCard: { creditLimit: null, annualFee: 95, annualFeeDate: '2027-02-14', isBusiness: false },
+    }))
+  })
+
+  it('sends type and card details when a DEPOSITORY account becomes CREDIT with a limit', async () => {
+    const user = userEvent.setup()
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: accounts[0] } })
+    render(<AccountDetailModal account={accounts[0]} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.selectOptions(screen.getByLabelText('Type'), 'CREDIT')
+    await user.type(screen.getByLabelText('Credit limit'), '-5')
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled()
+    await user.clear(screen.getByLabelText('Credit limit'))
+    await user.type(screen.getByLabelText('Credit limit'), '8000')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-1',
+      type: 'CREDIT',
+      subtype: '',
+      creditCard: { creditLimit: 8000, annualFee: null, annualFeeDate: null, isBusiness: false },
+    }))
+  })
+
+  it('renders an annual fee without a date as the amount alone', () => {
+    const card = accounts.find((item) => item.id === 'acct-8')!
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    expect(screen.getByText('Annual fee', { selector: 'dt' }).nextSibling).toHaveTextContent(/^\$0\.00$/)
+    expect(screen.getByLabelText('Business card')).toBeChecked()
+  })
+
+  it('sends the full card object when the annual fee date changes', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.clear(screen.getByLabelText('Annual fee date'))
+    await user.type(screen.getByLabelText('Annual fee date'), '2027-03-01')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({
+      id: 'acct-4',
+      creditCard: { creditLimit: 15000, annualFee: 95, annualFeeDate: '2027-03-01', isBusiness: false },
+    }))
+  })
+
+  it('disables Save for an invalid annual fee', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.clear(screen.getByLabelText('Annual fee'))
+    await user.type(screen.getByLabelText('Annual fee'), '-1')
+
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled()
+  })
+
+  it('sends only the new Opened date when it changes', async () => {
+    const user = userEvent.setup()
+    const card = accounts.find((item) => item.id === 'acct-4')!
+    const updateAccount = captureMutation<{ id: string }>('UpdateAccount', { updateAccount: { __typename: 'UpdateAccountPayload', account: card } })
+    render(<AccountDetailModal account={card} onClose={vi.fn()} />, { wrapper: InstitutionProvider })
+
+    await user.clear(screen.getByLabelText('Opened on'))
+    await user.type(screen.getByLabelText('Opened on'), '2022-03-01')
+    await user.click(screen.getByRole('button', { name: /save/i }))
+
+    await waitFor(() => expect(updateAccount.input).toEqual({ id: 'acct-4', openedAt: '2022-03-01' }))
+  })
+
   it('navigates to transactions page when view transactions button is clicked', async () => {
     const { onClose, user } = renderAccountDetails()
 

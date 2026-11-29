@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react'
-import clsx from 'clsx'
 import type { BudgetSection } from '../../types/graphql'
 import { formatCurrency } from '../../utils/currency'
+import { Caret } from '../common/Caret'
 import { ClickableRow } from '../common/ClickableRow'
 import { DataGridHeader } from '../common/DataGrid'
 import { Card } from '../common/FormControls'
@@ -38,7 +38,7 @@ export function BudgetSectionRow({
         onClick={() => setOpen((v) => !v)}
       >
         <span className="flex min-w-0 items-center gap-2">
-          <span aria-hidden className={clsx('text-[10px] leading-none text-text-muted transition-transform duration-150', open && 'rotate-90')}>▶</span>
+          <Caret open={open} />
           <span aria-hidden>{section.group.emoji}</span>
           <span className="truncate text-sm font-semibold text-text-1">{section.label}</span>
         </span>

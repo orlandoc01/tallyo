@@ -1,12 +1,17 @@
 import clsx from 'clsx'
 import { ChevronDown } from 'lucide-react'
-import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useId, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useDismiss } from '../../hooks/useDismiss'
 import { Button } from './Button'
 import { checkboxClass, radioClass, TextField } from './FormControls'
 
-function FilterChip({ label, summary, open, active, onClick }: {
-  label: string
+function FilterChip({ ariaLabel, autoFocus, fullWidth = false, label, leading, ref, summary, open, active, onClick }: {
+  ariaLabel?: string
+  autoFocus?: boolean
+  fullWidth?: boolean
+  ref?: Ref<HTMLButtonElement>
+  label: ReactNode
+  leading?: ReactNode
   summary?: ReactNode
   open: boolean
   active: boolean
@@ -16,13 +21,18 @@ function FilterChip({ label, summary, open, active, onClick }: {
     <button
       aria-expanded={open}
       aria-haspopup="true"
+      aria-label={ariaLabel}
+      autoFocus={autoFocus}
       className={clsx(
-        'inline-flex h-[30px] items-center gap-1.5 rounded-md border pl-3 pr-2.5 text-[13px] font-medium text-text-1 transition',
+        'h-[30px] items-center gap-1.5 rounded-md border pl-3 pr-2.5 text-[13px] font-medium text-text-1 transition',
+        fullWidth ? 'flex w-full justify-between' : 'inline-flex',
         active ? 'border-brand-600 bg-border-strong' : 'border-border-strong bg-raised hover:bg-border-strong',
       )}
       onClick={onClick}
+      ref={ref}
       type="button"
     >
+      {leading}
       {label}
       {summary ? <span className="text-accent">{summary}</span> : null}
       <ChevronDown aria-hidden className={clsx('h-2.5 w-2.5 text-text-muted transition-transform', open && 'rotate-180')} />
@@ -30,23 +40,38 @@ function FilterChip({ label, summary, open, active, onClick }: {
   )
 }
 
-export function FilterDropdown({ label, summary, active, width = 220, children }: {
-  label: string
+export function FilterDropdown({ align = 'left', ariaLabel, autoFocus, fullWidth = false, label, leading, summary, active, width = 220, children, open: controlledOpen, onOpenChange }: {
+  align?: 'left' | 'right'
+  ariaLabel?: string
+  autoFocus?: boolean
+  /** Stretch the trigger and the panel to the container, like a form select. */
+  fullWidth?: boolean
+  label: ReactNode
+  leading?: ReactNode
   summary?: ReactNode
   active: boolean
   width?: 200 | 220 | 240 | 300 | 320
   children: ReactNode | ((close: () => void) => ReactNode)
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [localOpen, setLocalOpen] = useState(false)
+  const open = controlledOpen ?? localOpen
+  const setOpen = onOpenChange ?? setLocalOpen
   const wrapperRef = useRef<HTMLDivElement>(null)
-  const close = useCallback(() => setOpen(false), [])
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const close = useCallback(() => {
+    // Closing from inside the panel would otherwise drop focus to the body.
+    if (wrapperRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true })
+    setOpen(false)
+  }, [setOpen])
   useDismiss(open, close, [wrapperRef])
 
   return (
     <div className="relative" ref={wrapperRef}>
-      <FilterChip active={active} label={label} onClick={() => setOpen((current) => !current)} open={open} summary={summary} />
+      <FilterChip active={active} ariaLabel={ariaLabel} autoFocus={autoFocus} fullWidth={fullWidth} label={label} leading={leading} onClick={() => setOpen(!open)} open={open} ref={triggerRef} summary={summary} />
       {open ? (
-        <div className="absolute left-0 top-9 z-30 rounded-lg border border-border-strong bg-raised p-2 shadow-dropdown" style={{ width }}>
+        <div className={clsx('absolute top-9 z-30 rounded-lg border border-border-strong bg-raised p-2 shadow-dropdown', fullWidth ? 'inset-x-0' : align === 'left' ? 'left-0' : 'right-0')} style={fullWidth ? undefined : { width }}>
           {typeof children === 'function' ? children(close) : children}
         </div>
       ) : null}
@@ -86,9 +111,10 @@ export function FilterGroupRow({ label, ...props }: FilterOptionRowProps) {
   return <FilterOptionRow {...props} label={<span className="text-[11px] font-medium uppercase tracking-[0.6px] text-text-muted">{label}</span>} />
 }
 
-export function FilterPresetRow({ hint, label, selected, onSelect }: {
+export function FilterPresetRow({ hint, label, leading, selected, onSelect }: {
   hint?: string
   label: string
+  leading?: ReactNode
   selected: boolean
   onSelect: () => void
 }) {
@@ -100,7 +126,7 @@ export function FilterPresetRow({ hint, label, selected, onSelect }: {
       role="radio"
       type="button"
     >
-      <span>{label}</span>
+      <span className="flex items-center gap-2">{leading}{label}</span>
       {hint ? <span className="text-xs text-text-muted">{hint}</span> : null}
     </button>
   )
