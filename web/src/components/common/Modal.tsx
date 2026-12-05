@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useModalLayer } from '../../hooks/useModalLayer'
 import { Button } from './Button'
 
-const MODAL_SIZE_CLASS = { sm: 'max-w-[420px]', md: 'max-w-[520px]', lg: 'max-w-lg' } as const
+const MODAL_SIZE_CLASS = { sm: 'max-w-[420px]', md: 'max-w-[520px]', lg: 'max-w-lg', xl: 'max-w-[600px]' } as const
 
 /**
  * Centered modal scaffold: the dimmed backdrop plus the white dialog panel.
@@ -27,7 +27,7 @@ export function Modal({
   label?: string
   /** id of an element that labels the dialog (alternative to `label`). */
   labelledBy?: string
-  size?: 'sm' | 'md' | 'lg'
+  size?: keyof typeof MODAL_SIZE_CLASS
   /** Top-align and let the overlay scroll, for forms taller than the viewport. */
   scrollable?: boolean
   /** Close when the backdrop is clicked or Escape is pressed. Disable for flows that shouldn't be dismissed by accident. */

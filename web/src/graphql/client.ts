@@ -56,6 +56,7 @@ export function createGraphqlClient(): Client {
           BudgetReportHistory: () => null,
           BudgetSection: () => null,
           BudgetLine: () => null,
+          RuleSplitLine: () => null,
           Configuration: () => null,
           Locale: () => null,
           GeneralConfiguration: () => null,

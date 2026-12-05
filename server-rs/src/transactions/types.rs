@@ -42,6 +42,7 @@ pub enum TransactionSource {
     Plaid,
     Simplefin,
     Manual,
+    Split,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -75,6 +76,7 @@ pub struct ImportRow {
     pub notes: String,
     pub is_recurring: bool,
     pub is_hidden: bool,
+    pub split_of: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -94,6 +96,7 @@ pub struct ImportResult {
 pub struct ExportTransaction {
     pub external_id: String,
     pub source: String,
+    pub split_of: String,
     pub owner_name: String,
     pub transaction: Transaction,
 }

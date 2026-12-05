@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Result, anyhow};
-use sqlx::{Executor, Sqlite, SqlitePool};
+use sqlx::{Executor, Sqlite, SqliteConnection, SqlitePool};
 
 use crate::{
     apierror::ApiError,
@@ -19,6 +19,18 @@ pub async fn categories(executor: impl Executor<'_, Database = Sqlite>) -> Resul
         .await
         .map(|rows| rows.into_iter().map(Into::into).collect())
         .map_err(Into::into)
+}
+
+pub(super) async fn ensure_categories_exist(
+    executor: &mut SqliteConnection,
+    category_ids: impl Iterator<Item = i64>,
+) -> Result<()> {
+    for category_id in category_ids.collect::<HashSet<_>>() {
+        category_by_id(&mut *executor, category_id)
+            .await?
+            .ok_or_else(|| ApiError::bad_input(format!("category {category_id} not found")))?;
+    }
+    Ok(())
 }
 
 pub async fn category_by_id(executor: impl Executor<'_, Database = Sqlite>, id: i64) -> Result<Option<Category>> {
@@ -219,6 +231,11 @@ pub async fn delete_category(pool: &SqlitePool, id: i64) -> Result<bool> {
                 ))
                 .into());
             }
+            queries::uncategorize_split_originals(
+                &mut **transaction,
+                queries::UncategorizeSplitOriginalsParams { category_id: id },
+            )
+            .await?;
             queries::delete_category(&mut **transaction, queries::DeleteCategoryParams { id })
                 .await
                 .map_err(Into::into)

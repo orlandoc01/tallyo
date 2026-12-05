@@ -1,3 +1,4 @@
+import { toCents } from '../utils/splits'
 import { buildDemoData } from './demo/data'
 
 const idsAreUnique = (ids: string[]) => new Set(ids).size === ids.length
@@ -39,6 +40,16 @@ describe('demo fixtures', () => {
           .reduce((sum, transaction) => sum + (line.category.kind === 'INCOME' ? Math.abs(transaction.amount) : transaction.amount), 0)
         expect(line.actual).toBeCloseTo(actual)
       }
+    }
+  })
+
+  it('keeps split originals out of the ledger and their parts adding up to the cent', () => {
+    expect(data.splitOriginals.length).toBeGreaterThan(0)
+    for (const original of data.splitOriginals) {
+      const parts = data.allTransactions.filter((transaction) => transaction.splitParent?.id === original.id)
+      expect(data.allTransactions.some((transaction) => transaction.id === original.id)).toBe(false)
+      expect(parts.length).toBeGreaterThanOrEqual(2)
+      expect(parts.reduce((sum, part) => sum + toCents(part.amount), 0)).toBe(toCents(original.amount))
     }
   })
 

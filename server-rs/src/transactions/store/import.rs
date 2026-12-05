@@ -7,13 +7,17 @@ use sqlx::SqlitePool;
 use crate::{
     database::{self, queries},
     ids::{GlobalId, GlobalIdType},
-    transactions::{ImportResult, ImportRow, ImportRowError},
+    transactions::{ImportResult, ImportRow, ImportRowError, TransactionSource},
 };
 
 use super::{
     auto_categorize::{AutoCategoryResult, auto_categorization_result},
     categories::UNCATEGORIZED_CATEGORY_ID,
+    splits::{OriginalUpdate, follow_original},
 };
+
+pub(super) const SPLIT_PART_NOT_FOUND: &str = "split_of does not name a split part in this instance";
+pub(super) const SPLIT_PART_AMOUNT_CHANGED: &str = "a split part's amount cannot change by import; edit the split";
 
 pub async fn import_transactions(pool: &SqlitePool, rows: &[ImportRow]) -> Result<ImportResult> {
     let (accounts, categories) = tokio::try_join!(resolve_accounts(pool, rows), category_ids_by_name(pool))?;
@@ -26,16 +30,23 @@ pub async fn import_transactions(pool: &SqlitePool, rows: &[ImportRow]) -> Resul
             };
             for (index, row) in rows.iter().enumerate() {
                 let row_num = if row.row_num == 0 { index + 1 } else { row.row_num };
-                let Some(account_id) = accounts.get(&row.account_id) else {
-                    result.skipped += 1;
-                    result.errors.push(ImportRowError {
-                        row: row_num,
-                        message: format!("account_id {:?} not found", row.account_id),
-                    });
-                    continue;
+                let rejection = match accounts.get(&row.account_id) {
+                    None => Some(format!("account_id {:?} not found", row.account_id)),
+                    Some(_) if is_split_part(row) => import_split_part(transaction, row, &categories)
+                        .await?
+                        .map(ToOwned::to_owned),
+                    Some(account_id) => {
+                        upsert_import_row(transaction, row, *account_id, &categories).await?;
+                        None
+                    }
                 };
-                upsert_import_row(transaction, row, *account_id, &categories).await?;
-                result.processed += 1;
+                match rejection {
+                    Some(message) => {
+                        result.skipped += 1;
+                        result.errors.push(ImportRowError { row: row_num, message });
+                    }
+                    None => result.processed += 1,
+                }
             }
             Ok(result)
         })
@@ -114,6 +125,7 @@ async fn upsert_import_row(
         tag_ids,
         should_hide,
         should_be_recurring,
+        split_rule_id,
         ..
     } = resolve_import_categorization(executor, row, account_id, categories).await?;
     // Rule renames apply to synced transactions, not imported CSV rows.
@@ -143,7 +155,7 @@ async fn upsert_import_row(
     let transaction_id = match queries::insert_transaction_opt(&mut *executor, insert).await? {
         Some(row) => row.id,
         None => {
-            queries::update_transaction_by_source_external_id(
+            let updated = queries::update_transaction_by_source_external_id(
                 &mut *executor,
                 queries::UpdateTransactionBySourceExternalIdParams {
                     account_id,
@@ -161,10 +173,33 @@ async fn upsert_import_row(
                     external_id: &external_id,
                 },
             )
-            .await?
-            .id
+            .await?;
+            if updated.is_split {
+                follow_original(
+                    &mut *executor,
+                    OriginalUpdate {
+                        id: updated.id,
+                        account_id,
+                        amount: row.amount,
+                        datetime: row.datetime.into(),
+                        posted_datetime: row.posted_datetime.into(),
+                        original_name,
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            updated.id
         }
     };
+    queries::set_awaiting_split(
+        &mut *executor,
+        queries::SetAwaitingSplitParams {
+            awaiting_split: split_rule_id.is_some(),
+            id: transaction_id,
+        },
+    )
+    .await?;
     if !tag_ids.is_empty() {
         queries::add_transaction_tags_by_transaction_ids(
             &mut *executor,
@@ -176,6 +211,53 @@ async fn upsert_import_row(
         .await?;
     }
     Ok(())
+}
+
+fn is_split_part(row: &ImportRow) -> bool {
+    !row.split_of.is_empty() || row.source.trim().parse() == Ok(TransactionSource::Split)
+}
+
+async fn import_split_part(
+    executor: &mut sqlx::SqliteConnection,
+    row: &ImportRow,
+    categories: &HashMap<String, i64>,
+) -> Result<Option<&'static str>> {
+    let Some(part) = queries::split_part_for_import_opt(
+        &mut *executor,
+        queries::SplitPartForImportParams {
+            external_id: row.external_id.trim(),
+            split_of: &row.split_of,
+        },
+    )
+    .await?
+    else {
+        return Ok(Some(SPLIT_PART_NOT_FOUND));
+    };
+    if part.amount_cents != row.amount {
+        return Ok(Some(SPLIT_PART_AMOUNT_CHANGED));
+    }
+    let category_id = categories
+        .get(&row.category.to_ascii_lowercase())
+        .copied()
+        .filter(|id| *id != UNCATEGORIZED_CATEGORY_ID && *id != part.category_id);
+    queries::update_transaction_fields_by_ids(
+        executor,
+        queries::UpdateTransactionFieldsByIDsParams {
+            set_merchant_name: true,
+            merchant_name: non_empty(&row.merchant_name),
+            set_notes: true,
+            notes: non_empty(&row.notes),
+            set_recurring: true,
+            is_recurring: row.is_recurring,
+            set_hidden: true,
+            is_hidden: row.is_hidden,
+            set_category: category_id.is_some(),
+            category_id: category_id.unwrap_or_default(),
+            ids: &[part.id],
+        },
+    )
+    .await?;
+    Ok(None)
 }
 
 async fn resolve_import_categorization(
@@ -262,6 +344,7 @@ mod tests {
                 amount_max: None,
                 priority: None,
                 apply_retroactively: None,
+                split: None,
             },
         )
         .await?;
@@ -282,6 +365,7 @@ mod tests {
                 notes: String::new(),
                 is_recurring: false,
                 is_hidden: false,
+                split_of: String::new(),
             }],
         )
         .await?;
@@ -331,6 +415,7 @@ mod tests {
             notes: String::new(),
             is_recurring: false,
             is_hidden: false,
+            split_of: String::new(),
         };
         assert_eq!(
             import_transactions(&pool, std::slice::from_ref(&row)).await?.processed,

@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { recurringCharges } from '../../mocks/fixtures'
+import { withSplitParts } from '../../mocks/splitLedger'
 import { mockQuery } from '../../test/msw'
 import { LocationDisplay, renderWithProviders } from '../../test/renderWithProviders'
 import { RecurringPage } from '../../pages/RecurringPage'
@@ -26,6 +27,18 @@ describe('RecurringDetailSheet', () => {
     expect(onViewTransactions).toHaveBeenCalledWith(recurringCharges[1])
     await user.click(within(sheet).getByRole('button', { name: 'Done' }))
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('adds the Split row only when the latest payment is split', () => {
+    const charge = recurringCharges[1]
+    const { unmount } = renderWithProviders(<RecurringDetailSheet charge={{ ...charge, transactions: charge.transactions.map(withSplitParts) }} onClose={vi.fn()} onViewTransactions={vi.fn()} />)
+    expect(screen.getByText('Into 3 parts. Recurring tracks the full payment.')).toBeInTheDocument()
+    expect(screen.getByText('Split')).toBeInTheDocument()
+    unmount()
+
+    const [unsplitPayment, splitPayment] = charge.transactions.map(withSplitParts)
+    renderWithProviders(<RecurringDetailSheet charge={{ ...charge, transactions: [{ ...unsplitPayment, datetime: '2026-08-01T12:00:00Z' }, splitPayment] }} onClose={vi.fn()} onViewTransactions={vi.fn()} />)
+    expect(screen.queryByText('Split')).not.toBeInTheDocument()
   })
 
   it('opens from a recurring row on mobile and links to the merchant transactions', async () => {

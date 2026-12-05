@@ -11,9 +11,11 @@ mod recurring;
 pub mod recurring_write;
 mod report_periods;
 mod reports;
+pub(crate) mod rule_split;
 mod rule_values;
 mod rules;
 pub(crate) mod simplefin_sync;
+pub(crate) mod splits;
 pub(crate) mod sync;
 mod tags;
 mod transaction_targets;
@@ -25,7 +27,11 @@ pub use categories::*;
 pub use import::*;
 pub use recurring::*;
 pub use reports::*;
+pub use rule_split::rule_splits_by_rule_ids;
 pub use rules::*;
+pub use splits::{
+    split_parent_ids, split_parents_by_part_ids, split_parts_by_original_ids, split_transaction, unsplit_transaction,
+};
 pub use tags::*;
 pub use transactions::*;
 

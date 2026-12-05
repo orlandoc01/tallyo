@@ -33,16 +33,17 @@ use crate::{
         ReorderCategoriesInput, ReorderCategoriesPayload, ReprocessUncategorizedTransactionsPayload,
         ResolveBalanceReviewInput, ResolveBalanceReviewPayload, RuleList, RulesInput, SetBudgetInput, SetBudgetPayload,
         SetTaxProfileInput, SetTaxProfilePayload, SimpleFinAccessToken, SimpleFinAccessTokenList,
-        SpendingByCategoryReport, SpendingFilter, TagList, TaxEstimate, TaxEstimateInput, TaxProfileList,
-        TaxProfilesInput, TaxRates, TaxRatesInput, Transaction, TransactionConnection, TransactionsFilter,
-        TransactionsInput, TransactionsStagedForCategorization, TransactionsSummary, UpdateAccountInput,
-        UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload, UpdateCategoryGroupInput,
-        UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload, UpdateConfigurationInput,
-        UpdateConfigurationPayload, UpdateConnectionInput, UpdateConnectionPayload, UpdatePlaidCredentialInput,
-        UpdatePlaidCredentialPayload, UpdateRealEstateInput, UpdateRealEstatePayload, UpdateRuleInput,
-        UpdateRulePayload, UpdateTagInput, UpdateTagPayload, UpdateTaxDividendInput, UpdateTaxDividendPayload,
-        UpdateTaxItemInput, UpdateTaxItemPayload, UpdateTaxPayStubInput, UpdateTaxPayStubPayload,
-        UpdateTransactionInput, UpdateTransactionPayload, UpdateUserInput, UpdateUserPayload, UserList,
+        SpendingByCategoryReport, SpendingFilter, SplitTransactionInput, SplitTransactionPayload, TagList, TaxEstimate,
+        TaxEstimateInput, TaxProfileList, TaxProfilesInput, TaxRates, TaxRatesInput, Transaction,
+        TransactionConnection, TransactionsFilter, TransactionsInput, TransactionsStagedForCategorization,
+        TransactionsSummary, UpdateAccountInput, UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload,
+        UpdateCategoryGroupInput, UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload,
+        UpdateConfigurationInput, UpdateConfigurationPayload, UpdateConnectionInput, UpdateConnectionPayload,
+        UpdatePlaidCredentialInput, UpdatePlaidCredentialPayload, UpdateRealEstateInput, UpdateRealEstatePayload,
+        UpdateRuleInput, UpdateRulePayload, UpdateTagInput, UpdateTagPayload, UpdateTaxDividendInput,
+        UpdateTaxDividendPayload, UpdateTaxItemInput, UpdateTaxItemPayload, UpdateTaxPayStubInput,
+        UpdateTaxPayStubPayload, UpdateTransactionInput, UpdateTransactionPayload, UpdateUserInput, UpdateUserPayload,
+        UserList,
     },
 };
 
@@ -159,6 +160,8 @@ delegate!(MutationResolvers for Mutation {
     create_transaction(input: CreateTransactionInput) -> CreateTransactionPayload => |resolver| resolver.create_transaction(input);
     update_transaction(input: UpdateTransactionInput) -> UpdateTransactionPayload => |resolver| resolver.update_transaction(input);
     delete_transaction(id: ID) -> DeleteTransactionPayload => |resolver| resolver.delete_transaction(&id);
+    split_transaction(input: SplitTransactionInput) -> SplitTransactionPayload => |resolver| resolver.split_transaction(input);
+    unsplit_transaction(id: ID) -> UpdateTransactionPayload => |resolver| resolver.unsplit_transaction(&id);
     bulk_update_transactions(input: BulkUpdateTransactionsInput) -> BulkUpdateTransactionsPayload => |resolver| resolver.bulk_update_transactions(input);
     bulk_delete_transactions(input: BulkDeleteTransactionsInput) -> BulkDeleteTransactionsPayload => |resolver| resolver.bulk_delete_transactions(input);
     reprocess_uncategorized_transactions() -> ReprocessUncategorizedTransactionsPayload => |resolver| resolver.reprocess_uncategorized_transactions();

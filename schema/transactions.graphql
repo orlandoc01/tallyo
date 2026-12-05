@@ -96,6 +96,12 @@ type Transaction implements Node {
   createdAt: DateTime!
   updatedAt: DateTime!
   tags: [Tag!]!
+  """The original this part belongs to. Null unless this is a part of a split."""
+  splitParent: Transaction
+  """This original's parts. Empty unless this transaction is split."""
+  splitParts: [Transaction!]!
+  """True on the part the server adds when the bank changes a split original's amount."""
+  isSplitRemainder: Boolean!
 }
 
 type TransactionConnection {
@@ -234,7 +240,24 @@ type Rule implements Node {
   amountMin: Money
   amountMax: Money
   priority: Int!
+  """The split template. Null unless the rule splits."""
+  split: [RuleSplitLine!]
   createdAt: DateTime!
+}
+
+enum RuleSplitAllocation { FIXED PERCENT REMAINDER }
+
+type RuleSplitLine {
+  allocation: RuleSplitAllocation!
+  """Set on a FIXED line only."""
+  amount: Money
+  """Percent of the original's amount, 0–100. PERCENT lines only."""
+  percent: Float
+  category: Category!
+  merchantName: String
+  notes: String
+  tags: [Tag!]!
+  isHidden: Boolean!
 }
 
 type RuleList { items: [Rule!]! }
@@ -393,6 +416,19 @@ input ReorderCategoriesInput {
 }
 type ReorderCategoriesPayload { group: CategoryGroup! }
 
+input RuleSplitLineInput {
+  allocation: RuleSplitAllocation!
+  """Send on a FIXED line only."""
+  amount: Money
+  """Percent of the original's amount, 0–100. PERCENT lines only."""
+  percent: Float
+  categoryId: ID!
+  merchantName: String
+  notes: String
+  tagIds: [ID!]
+  isHidden: Boolean
+}
+
 input CreateRuleInput {
   merchantPattern: String
   originalPattern: String
@@ -402,6 +438,7 @@ input CreateRuleInput {
   amountMax: Money
   priority: Int
   applyRetroactively: Boolean
+  split: [RuleSplitLineInput!]
 }
 type CreateRulePayload {
   rule: Rule!
@@ -418,6 +455,7 @@ input UpdateRuleInput {
   amountMax: Money
   priority: Int
   applyRetroactively: Boolean
+  split: [RuleSplitLineInput!]
 }
 type UpdateRulePayload {
   rule: Rule!
@@ -455,6 +493,26 @@ input UpdateTransactionInput {
 type UpdateTransactionPayload { transaction: Transaction! }
 
 type DeleteTransactionPayload { success: Boolean! }
+
+input SplitPartInput {
+  """Send to keep an existing part. Leave out to create one."""
+  id: ID
+  amount: Money!
+  categoryId: ID!
+  merchantName: String
+  notes: String
+  tagIds: [ID!]
+  isHidden: Boolean
+}
+
+input SplitTransactionInput {
+  """The original's id, never a part's."""
+  id: ID!
+  """The full list of parts. An existing part left out is removed."""
+  parts: [SplitPartInput!]!
+}
+
+type SplitTransactionPayload { transaction: Transaction! }
 
 input BulkUpdateTransactionsInput {
   "Exactly one of transactionIds or filter must be supplied."
@@ -521,6 +579,13 @@ extend type Mutation {
   updateTransaction(input: UpdateTransactionInput!): UpdateTransactionPayload!
     @requiresScope(scope: "write:transactions")
   deleteTransaction(id: ID!): DeleteTransactionPayload!
+    @requiresScope(scope: "write:transactions")
+
+  """Split a transaction into parts, or replace the parts of an existing split."""
+  splitTransaction(input: SplitTransactionInput!): SplitTransactionPayload!
+    @requiresScope(scope: "write:transactions")
+  """Remove every part of a split and restore the original, unreviewed."""
+  unsplitTransaction(id: ID!): UpdateTransactionPayload!
     @requiresScope(scope: "write:transactions")
 
   """Batch-update transaction metadata for selected transactions."""

@@ -5,13 +5,15 @@ use crate::{
     database::queries,
     ids::GlobalIdType,
     money::Cents,
-    schema::{CreateRuleInput, TransactionUpdates, UpdateRuleInput},
+    schema::{CreateRuleInput, RuleSplitLineInput, TransactionUpdates, UpdateRuleInput},
 };
 
-use super::query::{local_id, local_ids};
+use super::{
+    query::{local_id, local_ids},
+    rule_split::{RULE_SPLIT_RETROACTIVE, RULE_SPLIT_WITH_CATEGORY, TemplateLine, template_from_input},
+};
 
-const RULE_ACTION_REQUIRED: &str =
-    "changes.categoryId, changes.merchantName, changes.tagIds, changes.isHidden, or changes.isRecurring is required";
+pub(super) const RULE_ACTION_REQUIRED: &str = "changes.categoryId, split, changes.merchantName, changes.tagIds, changes.isHidden, or changes.isRecurring is required";
 const RULE_PATTERN_REQUIRED: &str = "merchantPattern or originalPattern is required";
 
 pub(super) struct RuleChanges {
@@ -56,6 +58,7 @@ pub(super) struct RuleValues {
     pub(super) priority: i64,
     apply_retroactively: bool,
     pub(super) changes: RuleChanges,
+    pub(super) split: Vec<TemplateLine>,
 }
 
 impl RuleValues {
@@ -70,6 +73,7 @@ impl RuleValues {
             priority: input.priority,
             apply_retroactively: input.apply_retroactively,
             updates: input.changes,
+            split: input.split,
         })
     }
 
@@ -84,12 +88,26 @@ impl RuleValues {
             priority: input.priority,
             apply_retroactively: input.apply_retroactively,
             updates: input.changes,
+            split: input.split,
         })
     }
 
     fn from_raw(raw: RuleRaw) -> Result<Self> {
         let changes = RuleChanges::from_updates(&raw.updates)?;
-        anyhow::ensure!(changes.has_action(), ApiError::bad_input(RULE_ACTION_REQUIRED));
+        let split = template_from_input(raw.split.as_deref())?;
+        let apply_retroactively = raw.apply_retroactively.unwrap_or(false);
+        anyhow::ensure!(
+            split.is_empty() || changes.category_id.is_none(),
+            ApiError::bad_input(RULE_SPLIT_WITH_CATEGORY)
+        );
+        anyhow::ensure!(
+            split.is_empty() || !apply_retroactively,
+            ApiError::bad_input(RULE_SPLIT_RETROACTIVE)
+        );
+        anyhow::ensure!(
+            changes.has_action() || !split.is_empty(),
+            ApiError::bad_input(RULE_ACTION_REQUIRED)
+        );
         let merchant_pattern = trimmed(raw.merchant_pattern.as_deref()).unwrap_or_default();
         let original_pattern = trimmed(raw.original_pattern.as_deref()).unwrap_or_default();
         anyhow::ensure!(
@@ -104,8 +122,9 @@ impl RuleValues {
             amount_max: raw.amount_max,
             account_ids: local_ids(raw.account_ids.as_deref(), GlobalIdType::Account)?,
             priority: i64::from(raw.priority.unwrap_or_default()),
-            apply_retroactively: raw.apply_retroactively.unwrap_or(false),
+            apply_retroactively,
             changes,
+            split,
         })
     }
 }
@@ -120,6 +139,7 @@ struct RuleRaw {
     priority: Option<i32>,
     apply_retroactively: Option<bool>,
     updates: TransactionUpdates,
+    split: Option<Vec<RuleSplitLineInput>>,
 }
 
 pub(super) async fn apply_retroactively(executor: &mut sqlx::SqliteConnection, values: &RuleValues) -> Result<i64> {

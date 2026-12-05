@@ -407,6 +407,7 @@ impl PlaidClient {
             "country_codes": ["US"],
             "user": {"client_user_id": owner},
             "access_token": access_token,
+            "update": {"account_selection_enabled": true},
         });
         if !additional_products.is_empty() {
             body["additional_consented_products"] = json!(additional_products);
@@ -631,7 +632,7 @@ mod tests {
         mount(&server, "/investments/transactions/get", json!({"access_token":"access","start_date":"2026-01-01","end_date":"2026-01-31","options":{"account_ids":["account"],"count":500,"offset":0,"async_update":false},"client_id":"client","secret":"secret"}), r#"{"investment_transactions":[]}"#).await;
         mount(&server, "/transactions/sync", json!({"access_token":"access","cursor":"cursor","count":500,"options":{"include_original_description":true,"include_personal_finance_category":false,"include_logo_and_counterparty_beta":false,"days_requested":90},"client_id":"client","secret":"secret"}), r#"{"added":[],"next_cursor":"next"}"#).await;
         mount(&server, "/link/token/create", json!({"client_name":"Tallyo","language":"en","country_codes":["US"],"user":{"client_user_id":"owner"},"products":["transactions"],"additional_consented_products":["investments","liabilities"],"client_id":"client","secret":"secret"}), r#"{"link_token":"link","expiration":"2026-01-01T00:00:00Z"}"#).await;
-        mount(&server, "/link/token/create", json!({"client_name":"Tallyo","language":"en","country_codes":["US"],"user":{"client_user_id":"owner"},"access_token":"access","additional_consented_products":["liabilities"],"client_id":"client","secret":"secret"}), r#"{"link_token":"update","expiration":"2026-01-01T00:00:00Z"}"#).await;
+        mount(&server, "/link/token/create", json!({"client_name":"Tallyo","language":"en","country_codes":["US"],"user":{"client_user_id":"owner"},"access_token":"access","update":{"account_selection_enabled":true},"additional_consented_products":["liabilities"],"client_id":"client","secret":"secret"}), r#"{"link_token":"update","expiration":"2026-01-01T00:00:00Z"}"#).await;
         mount(
             &server,
             "/item/public_token/exchange",

@@ -8,7 +8,7 @@ use crate::{
     schema::TransactionsInput,
 };
 
-const GO_TOOL_NAMES: [&str; 43] = [
+const GO_TOOL_NAMES: [&str; 45] = [
     "list_transactions",
     "get_transaction",
     "spending_by_category",
@@ -37,6 +37,8 @@ const GO_TOOL_NAMES: [&str; 43] = [
     "delete_transaction",
     "bulk_delete_transactions",
     "create_transaction",
+    "split_transaction",
+    "unsplit_transaction",
     "update_account",
     "create_manual_account",
     "set_budget",
@@ -73,6 +75,7 @@ fn registered_tools_marshal_input_schema() -> Result<()> {
             "delete_rule",
             "delete_transaction",
             "bulk_delete_transactions",
+            "unsplit_transaction",
             "delete_snapshot_holdings",
             "copy_snapshot",
             "delete_snapshot",

@@ -28,32 +28,15 @@ import {
   persistAccountSnapshot,
 } from './fixtures'
 import { api } from './graphqlLink'
+import { createStubRule, deleteStubRule, updateStubRule } from './ruleStub'
+import { findTransaction, isLedgerPart, isSplitOriginal, splitTransaction, unsplitTransaction, updateLedgerPart, withSplitParts } from './splitLedger'
 import { taxHandlers } from './taxHandlers'
 import { stubClassifierBreakdown, stubNetWorthAssetsUSD, stubNetWorthHistory } from './netWorthFixtures'
 import { cashFlowPeriodsForFilter, spendingReportForFilter, type ReportFilter } from './reportFixtures'
-import type { Account, AccountSnapshot, AccountSnapshotInput, AccountSnapshotsInput, AddUserInput, AnalysisInput, Asset, AssetsInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput, CashFlowPeriod, ChangeAccountSnapshotInput, CopyBudgetsInput, CreateAssetInput, CreateCategoryGroupInput, CreateCategoryInput, CreateManualAccountInput, CreateOwnerInput, CreatePlaidCredentialInput, CreateRuleInput, CreateSimpleFinAccessTokenInput, CreateTagInput, CreateTransactionInput, LinkEVMWalletInput, LinkRealEstateInput, MergeAssetInput, ReorderCategoriesInput, RulesInput, SetBudgetInput, SpendingByCategoryReport, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateCategoryGroupInput, UpdateCategoryInput, UpdateConnectionInput, UpdatePlaidCredentialInput, UpdateRuleInput, UpdateTagInput, UpdateTransactionInput, UpdateUserInput, User, UpdateConfigurationInput } from '../types/graphql'
+import type { Account, AccountSnapshot, AccountSnapshotInput, AccountSnapshotsInput, AddUserInput, AnalysisInput, Asset, AssetsInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput, CashFlowPeriod, ChangeAccountSnapshotInput, CopyBudgetsInput, CreateAssetInput, CreateCategoryGroupInput, CreateCategoryInput, CreateManualAccountInput, CreateOwnerInput, CreatePlaidCredentialInput, CreateRuleInput, CreateSimpleFinAccessTokenInput, CreateTagInput, CreateTransactionInput, LinkEVMWalletInput, LinkRealEstateInput, MergeAssetInput, ReorderCategoriesInput, RulesInput, SetBudgetInput, SpendingByCategoryReport, SplitTransactionInput, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateCategoryGroupInput, UpdateCategoryInput, UpdateConnectionInput, UpdatePlaidCredentialInput, UpdateRuleInput, UpdateTagInput, UpdateTransactionInput, UpdateUserInput, User, UpdateConfigurationInput } from '../types/graphql'
 
 const base = import.meta.env.BASE_URL
 
-// Rule payload shared by the CreateRule and UpdateRule mutation handlers.
-function ruleFromInput(input: CreateRuleInput | UpdateRuleInput, rule: { id: string; priority: number; createdAt: string }) {
-  return {
-    __typename: 'Rule',
-    id: rule.id,
-    merchantPattern: input.merchantPattern ?? null,
-    originalPattern: input.originalPattern ?? null,
-    merchantName: input.changes.merchantName ?? null,
-    category: input.changes.categoryId ? categories.find((item) => item.id === input.changes.categoryId) ?? null : null,
-    tags: input.changes.tagIds ? tags.filter((tag) => input.changes.tagIds?.includes(tag.id)) : [],
-    shouldHide: input.changes.isHidden ?? null,
-    shouldBeRecurring: input.changes.isRecurring ?? null,
-    accounts: accounts.filter((account) => input.accountIds?.includes(account.id)),
-    amountMin: input.amountMin ?? null,
-    amountMax: input.amountMax ?? null,
-    priority: rule.priority,
-    createdAt: rule.createdAt,
-  }
-}
 const disableAuthForStubApi = import.meta.env.VITE_STUB_API === 'true'
 const createdAssets: Asset[] = []
 const users: Array<Pick<User, '__typename' | 'id' | 'email' | 'role' | 'createdAt'>> = [
@@ -133,10 +116,11 @@ export function accountSnapshotsConnection(input: AccountSnapshotsInput) {
   }
 }
 
-function withTransactionTags<T extends { tags?: unknown[]; logoUrl?: string | null; account?: { lastSyncedAt?: string | null } }>(transaction: T) {
+function withTransactionTags<T extends { tags?: unknown[]; logoUrl?: string | null; splitParent?: unknown; account?: { lastSyncedAt?: string | null } }>(transaction: T) {
   return {
     ...transaction,
     logoUrl: transaction.logoUrl ?? null,
+    splitParent: transaction.splitParent ?? null,
     tags: transaction.tags ?? [],
     account: transaction.account ? {
       ...transaction.account,
@@ -206,6 +190,17 @@ function transactionPage(items: ReturnType<typeof transactionsForInput>, input?:
       endCursor: end > start ? transactionCursor(end - 1) : null,
     },
     start,
+  }
+}
+
+export function transactionsConnection(input?: TransactionsInput) {
+  const filteredTransactions = transactionsForInput(input)
+  const page = transactionPage(filteredTransactions, input)
+  return {
+    __typename: 'TransactionConnection',
+    edges: page.items.map((node, index) => ({ __typename: 'TransactionEdge', node: withTransactionTags(node), cursor: transactionCursor(page.start + index) })),
+    pageInfo: page.pageInfo,
+    totalCount: filteredTransactions.length,
   }
 }
 
@@ -391,27 +386,7 @@ export const handlers = [
   api.query('PlaidItems', () => HttpResponse.json({ data: { plaidItems: { __typename: 'PlaidItemList', items: plaidItems } } })),
   api.query('SimpleFinAccessTokens', () => HttpResponse.json({ data: { simpleFinAccessTokens: { __typename: 'SimpleFinAccessTokenList', items: simpleFinAccessTokens } } })),
   api.query('Connections', () => HttpResponse.json({ data: { connections: { __typename: 'ConnectionList', items: connections } } })),
-  api.query('Transactions', ({ variables }) => {
-    const input = variables.input as TransactionsInput | undefined
-    const filteredTransactions = transactionsForInput(input)
-
-    return HttpResponse.json({
-      data: {
-        transactions: {
-          __typename: 'TransactionConnection',
-          edges: filteredTransactions.map((node, index) => ({ __typename: 'TransactionEdge', node: withTransactionTags(node), cursor: `cursor-${index}` })),
-          pageInfo: {
-            __typename: 'PageInfo',
-            hasNextPage: false,
-            hasPreviousPage: false,
-            startCursor: filteredTransactions.length ? 'cursor-0' : null,
-            endCursor: filteredTransactions.length ? `cursor-${filteredTransactions.length - 1}` : null,
-          },
-          totalCount: filteredTransactions.length,
-        },
-      },
-    })
-  }),
+  api.query('Transactions', ({ variables }) => HttpResponse.json({ data: { transactions: transactionsConnection(variables.input as TransactionsInput | undefined) } })),
   api.query('TransactionsStagedForCategorization', () => HttpResponse.json({
     data: { transactionsStagedForCategorization: { __typename: 'TransactionsStagedForCategorization', count: 0 } },
   })),
@@ -426,7 +401,7 @@ export const handlers = [
           __typename: 'TransactionConnection',
           edges: page.items.map((node, index) => ({
             __typename: 'TransactionEdge',
-            node: { __typename: 'Transaction', id: node.id },
+            node: { __typename: 'Transaction', id: node.id, splitParent: node.splitParent ? { __typename: 'Transaction', id: node.splitParent.id } : null },
             cursor: transactionCursor(page.start + index),
           })),
           pageInfo: page.pageInfo,
@@ -459,7 +434,7 @@ export const handlers = [
       },
     }),
   ),
-  api.query('RecurringCharges', () => HttpResponse.json({ data: { recurringCharges: { __typename: 'RecurringChargeList', items: recurringCharges.map((charge) => ({ ...charge, transactions: charge.transactions.map(withTransactionTags) })) } } })),
+  api.query('RecurringCharges', () => HttpResponse.json({ data: { recurringCharges: { __typename: 'RecurringChargeList', items: recurringCharges.map((charge) => ({ ...charge, transactions: charge.transactions.map((transaction) => withTransactionTags(withSplitParts(transaction))) })) } } })),
   api.query('Rules', ({ variables }) => {
     const input = variables.input as RulesInput | null | undefined
     const merchantPattern = input?.merchantPattern?.trim().toLowerCase() ?? ''
@@ -520,9 +495,26 @@ export const handlers = [
       },
     })
   }),
+  api.query('TransactionSplit', ({ variables }) => {
+    const transaction = findTransaction(variables.id as string)
+    return HttpResponse.json({ data: { transaction: transaction ? { ...withTransactionTags(transaction), splitParts: transaction.splitParts.map(withTransactionTags) } : null } })
+  }),
+  api.mutation('SplitTransaction', ({ variables }) => {
+    const result = splitTransaction(variables.input as SplitTransactionInput)
+    if ('error' in result) return HttpResponse.json({ errors: [{ message: result.error }] })
+    return HttpResponse.json({ data: { splitTransaction: { __typename: 'SplitTransactionPayload', transaction: { ...withTransactionTags(result.transaction), splitParts: result.transaction.splitParts.map(withTransactionTags) } } } })
+  }),
+  api.mutation('UnsplitTransaction', ({ variables }) => {
+    const result = unsplitTransaction(variables.id as string)
+    if ('error' in result) return HttpResponse.json({ errors: [{ message: result.error }] })
+    return HttpResponse.json({ data: { unsplitTransaction: { __typename: 'UpdateTransactionPayload', transaction: withTransactionTags(result.transaction) } } })
+  }),
   api.mutation('UpdateTransaction', ({ variables }) => {
     const input = variables.input as UpdateTransactionInput
-    const transaction = transactions.find((item) => item.id === input.id) ?? transactions[0]
+    if (isSplitOriginal(input.id)) return HttpResponse.json({ errors: [{ message: 'a split transaction cannot be updated' }] })
+    const part = updateLedgerPart(input)
+    if (part) return HttpResponse.json({ data: { updateTransaction: { __typename: 'UpdateTransactionPayload', transaction: withTransactionTags(part) } } })
+    const transaction = findTransaction(input.id) ?? transactions[0]
     let category = transaction.category
     if (input.updates.categoryId !== undefined) {
       category = categories.find((item) => item.id === input.updates.categoryId) ?? transaction.category
@@ -572,30 +564,24 @@ export const handlers = [
       },
     })
   }),
-  api.mutation('DeleteTransaction', () => HttpResponse.json({ data: { deleteTransaction: { __typename: 'DeleteTransactionPayload', success: true } } })),
+  api.mutation('DeleteTransaction', ({ variables }) => {
+    if (isLedgerPart(variables.id as string)) return HttpResponse.json({ errors: [{ message: 'a part of a split cannot be deleted on its own' }] })
+    return HttpResponse.json({ data: { deleteTransaction: { __typename: 'DeleteTransactionPayload', success: true } } })
+  }),
   api.mutation('CreateRule', ({ variables }) => {
-    const input = variables.input as CreateRuleInput
-    return HttpResponse.json({
-      data: {
-        createRule: {
-          __typename: 'CreateRulePayload',
-          rule: ruleFromInput(input, { id: '8', priority: 10, createdAt: '2026-05-21T00:00:00Z' }),
-        },
-      },
-    })
+    const result = createStubRule(variables.input as CreateRuleInput)
+    if ('error' in result) return HttpResponse.json({ errors: [{ message: result.error }] })
+    return HttpResponse.json({ data: { createRule: { __typename: 'CreateRulePayload', rule: result.rule } } })
   }),
   api.mutation('UpdateRule', ({ variables }) => {
-    const input = variables.input as UpdateRuleInput
-    return HttpResponse.json({
-      data: {
-        updateRule: {
-          __typename: 'UpdateRulePayload',
-          rule: ruleFromInput(input, { id: input.id, priority: input.priority ?? 0, createdAt: '2026-05-01T00:00:00Z' }),
-        },
-      },
-    })
+    const result = updateStubRule(variables.input as UpdateRuleInput)
+    if ('error' in result) return HttpResponse.json({ errors: [{ message: result.error }] })
+    return HttpResponse.json({ data: { updateRule: { __typename: 'UpdateRulePayload', rule: result.rule } } })
   }),
-  api.mutation('DeleteRule', () => HttpResponse.json({ data: { deleteRule: { __typename: 'DeleteRulePayload', success: true } } })),
+  api.mutation('DeleteRule', ({ variables }) => {
+    deleteStubRule(variables.id as string)
+    return HttpResponse.json({ data: { deleteRule: { __typename: 'DeleteRulePayload', success: true } } })
+  }),
   api.mutation('CreateLinkToken', () => HttpResponse.json({ data: { createLinkToken: { __typename: 'CreateLinkTokenPayload', linkToken: 'link-sandbox-token', expiration: '2026-05-21T12:00:00Z' } } })),
   api.mutation('CreateUpdateLinkToken', () => HttpResponse.json({ data: { createUpdateLinkToken: { __typename: 'CreateLinkTokenPayload', linkToken: 'link-update-token', expiration: '2026-05-21T12:00:00Z' } } })),
   api.mutation('ExchangePublicToken', () => HttpResponse.json({ data: { exchangePublicToken: { __typename: 'ExchangePublicTokenPayload', item: plaidItems[0], accounts: accounts.filter((account) => account.connection?.id === 'conn-1') } } })),
@@ -833,7 +819,7 @@ export const handlers = [
   api.mutation('BulkDeleteTransactions', ({ variables }) => {
     // Older tests still send `ids`; production uses the generated `transactionIds` field.
     const input = variables.input as BulkDeleteTransactionsInput & { ids?: string[] }
-    return HttpResponse.json({ data: { bulkDeleteTransactions: { __typename: 'BulkDeleteTransactionsPayload', deletedCount: (input.ids ?? input.transactionIds ?? []).length } } })
+    return HttpResponse.json({ data: { bulkDeleteTransactions: { __typename: 'BulkDeleteTransactionsPayload', deletedCount: (input.ids ?? input.transactionIds ?? []).filter((id) => !isLedgerPart(id)).length } } })
   }),
   api.mutation('CreateTag', ({ variables }) => {
     const input = variables.input as CreateTagInput

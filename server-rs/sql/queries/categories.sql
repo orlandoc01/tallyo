@@ -50,9 +50,16 @@ WHERE id = @id;
 -- name: CategoryInfo :one
 SELECT c.id, CAST(COUNT(t.id) AS INTEGER) AS transaction_count
 FROM categories c
-LEFT JOIN transactions t ON t.category_id = c.id
+LEFT JOIN transactions t ON t.category_id = c.id AND t.is_split = 0
 WHERE c.id = @id
 GROUP BY c.id;
+
+-- Used by deleteCategory so a split original's stored category does not block the delete.
+-- name: UncategorizeSplitOriginals :exec
+UPDATE transactions
+SET category_id = 0
+WHERE category_id = @category_id
+  AND is_split = 1;
 
 -- Used by GraphQL mutation deleteCategory via transactions/db.Store.
 -- name: DeleteCategory :exec

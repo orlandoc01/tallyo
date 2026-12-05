@@ -4,9 +4,11 @@ import { TransactionSelectionContext, type TransactionSelectionContextValue } fr
 
 export function TransactionSelectionProvider({ children }: { children: ReactNode }) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [partIds, setPartIds] = useState<Set<string>>(() => new Set())
   const [isBulkMode, setIsBulkMode] = useState(false)
 
-  const toggleSelected = useCallback((id: string) => {
+  const toggleSelected = useCallback((id: string, isPart = false) => {
+    if (isPart) setPartIds((prev) => prev.has(id) ? prev : new Set(prev).add(id))
     setSelectedIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -19,19 +21,22 @@ export function TransactionSelectionProvider({ children }: { children: ReactNode
     setSelectedIds(new Set())
   }, [])
 
-  const selectAll = useCallback((ids: string[]) => {
+  const selectAll = useCallback((ids: string[], knownPartIds: string[] = []) => {
     setSelectedIds(new Set(ids))
+    setPartIds((prev) => new Set([...prev, ...knownPartIds]))
   }, [])
 
   const enterBulkMode = useCallback(() => setIsBulkMode(true), [])
   const exitBulkMode = useCallback(() => {
     setIsBulkMode(false)
     setSelectedIds(new Set())
+    setPartIds(new Set())
   }, [])
 
   const value = useMemo<TransactionSelectionContextValue>(
     () => ({
       selectedIds,
+      partIds,
       isBulkMode,
       toggleSelected,
       clearSelection,
@@ -39,7 +44,7 @@ export function TransactionSelectionProvider({ children }: { children: ReactNode
       exitBulkMode,
       selectAll,
     }),
-    [selectedIds, isBulkMode, toggleSelected, clearSelection, enterBulkMode, exitBulkMode, selectAll],
+    [selectedIds, partIds, isBulkMode, toggleSelected, clearSelection, enterBulkMode, exitBulkMode, selectAll],
   )
 
   return (

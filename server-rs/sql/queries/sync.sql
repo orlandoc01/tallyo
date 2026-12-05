@@ -5,7 +5,7 @@ VALUES (@item_id, @api, @added, @modified, @removed);
 
 -- Used by internal/transactions/plaid's sync persister to check whether a transaction already exists and preserve its user-set review state/category before upserting.
 -- name: SyncedTransactionState :one
-SELECT is_reviewed, category_id
+SELECT is_reviewed, is_split, unsplit_by_user, category_id, staged_for_llm, pfc2_categorized
 FROM transactions
 WHERE external_id = @external_id
   AND source = @source;
@@ -30,7 +30,8 @@ INSERT INTO transactions (
   is_recurring,
   is_hidden,
   staged_for_llm,
-  pfc2_categorized
+  pfc2_categorized,
+  awaiting_split
 ) VALUES (
   @external_id,
   @account_id,
@@ -49,7 +50,8 @@ INSERT INTO transactions (
   @is_recurring,
   @is_hidden,
   @staged_for_llm,
-  @pfc2_categorized
+  @pfc2_categorized,
+  @awaiting_split
 )
 ON CONFLICT(source, external_id) DO UPDATE SET
   account_id = excluded.account_id,
@@ -60,26 +62,27 @@ ON CONFLICT(source, external_id) DO UPDATE SET
   original_name = excluded.original_name,
   logo_url = excluded.logo_url,
   category_id = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.category_id
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.category_id
     ELSE excluded.category_id
   END,
   is_reviewed = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.is_reviewed
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.is_reviewed
     ELSE excluded.is_reviewed
   END,
   staged_for_llm = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.staged_for_llm
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.staged_for_llm
     ELSE excluded.staged_for_llm
   END,
   pfc2_categorized = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.pfc2_categorized
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.pfc2_categorized
     ELSE excluded.pfc2_categorized
   END,
+  awaiting_split = excluded.awaiting_split,
   plaid_category = excluded.plaid_category,
   raw_provider_json = excluded.raw_provider_json,
   pending = excluded.pending,
   updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-RETURNING id;
+RETURNING id, is_split;
 
 -- Used by internal/transactions/plaid's investments sync to find stored rows inside the re-fetched date window so ones Plaid no longer returns can be removed.
 -- name: PlaidTransactionIDsInWindow :many

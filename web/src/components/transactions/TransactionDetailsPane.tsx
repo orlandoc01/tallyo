@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import { Split } from 'lucide-react'
 import { useState } from 'react'
 import { useMutation } from 'urql'
 import { Avatar } from '../common/Avatar'
@@ -11,8 +12,11 @@ import { DELETE_TRANSACTION_MUTATION, UPDATE_TRANSACTION_MUTATION } from '../../
 import { usePermissions } from '../../hooks/usePermissions'
 import { categoryTint } from '../../utils/categoryTint'
 import { formatTransactionAmount, transactionAmountClassName } from '../../utils/currency'
+import { transactionMerchant } from '../../utils/splits'
 import { TransactionDetailsFields } from './TransactionDetailsFields'
+import { TransactionSplitBlock } from './TransactionSplitBlock'
 import { TransactionTagsSection } from './TransactionTagsSection'
+import { useSplitDetails, type SplitDetails } from './useSplitDetails'
 
 function DetailToggleRow({ checked, disabled, label, onChange }: { checked: boolean; disabled: boolean; label: string; onChange: (value: boolean) => void }) {
   return (
@@ -23,11 +27,51 @@ function DetailToggleRow({ checked, disabled, label, onChange }: { checked: bool
   )
 }
 
+export const PENDING_SPLIT_REASON = "Pending transactions can't be split. The bank replaces this one when it posts."
+
+function PaneSplitBlock({ canWrite, focusSplitAction, onOpenTransaction, onSplit, split, transaction }: {
+  canWrite: boolean
+  focusSplitAction: boolean
+  onOpenTransaction?: (transaction: Transaction) => void
+  onSplit?: () => void
+  split: SplitDetails
+  transaction: Transaction
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const actions = !canWrite ? null : confirming ? (
+    <>
+      <Button disabled={split.unsplitting} onClick={() => setConfirming(false)} size="sm" variant="secondary">Cancel</Button>
+      <Button disabled={split.unsplitting} onClick={() => { void split.unsplit() }} size="sm" variant="danger">Confirm unsplit</Button>
+    </>
+  ) : (
+    <>
+      <Button autoFocus={focusSplitAction} onClick={onSplit} size="sm" variant="secondary">Edit split</Button>
+      <Button onClick={() => setConfirming(true)} size="sm" variant="secondary">Unsplit</Button>
+    </>
+  )
+  const footnote = (
+    <>
+      {confirming ? (
+        <p className="mt-2 text-xs text-text-2" role="status">
+          This removes the {split.parts ? `${split.parts.length} ` : ''}parts. {split.merchant} goes back to one {split.originalAmount} transaction and returns to Review.
+        </p>
+      ) : null}
+      {split.unsplitError ? <FormError className="mt-2">{split.unsplitError}</FormError> : null}
+    </>
+  )
+  return <TransactionSplitBlock actions={actions} className="mt-5" footnote={footnote} onOpenTransaction={onOpenTransaction} split={split} transaction={transaction} variant="pane" />
+}
+
 export interface TransactionDetailsPaneProps {
   categories: Category[]
   onClose: () => void
+  focusSplitAction?: boolean
   onDelete?: (id: string) => void
+  onOpenTransaction?: (transaction: Transaction) => void
   onShowMerchant?: (merchant: string) => void
+  /** `saved` is the row a draft save returned just before; the overlay reports it instead of the caller. */
+  onSplit?: (saved?: Transaction) => void
+  onSplitChange?: () => void
   onUpdate?: (updated: Transaction) => void
   titleId?: string
   transaction: Transaction
@@ -35,9 +79,13 @@ export interface TransactionDetailsPaneProps {
 
 export function TransactionDetailsPane({
   categories,
+  focusSplitAction = false,
   onClose,
   onDelete,
+  onOpenTransaction,
   onShowMerchant,
+  onSplit,
+  onSplitChange,
   onUpdate,
   titleId,
   transaction,
@@ -57,6 +105,8 @@ export function TransactionDetailsPane({
   const [error, setError] = useState<string | null>(null)
   const { canWrite } = usePermissions()
   const canWriteTransactions = canWrite('transactions')
+  const split = useSplitDetails(transaction, { onOpenTransaction, onSplitChange })
+  const openEditor = () => onSplit?.()
 
   async function applyUpdate(updates: TransactionUpdates, setSaving?: (saving: boolean) => void) {
     setSaving?.(true)
@@ -103,7 +153,7 @@ export function TransactionDetailsPane({
   }
 
   const merchantName = transaction.merchantName
-  const merchant = merchantName || transaction.originalName || 'Unknown merchant'
+  const merchant = transactionMerchant(transaction)
   const togglesDisabled = isSavingToggle || !canWriteTransactions
 
   return (
@@ -119,6 +169,8 @@ export function TransactionDetailsPane({
           Show transactions for this merchant →
         </button>
       ) : null}
+
+      {split ? <PaneSplitBlock canWrite={canWriteTransactions} focusSplitAction={focusSplitAction} onOpenTransaction={onOpenTransaction} onSplit={openEditor} split={split} transaction={transaction} /> : null}
 
       {error ? <FormError className="mt-4">{error}</FormError> : null}
 
@@ -145,8 +197,12 @@ export function TransactionDetailsPane({
           <TextAreaField aria-readonly={!canWriteTransactions} controlClassName={canWriteTransactions ? undefined : 'cursor-not-allowed opacity-70'} disabled={isSavingNotes} id="txn-notes" label="Notes" onBlur={handleSaveNotes} onChange={setNotesDraft} readOnly={!canWriteTransactions} rows={3} value={notesDraft} />
           {isSavingNotes ? <div className="mt-1 text-xs text-text-muted">Saving...</div> : null}
         </div>
-        {canWriteTransactions ? (
-          <div className="flex justify-end border-t border-border pt-4">
+        {canWriteTransactions && !split ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <Button autoFocus={focusSplitAction} disabled={transaction.pending} onClick={openEditor} size="sm" variant="secondary"><Split aria-hidden className="h-3 w-3" />Split</Button>
+              {transaction.pending ? <span className="text-xs text-text-muted">{PENDING_SPLIT_REASON}</span> : null}
+            </div>
             <Button disabled={isDeleting} onClick={handleDelete} size="sm" variant="danger">{isDeleting ? 'Deleting...' : 'Delete transaction'}</Button>
           </div>
         ) : null}

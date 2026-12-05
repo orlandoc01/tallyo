@@ -7,6 +7,8 @@ mod fields;
 mod node;
 mod presenter;
 mod real_estate;
+mod rule_splits;
+mod splits;
 mod taxes;
 mod taxes_pairing;
 mod transactions;
@@ -145,6 +147,7 @@ pub(super) async fn seed() -> Result<Fixture> {
             amount_max: None,
             priority: None,
             apply_retroactively: None,
+            split: None,
         },
     )
     .await?;

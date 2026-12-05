@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::{Context as _, Result as AnyResult, ensure};
 use async_graphql::{Context, Result};
 
@@ -5,7 +7,7 @@ use super::{
     Resolver,
     ids::{decode, local_id, validate_ids, validate_optional_id},
     load,
-    loaders::{RuleAccountsKey, RuleTagsKey, TransactionTagsKey},
+    loaders::{RuleAccountsKey, RuleSplitKey, RuleTagsKey, SplitParentKey, SplitPartsKey, TransactionTagsKey},
     rules::validate_transaction_update_id_types,
 };
 use crate::{
@@ -15,9 +17,9 @@ use crate::{
     schema::{
         BulkDeleteTransactionsInput, BulkDeleteTransactionsPayload, BulkUpdateTransactionsInput,
         BulkUpdateTransactionsPayload, CreateTransactionInput, CreateTransactionPayload, DeleteTransactionPayload,
-        ReprocessUncategorizedTransactionsPayload, RuleResolvers, TransactionResolvers, TransactionsFilter,
-        TransactionsInput, TransactionsStagedForCategorization, TransactionsSummary, UpdateTransactionInput,
-        UpdateTransactionPayload,
+        ReprocessUncategorizedTransactionsPayload, RuleResolvers, RuleSplitLine, SplitTransactionInput,
+        SplitTransactionPayload, TransactionResolvers, TransactionsFilter, TransactionsInput,
+        TransactionsStagedForCategorization, TransactionsSummary, UpdateTransactionInput, UpdateTransactionPayload,
     },
     transactions::{
         Rule, Tag, Transaction, TransactionConnection, TransactionQuery, store, types::MAX_TRANSACTION_LIMIT,
@@ -32,11 +34,23 @@ impl RuleResolvers for Rule {
     async fn accounts(&self, ctx: &Context<'_>) -> Result<Option<Vec<Account>>> {
         Ok(Some(load(ctx, RuleAccountsKey(self.id)).await?.unwrap_or_default()))
     }
+
+    async fn split(&self, ctx: &Context<'_>) -> Result<Option<Vec<RuleSplitLine>>> {
+        load(ctx, RuleSplitKey(self.id)).await
+    }
 }
 
 impl TransactionResolvers for Transaction {
     async fn tags(&self, ctx: &Context<'_>) -> Result<Vec<Tag>> {
         Ok(load(ctx, TransactionTagsKey(self.id)).await?.unwrap_or_default())
+    }
+
+    async fn split_parent(&self, ctx: &Context<'_>) -> Result<Option<Transaction>> {
+        load(ctx, SplitParentKey(self.id)).await
+    }
+
+    async fn split_parts(&self, ctx: &Context<'_>) -> Result<Vec<Transaction>> {
+        Ok(load(ctx, SplitPartsKey(self.id)).await?.unwrap_or_default())
     }
 }
 
@@ -106,6 +120,28 @@ impl Resolver {
         Ok(DeleteTransactionPayload {
             success: store::delete_transaction(&self.pool, transaction_id).await?,
         })
+    }
+
+    pub async fn split_transaction(&self, input: SplitTransactionInput) -> AnyResult<SplitTransactionPayload> {
+        let transaction_id = local_id(&input.id, GlobalIdType::Transaction)?;
+        let transaction = store::split_transaction(&self.pool, transaction_id, &input.parts).await?;
+        Ok(SplitTransactionPayload { transaction })
+    }
+
+    pub async fn unsplit_transaction(&self, id: &async_graphql::ID) -> AnyResult<UpdateTransactionPayload> {
+        let transaction_id = local_id(id, GlobalIdType::Transaction)?;
+        let transaction = store::unsplit_transaction(&self.pool, transaction_id).await?;
+        Ok(UpdateTransactionPayload { transaction })
+    }
+
+    pub async fn split_parent_ids(&self, part_ids: &[i64]) -> AnyResult<HashMap<i64, i64>> {
+        store::split_parent_ids(&self.pool, part_ids).await
+    }
+
+    pub async fn split_parts(&self, original_id: i64) -> AnyResult<Vec<Transaction>> {
+        store::split_parts_by_original_ids(&self.pool, &[original_id])
+            .await
+            .map(|mut parts| parts.remove(&original_id).unwrap_or_default())
     }
 
     pub async fn bulk_delete_transactions(

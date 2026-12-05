@@ -25,7 +25,7 @@ use super::{
     },
     projections_transactions::{
         LeanBulkUpdateTransactionsPayload, LeanTransactionConnection, LeanTransactionPayload, LeanTransactionsSummary,
-        map_bulk_update_transactions_payload, map_transaction_connection, map_transaction_payload,
+        map_bulk_update_transactions_payload, map_transaction, map_transaction_connection, map_transactions,
         map_transactions_summary,
     },
     tools_snapshots::{
@@ -44,9 +44,9 @@ use crate::{
         Account, AnalysisInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput,
         CreateManualAccountInput, CreateRuleInput, CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput,
         CreateTransactionInput, CreditCardStatsInput, NetWorthInput, PlaidItemsInput, RulesInput, SetBudgetInput,
-        SetTaxProfileInput, SpendingFilter, TaxEstimateInput, TaxProfilesInput, TaxRatesInput, TransactionsFilter,
-        TransactionsInput, UpdateAccountInput, UpdateTaxDividendInput, UpdateTaxItemInput, UpdateTaxPayStubInput,
-        UpdateTransactionInput,
+        SetTaxProfileInput, SpendingFilter, SplitTransactionInput, TaxEstimateInput, TaxProfilesInput, TaxRatesInput,
+        Transaction, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateTaxDividendInput,
+        UpdateTaxItemInput, UpdateTaxPayStubInput, UpdateTransactionInput,
     },
     utils::future::BoxFuture,
 };
@@ -169,19 +169,19 @@ macro_rules! tool {
     };
 }
 
-pub(super) static TOOLS: [ToolSpec; 43] = [
+pub(super) static TOOLS: [ToolSpec; 45] = [
     tool!(
         "list_transactions",
         Query,
         "transactions",
-        "Paginated transaction list with filtering and sorting.",
+        "Paginated transaction list with filtering and sorting. A split transaction is listed as its parts, each with splitParentId; the original is not listed.",
         |server, _, input: TransactionsInput| server.list_transactions(input)
     ),
     tool!(
         "get_transaction",
         Query,
         "transaction",
-        "Get a single transaction by ID.",
+        "Get a single transaction by ID. A split original comes back with its parts in splitParts; a part carries splitParentId.",
         |server, _, input: GetTransactionInput| server.get_transaction(input)
     ),
     tool!(
@@ -267,7 +267,7 @@ pub(super) static TOOLS: [ToolSpec; 43] = [
         "list_rules",
         Query,
         "rules",
-        "List auto-categorization rules, optionally filtered by merchant pattern, original-name pattern, account IDs, amount bounds, or a free-text search over merchant name/merchant pattern/original pattern.",
+        "List auto-categorization rules, optionally filtered by merchant pattern, original-name pattern, account IDs, amount bounds, or a free-text search over merchant name/merchant pattern/original pattern. A split rule lists its template lines in `split`, in saved order with the REMAINDER line last, and has no category.",
         |server, _, input: RulesInput| server.list_rules(input)
     ),
     tool!(
@@ -326,14 +326,14 @@ pub(super) static TOOLS: [ToolSpec; 43] = [
         "bulk_update_transactions",
         Mutation,
         "bulkUpdateTransactions",
-        "Batch-update transaction merchant name, notes, recurring flag, hidden flag, category, or tags.",
+        "Batch-update transaction merchant name, notes, recurring flag, hidden flag, category, or tags. Split originals are skipped; update their parts.",
         |server, _, input: BulkUpdateTransactionsInput| server.bulk_update_transactions(input)
     ),
     tool!(
         "create_rule",
         Mutation,
         "createRule",
-        "Create an auto-categorization rule, optionally applying it retroactively.",
+        "Create an auto-categorization rule, optionally applying it retroactively. Send `split` in place of changes.categoryId to make a split rule: each posted, unreviewed, unsplit transaction it matches at sync is divided into a part per template line that works out to a non-zero amount; with fewer than two such parts it is left unsplit and unreviewed. A pending match is split once it posts, and a transaction whose split the user removed is not split again. A template has two or more lines, each with a categoryId other than Uncategorized and an allocation: FIXED with a signed non-zero `amount`, PERCENT with a `percent` of the transaction amount from 0.01 to 99.99 (two decimals; all PERCENT lines total 99.99 or less), or REMAINDER, which takes what is left. Exactly one REMAINDER line is required and it must be last. A line may set its own merchantName, notes, tagIds (added to the rule's tags) and isHidden. A split rule rejects changes.categoryId and applyRetroactively=true.",
         |server, _, input: CreateRuleInput| server.create_rule(input)
     ),
     tool!(
@@ -347,21 +347,21 @@ pub(super) static TOOLS: [ToolSpec; 43] = [
         "update_transaction",
         Mutation,
         "updateTransaction",
-        "Edit transaction merchant name, notes, recurring flag, hidden flag, category, or tags.",
+        "Edit transaction merchant name, notes, recurring flag, hidden flag, category, or tags. A split original is rejected; edit its parts. A part's amount changes only through split_transaction.",
         |server, _, input: UpdateTransactionInput| server.update_transaction(input)
     ),
     tool!(
         "delete_transaction",
         Destructive,
         "deleteTransaction",
-        "Permanently delete one transaction. Requires confirm=true.",
+        "Permanently delete one transaction. Deleting a split original removes its parts; deleting one part is rejected. Requires confirm=true.",
         |server, _, input: DeleteTransactionInput| server.delete_transaction(input)
     ),
     tool!(
         "bulk_delete_transactions",
         Destructive,
         "bulkDeleteTransactions",
-        "Permanently delete transactions by IDs or filter. Requires confirm=true.",
+        "Permanently delete transactions by IDs or filter. Split parts are skipped. A split original selected by ID is removed with its parts and counted once; a filter never matches a split original, so splits are left in place. Requires confirm=true.",
         |server, _, input: BulkDeleteTransactionsArguments| server.bulk_delete_transactions(input)
     ),
     tool!(
@@ -370,6 +370,20 @@ pub(super) static TOOLS: [ToolSpec; 43] = [
         "createTransaction",
         "Create a manual transaction with a synthetic manual-* ID.",
         |server, _, input: CreateTransactionInput| server.create_transaction(input)
+    ),
+    tool!(
+        "split_transaction",
+        Mutation,
+        "splitTransaction",
+        "Split a posted transaction into parts, or replace the parts of an existing split. Send the original's id and the full list of at least two non-zero parts that sum to its amount, each with a category. A part sent with its id is kept and updated, one without an id is created, and one left out is removed.",
+        |server, _, input: SplitTransactionInput| server.split_transaction(input)
+    ),
+    tool!(
+        "unsplit_transaction",
+        Destructive,
+        "unsplitTransaction",
+        "Permanently delete every part of a split by the original's id. The original returns with its earlier category, unreviewed. Requires confirm=true.",
+        |server, _, input: DeleteTransactionInput| server.unsplit_transaction(input)
     ),
     tool!(
         "update_account",
@@ -544,22 +558,64 @@ impl Server {
         input: TransactionsInput,
     ) -> Result<Output<LeanTransactionConnection>> {
         let connection = self.resolver.transactions(Some(input)).await?;
+        let split_parent_ids = self
+            .resolver
+            .split_parent_ids(&connection.edges.iter().map(|edge| edge.node.id).collect::<Vec<_>>())
+            .await?;
         Ok(Output {
             summary: format!(
                 "Fetched {} transactions ({} total).",
                 connection.edges.len(),
                 connection.total_count
             ),
-            value: map_transaction_connection(connection),
+            value: map_transaction_connection(connection, &split_parent_ids),
+        })
+    }
+
+    async fn transaction_payload(&self, transaction: Transaction) -> Result<LeanTransactionPayload> {
+        let split_parent_ids = self.resolver.split_parent_ids(&[transaction.id]).await?;
+        let split_parts = self.resolver.split_parts(transaction.id).await?;
+        let part_parent_ids = split_parts.iter().map(|part| (part.id, transaction.id)).collect();
+        Ok(LeanTransactionPayload {
+            transaction: Some(map_transaction(transaction, &split_parent_ids)),
+            split_parts: map_transactions(split_parts, &part_parent_ids),
+        })
+    }
+
+    pub(super) async fn split_transaction(
+        &self,
+        input: SplitTransactionInput,
+    ) -> Result<Output<LeanTransactionPayload>> {
+        let payload = self.resolver.split_transaction(input).await?;
+        let value = self.transaction_payload(payload.transaction).await?;
+        Ok(Output {
+            summary: format!("Split transaction into {} parts.", value.split_parts.len()),
+            value,
+        })
+    }
+
+    pub(super) async fn unsplit_transaction(
+        &self,
+        input: DeleteTransactionInput,
+    ) -> Result<Output<LeanTransactionPayload>> {
+        ensure!(input.confirm, ApiError::bad_input(CONFIRM_REQUIRED));
+        let payload = self.resolver.unsplit_transaction(&input.id).await?;
+        Ok(Output {
+            value: self.transaction_payload(payload.transaction).await?,
+            summary: "Removed the split.".to_owned(),
         })
     }
 
     pub(super) async fn get_transaction(&self, input: GetTransactionInput) -> Result<Output<LeanTransactionPayload>> {
-        let transaction = self.resolver.transaction(&input.id).await?;
-        let summary = if transaction.is_some() { "Fetched transaction." } else { "Transaction not found." };
+        let Some(transaction) = self.resolver.transaction(&input.id).await? else {
+            return Ok(Output {
+                value: LeanTransactionPayload::default(),
+                summary: "Transaction not found.".to_owned(),
+            });
+        };
         Ok(Output {
-            value: map_transaction_payload(transaction),
-            summary: summary.to_owned(),
+            value: self.transaction_payload(transaction).await?,
+            summary: "Fetched transaction.".to_owned(),
         })
     }
 
@@ -784,9 +840,19 @@ impl Server {
         input: BulkUpdateTransactionsInput,
     ) -> Result<Output<LeanBulkUpdateTransactionsPayload>> {
         let payload = self.resolver.bulk_update_transactions(input).await?;
+        let split_parent_ids = self
+            .resolver
+            .split_parent_ids(
+                &payload
+                    .transactions
+                    .iter()
+                    .map(|transaction| transaction.id)
+                    .collect::<Vec<_>>(),
+            )
+            .await?;
         Ok(Output {
             summary: format!("Updated {} transactions.", payload.updated_count),
-            value: map_bulk_update_transactions_payload(payload),
+            value: map_bulk_update_transactions_payload(payload, &split_parent_ids),
         })
     }
 
@@ -827,7 +893,7 @@ impl Server {
     ) -> Result<Output<LeanTransactionPayload>> {
         let payload = self.resolver.update_transaction(input).await?;
         Ok(Output {
-            value: map_transaction_payload(Some(payload.transaction)),
+            value: self.transaction_payload(payload.transaction).await?,
             summary: "Updated transaction.".to_owned(),
         })
     }
@@ -870,7 +936,7 @@ impl Server {
     ) -> Result<Output<LeanTransactionPayload>> {
         let payload = self.resolver.create_transaction(input).await?;
         Ok(Output {
-            value: map_transaction_payload(Some(payload.transaction)),
+            value: self.transaction_payload(payload.transaction).await?,
             summary: "Created transaction.".to_owned(),
         })
     }

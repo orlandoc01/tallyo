@@ -111,10 +111,10 @@ describe('transactionsPagination', () => {
   })
 
   it('merges forward pages, deduplicates nodes, and takes the smallest total', () => {
-    const input = { filter: { search: 't' } }
+    const input = { filter: { search: 't' }, first: 2 }
     const fields: FakeField[] = [
-      { fieldName: 'transactions', fieldKey: 'transactions(a)', arguments: { input: { ...input, first: 2 } } },
-      { fieldName: 'transactions', fieldKey: 'transactions(b)', arguments: { input: { ...input, first: 2, after: 'c2' } } },
+      { fieldName: 'transactions', fieldKey: 'transactions(a)', arguments: { input } },
+      { fieldName: 'transactions', fieldKey: 'transactions(b)', arguments: { input: { ...input, after: 'c2' } } },
       { fieldName: 'transactions', fieldKey: 'transactions(c)', arguments: { input: { filter: { search: 'other' } } } },
       { fieldName: 'transactions', fieldKey: 'transactions(d)', arguments: { input } },
       { fieldName: 'transactions', fieldKey: 'transactions(e)', arguments: { input } },
@@ -135,6 +135,51 @@ describe('transactionsPagination', () => {
     expect(page.totalCount).toBe(4)
     expect(page.pageInfo).toMatchObject({ startCursor: 'c1', endCursor: 'c3', hasNextPage: false, hasPreviousPage: false })
     expect(info.partial).toBe(true)
+  })
+
+  it('orders forward pages by cursor chain, not by cache insertion order, and drops pages that no longer chain', () => {
+    const page = (after?: string) => ({ input: { first: 2, ...(after ? { after } : {}) } })
+    const fields: FakeField[] = [
+      { fieldName: 'transactions', fieldKey: 'transactions(third)', arguments: page('c4') },
+      { fieldName: 'transactions', fieldKey: 'transactions(second)', arguments: page('c2') },
+      { fieldName: 'transactions', fieldKey: 'transactions(stale)', arguments: page('gone') },
+      { fieldName: 'transactions', fieldKey: 'transactions(first)', arguments: page() },
+    ]
+    const connection = (edges: string[], pageInfo: string) => ({ __typename: 'TransactionConnection', edges, pageInfo, totalCount: 6 })
+    const records = {
+      Query: { 'transactions(first)': 'conn1', 'transactions(second)': 'conn2', 'transactions(third)': 'conn3', 'transactions(stale)': 'conn4' },
+      conn1: connection(['e1', 'e2'], 'pi1'),
+      conn2: connection(['e3', 'e4'], 'pi2'),
+      conn3: connection(['e5'], 'pi3'),
+      conn4: connection(['e9'], 'pi4'),
+      pi1: { hasNextPage: true, hasPreviousPage: false, startCursor: 'c1', endCursor: 'c2' },
+      pi2: { hasNextPage: true, hasPreviousPage: true, startCursor: 'c3', endCursor: 'c4' },
+      pi3: { hasNextPage: false, hasPreviousPage: true, startCursor: 'c5', endCursor: 'c5' },
+      pi4: { hasNextPage: true, hasPreviousPage: true, startCursor: 'c9', endCursor: 'c9' },
+      ...Object.fromEntries([1, 2, 3, 4, 5, 9].map((n) => [`e${n}`, { cursor: `c${n}`, node: `n${n}` }])),
+    }
+    const merged = resolve({}, page(), fakeResolverCache(fields, records), resolverInfo()) as TransactionConnection
+    expect(merged.edges).toEqual(['e1', 'e2', 'e3', 'e4', 'e5'])
+    expect(merged.pageInfo).toMatchObject({ startCursor: 'c1', endCursor: 'c5', hasNextPage: false })
+
+    const withoutFirstPage = fakeResolverCache(fields.slice(0, 3), records)
+    expect(resolve({}, page('c2'), withoutFirstPage, resolverInfo())).toBeUndefined()
+  })
+
+  it('keeps first pages that differ only in page size apart', () => {
+    const fields: FakeField[] = [
+      { fieldName: 'transactions', fieldKey: 'transactions(ids)', arguments: { input: { first: 1000 } } },
+      { fieldName: 'transactions', fieldKey: 'transactions(list)', arguments: { input: { first: 50 } } },
+    ]
+    const records = {
+      Query: { 'transactions(ids)': 'conn1', 'transactions(list)': 'conn2' },
+      conn1: { __typename: 'TransactionConnection', edges: ['e1', 'e2', 'e3'], pageInfo: null, totalCount: 3 },
+      conn2: { __typename: 'TransactionConnection', edges: ['e1', 'e2'], pageInfo: null, totalCount: 3 },
+      ...Object.fromEntries([1, 2, 3].map((n) => [`e${n}`, { cursor: `c${n}`, node: `n${n}` }])),
+    }
+    const cache = fakeResolverCache(fields, records)
+    expect((resolve({}, { input: { first: 50 } }, cache, resolverInfo()) as TransactionConnection).edges).toEqual(['e1', 'e2'])
+    expect((resolve({}, { input: { first: 1000 } }, cache, resolverInfo()) as TransactionConnection).edges).toEqual(['e1', 'e2', 'e3'])
   })
 
   it('prepends backward pages and keeps their start cursor', () => {
@@ -333,5 +378,23 @@ describe('transactionMutationUpdaters', () => {
     const noInput = fakeQueryCache([])
     transactionMutationUpdaters.bulkDeleteTransactions({}, {}, noInput.cache)
     expect(noInput.invalidate).toHaveBeenCalledWith('Query', 'transactions')
+  })
+
+  it.each(['splitTransaction', 'unsplitTransaction'] as const)('%s invalidates every cached variant of the lists, derived roots, recurring charges and the by-id lookup', (mutation) => {
+    const fields = [
+      { fieldName: 'transactions', arguments: { input: { first: 50 } } },
+      { fieldName: 'transactionsSummary', arguments: { filter: {} } },
+      { fieldName: 'transactionsStagedForCategorization', arguments: null },
+      { fieldName: 'spendingByCategory', arguments: { filter: {} } },
+      { fieldName: 'cashFlow', arguments: { filter: {} } },
+      { fieldName: 'recurringCharges', arguments: null },
+      { fieldName: 'transaction', arguments: { id: target.id } },
+      { fieldName: 'accounts', arguments: null },
+    ]
+    const { cache, inspectFields, invalidate } = fakeQueryCache([])
+    inspectFields.mockReturnValue(fields as never)
+    transactionMutationUpdaters[mutation]({}, {}, cache)
+    for (const field of fields.slice(0, -1)) expect(invalidate).toHaveBeenCalledWith('Query', field.fieldName, field.arguments)
+    expect(invalidate).not.toHaveBeenCalledWith('Query', 'accounts', null)
   })
 })

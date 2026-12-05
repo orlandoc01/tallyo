@@ -102,6 +102,18 @@ pub struct PlaidItems {
     pub sync_cron: String,
     pub updated_at: crate::database::Timestamp,
 }
+pub struct RuleSplitLines {
+    pub id: i64,
+    pub rule_id: i64,
+    pub position: i64,
+    pub allocation: String,
+    pub amount_cents: Option<crate::money::Cents>,
+    pub percent_bp: Option<i64>,
+    pub category_id: i64,
+    pub merchant_name: Option<String>,
+    pub notes: Option<String>,
+    pub is_hidden: bool,
+}
 pub struct Rules {
     pub amount_max_cents: Option<crate::money::Cents>,
     pub amount_min_cents: Option<crate::money::Cents>,
@@ -10576,7 +10588,7 @@ pub async fn delete_category_group<'e>(
 }
 pub const CATEGORY_INFO: &str = r"SELECT c.id, CAST(COUNT(t.id) AS INTEGER) AS transaction_count
 FROM categories c
-LEFT JOIN transactions t ON t.category_id = c.id
+LEFT JOIN transactions t ON t.category_id = c.id AND t.is_split = 0
 WHERE c.id = ?1
 GROUP BY c.id";
 #[derive(Debug, Clone, Default)]
@@ -10610,6 +10622,22 @@ pub async fn category_info_opt<'e>(
     let q = sqlx::query_as::<_, CategoryInfoRow>(CATEGORY_INFO);
     let q = q.bind(params.id);
     q.fetch_optional(executor).await
+}
+pub const UNCATEGORIZE_SPLIT_ORIGINALS: &str = r"UPDATE transactions
+SET category_id = 0
+WHERE category_id = ?1
+  AND is_split = 1";
+#[derive(Debug, Clone, Default)]
+pub struct UncategorizeSplitOriginalsParams {
+    pub category_id: i64,
+}
+pub async fn uncategorize_split_originals<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UncategorizeSplitOriginalsParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UNCATEGORIZE_SPLIT_ORIGINALS);
+    let q = q.bind(params.category_id);
+    q.execute(executor).await.map(|_| ())
 }
 pub const DELETE_CATEGORY: &str = r"DELETE FROM categories
 WHERE id = ?1";
@@ -10902,6 +10930,8 @@ pub async fn upsert_category_plaid_mapping_by_category_name<'e>(
     q.execute(executor).await.map(|_| ())
 }
 pub const AUTO_RULE_RESULT: &str = r"SELECT
+  r.id,
+  CAST(EXISTS (SELECT 1 FROM rule_split_lines l WHERE l.rule_id = r.id) AS BOOLEAN) AS has_split,
   r.category_id,
   r.merchant_name,
   r.should_hide,
@@ -10930,6 +10960,8 @@ pub struct AutoRuleResultParams<'a> {
     pub account_id: i64,
 }
 pub struct AutoRuleResultRow {
+    pub id: i64,
+    pub has_split: bool,
     pub category_id: Option<i64>,
     pub merchant_name: Option<String>,
     pub should_hide: Option<bool>,
@@ -10939,11 +10971,13 @@ pub struct AutoRuleResultRow {
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for AutoRuleResultRow {
     fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
-            category_id: sqlx::Row::try_get(row, 0)?,
-            merchant_name: sqlx::Row::try_get(row, 1)?,
-            should_hide: sqlx::Row::try_get(row, 2)?,
-            should_be_recurring: sqlx::Row::try_get(row, 3)?,
-            tag_ids: sqlx::Row::try_get(row, 4)?,
+            id: sqlx::Row::try_get(row, 0)?,
+            has_split: sqlx::Row::try_get(row, 1)?,
+            category_id: sqlx::Row::try_get(row, 2)?,
+            merchant_name: sqlx::Row::try_get(row, 3)?,
+            should_hide: sqlx::Row::try_get(row, 4)?,
+            should_be_recurring: sqlx::Row::try_get(row, 5)?,
+            tag_ids: sqlx::Row::try_get(row, 6)?,
         })
     }
 }
@@ -11663,6 +11697,8 @@ pub async fn categories_for_llm<'e>(
 pub const UNCATEGORIZED_FOR_LLM: &str = r"SELECT id, merchant_name, original_name, amount_cents, plaid_category, pfc2_categorized
 FROM transactions
 WHERE staged_for_llm = 1
+  AND is_split = 0
+  AND parent_id IS NULL
 ORDER BY datetime DESC
 LIMIT ?1";
 #[derive(Debug, Clone, Default)]
@@ -11725,7 +11761,9 @@ pub async fn count_staged_for_llm_opt<'e>(
 pub const STAGE_UNCATEGORIZED_FOR_LLM: &str = r"UPDATE transactions
 SET staged_for_llm = 1
 WHERE is_reviewed = 0
-  AND staged_for_llm = 0";
+  AND staged_for_llm = 0
+  AND is_split = 0
+  AND parent_id IS NULL";
 pub async fn stage_uncategorized_for_llm<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
 ) -> Result<u64, sqlx::Error> {
@@ -11741,6 +11779,8 @@ JOIN categories c ON t.category_id = c.id
 WHERE COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.original_name, '')) IS NOT NULL
   AND t.is_reviewed = 1
   AND c.id != 0
+  AND t.is_split = 0
+  AND t.parent_id IS NULL
   AND t.datetime < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
 GROUP BY LTRIM(LOWER(COALESCE(NULLIF(t.merchant_name, ''), t.original_name))), c.id
 ORDER BY COUNT(*) DESC
@@ -11773,11 +11813,12 @@ pub async fn top_merchant_examples<'e>(
 }
 pub const APPLY_LLM_CATEGORY: &str = r"UPDATE transactions
 SET category_id = ?1,
-    is_reviewed = 1,
+    is_reviewed = CASE WHEN awaiting_split = 1 OR unsplit_by_user = 1 THEN is_reviewed ELSE 1 END,
     staged_for_llm = 0,
     pfc2_categorized = 0,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 WHERE id = ?2
+  AND is_split = 0
   AND (category_id = ?3 OR pfc2_categorized = 1)";
 #[derive(Debug, Clone, Default)]
 pub struct ApplyLlmCategoryParams {
@@ -13336,7 +13377,7 @@ SET is_recurring = EXISTS (
   SELECT 1 FROM recurring_charge_transactions rct
   JOIN recurring_charges rc ON rc.id = rct.charge_id
   WHERE rc.is_active = 1
-    AND rct.transaction_id = transactions.id
+    AND rct.transaction_id = COALESCE(transactions.parent_id, transactions.id)
     AND rc.account_id IN (
       SELECT a.id FROM accounts a JOIN connections c ON c.id = a.connection_id
       WHERE c.source_id = ?1 AND c.source_table = 'plaid_items'
@@ -13350,7 +13391,7 @@ WHERE account_id IN (
     SELECT 1 FROM recurring_charge_transactions rct
     JOIN recurring_charges rc ON rc.id = rct.charge_id
     WHERE rc.is_active = 1
-      AND rct.transaction_id = transactions.id
+      AND rct.transaction_id = COALESCE(transactions.parent_id, transactions.id)
       AND rc.account_id IN (
         SELECT a.id FROM accounts a JOIN connections c ON c.id = a.connection_id
         WHERE c.source_id = ?1 AND c.source_table = 'plaid_items'
@@ -13543,6 +13584,7 @@ pub const MAJORITY_CATEGORIES_FOR_RECURRING_CHARGES: &str = r"WITH ranked AS (
   JOIN transactions t ON t.id = rct.transaction_id
   JOIN category_rows cr ON cr.cat_id = t.category_id
   WHERE rct.charge_id IN (/*SLICE:charge_ids*/?1)
+    AND t.is_split = 0
   GROUP BY rct.charge_id, cr.cat_id
 )
 SELECT ranked.charge_id, cr.cat_id, cr.cat_name, cr.cat_emoji, cr.group_name, cr.group_emoji, cr.group_kind, cr.sort_order, cr.group_id, cr.group_sort_order, cr.plaid_pfc2_codes
@@ -14036,7 +14078,9 @@ pub async fn accounts_by_rule_ids<'e>(
 pub const RETROACTIVE_RULE_TRANSACTION_IDS: &str = r"SELECT t.id
 FROM transactions t
 WHERE
-  (
+  t.is_split = 0
+  AND t.parent_id IS NULL
+  AND (
 
     FALSE
     OR instr(lower(coalesce(t.merchant_name, t.original_name, '')), ?1) > 0 -- :if $1
@@ -14056,12 +14100,12 @@ static RETROACTIVE_RULE_TRANSACTION_IDS_DYN: std::sync::LazyLock<dynfilter::Comp
                 dynfilter::Clause {
                     header: 2usize,
                     connector: dynfilter::Connector::And,
-                    items: &[3usize, 9usize, 10usize, 11usize],
+                    items: &[3usize, 4usize, 5usize, 11usize, 12usize, 13usize],
                 },
                 dynfilter::Clause {
-                    header: 4usize,
+                    header: 6usize,
                     connector: dynfilter::Connector::Or,
-                    items: &[5usize, 6usize, 7usize],
+                    items: &[7usize, 8usize, 9usize],
                 },
             ],
         )
@@ -14105,6 +14149,225 @@ pub async fn retroactive_rule_transaction_ids<'e>(
             dynfilter::Bind::Arg(3usize) => q.bind(params.amount_max.unwrap()),
             dynfilter::Bind::Elem(4usize, element) => {
                 let elem = &params.account_ids.unwrap()[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const DELETE_RULE_SPLIT_LINES: &str = r"DELETE FROM rule_split_lines
+WHERE rule_id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteRuleSplitLinesParams {
+    pub rule_id: i64,
+}
+pub async fn delete_rule_split_lines<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteRuleSplitLinesParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(DELETE_RULE_SPLIT_LINES);
+    let q = q.bind(params.rule_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const INSERT_RULE_SPLIT_LINE: &str = r"INSERT INTO rule_split_lines (rule_id, position, allocation, amount_cents, percent_bp, category_id, merchant_name, notes, is_hidden)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct InsertRuleSplitLineParams<'a> {
+    pub rule_id: i64,
+    pub position: i64,
+    pub allocation: &'a str,
+    pub amount_cents: Option<crate::money::Cents>,
+    pub percent_bp: Option<i64>,
+    pub category_id: i64,
+    pub merchant_name: Option<&'a str>,
+    pub notes: Option<&'a str>,
+    pub is_hidden: bool,
+}
+pub struct InsertRuleSplitLineRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for InsertRuleSplitLineRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn insert_rule_split_line<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertRuleSplitLineParams<'_>,
+) -> Result<InsertRuleSplitLineRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, InsertRuleSplitLineRow>(INSERT_RULE_SPLIT_LINE);
+    let q = q.bind(params.rule_id);
+    let q = q.bind(params.position);
+    let q = q.bind(params.allocation);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.percent_bp);
+    let q = q.bind(params.category_id);
+    let q = q.bind(params.merchant_name);
+    let q = q.bind(params.notes);
+    let q = q.bind(params.is_hidden);
+    q.fetch_one(executor).await
+}
+pub async fn insert_rule_split_line_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertRuleSplitLineParams<'_>,
+) -> Result<Option<InsertRuleSplitLineRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, InsertRuleSplitLineRow>(INSERT_RULE_SPLIT_LINE);
+    let q = q.bind(params.rule_id);
+    let q = q.bind(params.position);
+    let q = q.bind(params.allocation);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.percent_bp);
+    let q = q.bind(params.category_id);
+    let q = q.bind(params.merchant_name);
+    let q = q.bind(params.notes);
+    let q = q.bind(params.is_hidden);
+    q.fetch_optional(executor).await
+}
+pub const INSERT_RULE_SPLIT_LINE_TAG: &str = r"INSERT OR IGNORE INTO rule_split_line_tags (line_id, tag_id)
+VALUES (?1, ?2)";
+#[derive(Debug, Clone, Default)]
+pub struct InsertRuleSplitLineTagParams {
+    pub line_id: i64,
+    pub tag_id: i64,
+}
+pub async fn insert_rule_split_line_tag<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertRuleSplitLineTagParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(INSERT_RULE_SPLIT_LINE_TAG);
+    let q = q.bind(params.line_id);
+    let q = q.bind(params.tag_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const RULE_SPLIT_LINES: &str = r"SELECT
+  l.id, l.rule_id, l.position, l.allocation, l.amount_cents, l.percent_bp, l.category_id, l.merchant_name, l.notes, l.is_hidden,
+  cr.cat_id, cr.cat_name, cr.cat_emoji, cr.group_name, cr.group_emoji, cr.group_kind, cr.sort_order, cr.group_id, cr.group_sort_order, cr.plaid_pfc2_codes
+FROM rule_split_lines l
+JOIN category_rows cr ON cr.cat_id = l.category_id
+WHERE l.rule_id IN (/*SLICE:rule_ids*/?1)
+ORDER BY l.rule_id, l.position";
+static RULE_SPLIT_LINES_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        RULE_SPLIT_LINES,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct RuleSplitLinesParams<'a> {
+    pub rule_ids: &'a [i64],
+}
+pub struct RuleSplitLinesRow {
+    pub rule_split_lines: RuleSplitLines,
+    pub category_rows: CategoryRows,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for RuleSplitLinesRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            rule_split_lines: RuleSplitLines {
+                id: sqlx::Row::try_get(row, 0)?,
+                rule_id: sqlx::Row::try_get(row, 1)?,
+                position: sqlx::Row::try_get(row, 2)?,
+                allocation: sqlx::Row::try_get(row, 3)?,
+                amount_cents: sqlx::Row::try_get(row, 4)?,
+                percent_bp: sqlx::Row::try_get(row, 5)?,
+                category_id: sqlx::Row::try_get(row, 6)?,
+                merchant_name: sqlx::Row::try_get(row, 7)?,
+                notes: sqlx::Row::try_get(row, 8)?,
+                is_hidden: sqlx::Row::try_get(row, 9)?,
+            },
+            category_rows: CategoryRows {
+                cat_id: sqlx::Row::try_get(row, 10)?,
+                cat_name: sqlx::Row::try_get(row, 11)?,
+                cat_emoji: sqlx::Row::try_get(row, 12)?,
+                group_name: sqlx::Row::try_get(row, 13)?,
+                group_emoji: sqlx::Row::try_get(row, 14)?,
+                group_kind: sqlx::Row::try_get(row, 15)?,
+                sort_order: sqlx::Row::try_get(row, 16)?,
+                group_id: sqlx::Row::try_get(row, 17)?,
+                group_sort_order: sqlx::Row::try_get(row, 18)?,
+                plaid_pfc_2_codes: sqlx::Row::try_get(row, 19)?,
+            },
+        })
+    }
+}
+pub async fn rule_split_lines<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: RuleSplitLinesParams<'_>,
+) -> Result<Vec<RuleSplitLinesRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(Some(params.rule_ids.len()))];
+    let (sql, binds) = RULE_SPLIT_LINES_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, RuleSplitLinesRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.rule_ids[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const RULE_SPLIT_LINE_TAGS: &str = r"SELECT
+  lt.line_id,
+  t.color, t.created_at, t.id, t.name, t.transaction_count, t.updated_at
+FROM tags t
+JOIN rule_split_line_tags lt ON lt.tag_id = t.id
+JOIN rule_split_lines l ON l.id = lt.line_id
+WHERE l.rule_id IN (/*SLICE:rule_ids*/?1)
+ORDER BY lt.line_id, t.name, t.id";
+static RULE_SPLIT_LINE_TAGS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        RULE_SPLIT_LINE_TAGS,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct RuleSplitLineTagsParams<'a> {
+    pub rule_ids: &'a [i64],
+}
+pub struct RuleSplitLineTagsRow {
+    pub line_id: i64,
+    pub tags: Tags,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for RuleSplitLineTagsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            line_id: sqlx::Row::try_get(row, 0)?,
+            tags: Tags {
+                color: sqlx::Row::try_get(row, 1)?,
+                created_at: sqlx::Row::try_get(row, 2)?,
+                id: sqlx::Row::try_get(row, 3)?,
+                name: sqlx::Row::try_get(row, 4)?,
+                transaction_count: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+            },
+        })
+    }
+}
+pub async fn rule_split_line_tags<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: RuleSplitLineTagsParams<'_>,
+) -> Result<Vec<RuleSplitLineTagsRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(Some(params.rule_ids.len()))];
+    let (sql, binds) = RULE_SPLIT_LINE_TAGS_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, RuleSplitLineTagsRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.rule_ids[element];
                 q.bind(elem)
             }
             _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
@@ -14703,6 +14966,7 @@ WHERE
   t.datetime >= ?1
   AND t.datetime <  ?2
   AND t.staged_for_llm = 0
+  AND t.is_split = 0
   AND t.is_hidden = ?3
   AND cr.group_kind != 'TRANSFER'
   AND cr.group_kind != 'INCOME' -- :if $8
@@ -14722,7 +14986,7 @@ static SPENDING_TRANSACTIONS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std
             header: 4usize,
             connector: dynfilter::Connector::And,
             items: &[
-                5usize, 6usize, 7usize, 8usize, 9usize, 10usize, 11usize, 12usize, 13usize, 14usize, 15usize,
+                5usize, 6usize, 7usize, 8usize, 9usize, 10usize, 11usize, 12usize, 13usize, 14usize, 15usize, 16usize,
             ],
         }],
     )
@@ -14808,6 +15072,399 @@ pub async fn spending_transactions<'e>(
     let q = q.persistent(false);
     q.fetch_all(executor).await
 }
+pub const SPLIT_STATES: &str = r"SELECT id, parent_id, is_split, pending, amount_cents
+FROM transactions
+WHERE id IN (/*SLICE:ids*/?1)";
+static SPLIT_STATES_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        SPLIT_STATES,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct SplitStatesParams<'a> {
+    pub ids: &'a [i64],
+}
+pub struct SplitStatesRow {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub is_split: bool,
+    pub pending: bool,
+    pub amount_cents: crate::money::Cents,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for SplitStatesRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+            parent_id: sqlx::Row::try_get(row, 1)?,
+            is_split: sqlx::Row::try_get(row, 2)?,
+            pending: sqlx::Row::try_get(row, 3)?,
+            amount_cents: sqlx::Row::try_get(row, 4)?,
+        })
+    }
+}
+pub async fn split_states<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SplitStatesParams<'_>,
+) -> Result<Vec<SplitStatesRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(Some(params.ids.len()))];
+    let (sql, binds) = SPLIT_STATES_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, SplitStatesRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.ids[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const SPLIT_PART_STATES: &str = r"SELECT id, CAST(parent_id AS INTEGER) AS original_id, amount_cents, is_split_remainder, split_position
+FROM transactions
+WHERE parent_id IN (/*SLICE:original_ids*/?1)
+ORDER BY parent_id, split_position, id";
+static SPLIT_PART_STATES_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        SPLIT_PART_STATES,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct SplitPartStatesParams<'a> {
+    pub original_ids: &'a [i64],
+}
+pub struct SplitPartStatesRow {
+    pub id: i64,
+    pub original_id: i64,
+    pub amount_cents: crate::money::Cents,
+    pub is_split_remainder: bool,
+    pub split_position: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for SplitPartStatesRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+            original_id: sqlx::Row::try_get(row, 1)?,
+            amount_cents: sqlx::Row::try_get(row, 2)?,
+            is_split_remainder: sqlx::Row::try_get(row, 3)?,
+            split_position: sqlx::Row::try_get(row, 4)?,
+        })
+    }
+}
+pub async fn split_part_states<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SplitPartStatesParams<'_>,
+) -> Result<Vec<SplitPartStatesRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(Some(params.original_ids.len()))];
+    let (sql, binds) = SPLIT_PART_STATES_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, SplitPartStatesRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.original_ids[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const INSERT_SPLIT_PART: &str = r"INSERT INTO transactions (
+  source, external_id, parent_id, split_position, is_split_remainder,
+  account_id, amount_cents, datetime, posted_datetime, merchant_name, original_name,
+  logo_url, plaid_category, category_id, is_reviewed, is_recurring, is_hidden, pending, notes
+)
+SELECT
+  'split', 'split-' || lower(hex(randomblob(12))), o.id,
+  CAST(?1 AS INTEGER), CAST(?2 AS BOOLEAN),
+  o.account_id, CAST(?3 AS INTEGER), o.datetime, o.posted_datetime,
+  CASE WHEN CAST(?4 AS BOOLEAN) = 1 THEN CAST(?5 AS TEXT) ELSE o.merchant_name END,
+  o.original_name, o.logo_url, o.plaid_category,
+  CAST(?6 AS INTEGER), CAST(?7 AS BOOLEAN), o.is_recurring,
+  COALESCE(CAST(?8 AS BOOLEAN), o.is_hidden), 0, CAST(?9 AS TEXT)
+FROM transactions o
+WHERE o.id = ?10
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct InsertSplitPartParams<'a> {
+    pub split_position: i64,
+    pub is_split_remainder: bool,
+    pub amount_cents: i64,
+    pub set_merchant_name: bool,
+    pub merchant_name: Option<&'a str>,
+    pub category_id: i64,
+    pub is_reviewed: bool,
+    pub is_hidden: Option<bool>,
+    pub notes: Option<&'a str>,
+    pub original_id: i64,
+}
+pub struct InsertSplitPartRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for InsertSplitPartRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn insert_split_part<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertSplitPartParams<'_>,
+) -> Result<InsertSplitPartRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, InsertSplitPartRow>(INSERT_SPLIT_PART);
+    let q = q.bind(params.split_position);
+    let q = q.bind(params.is_split_remainder);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.set_merchant_name);
+    let q = q.bind(params.merchant_name);
+    let q = q.bind(params.category_id);
+    let q = q.bind(params.is_reviewed);
+    let q = q.bind(params.is_hidden);
+    let q = q.bind(params.notes);
+    let q = q.bind(params.original_id);
+    q.fetch_one(executor).await
+}
+pub async fn insert_split_part_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertSplitPartParams<'_>,
+) -> Result<Option<InsertSplitPartRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, InsertSplitPartRow>(INSERT_SPLIT_PART);
+    let q = q.bind(params.split_position);
+    let q = q.bind(params.is_split_remainder);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.set_merchant_name);
+    let q = q.bind(params.merchant_name);
+    let q = q.bind(params.category_id);
+    let q = q.bind(params.is_reviewed);
+    let q = q.bind(params.is_hidden);
+    let q = q.bind(params.notes);
+    let q = q.bind(params.original_id);
+    q.fetch_optional(executor).await
+}
+pub const UPDATE_SPLIT_PART: &str = r"UPDATE transactions
+SET amount_cents = ?1,
+    category_id = ?2,
+    split_position = ?3,
+    is_reviewed = 1,
+    merchant_name = CASE WHEN CAST(?4 AS BOOLEAN) = 1 THEN ?5 ELSE merchant_name END,
+    notes = CASE WHEN CAST(?6 AS BOOLEAN) = 1 THEN ?7 ELSE notes END,
+    is_hidden = COALESCE(?8, is_hidden),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?9
+  AND parent_id = ?10";
+#[derive(Debug, Clone, Default)]
+pub struct UpdateSplitPartParams<'a> {
+    pub amount_cents: crate::money::Cents,
+    pub category_id: i64,
+    pub split_position: i64,
+    pub set_merchant_name: bool,
+    pub merchant_name: Option<&'a str>,
+    pub set_notes: bool,
+    pub notes: Option<&'a str>,
+    pub is_hidden: Option<bool>,
+    pub id: i64,
+    pub original_id: Option<i64>,
+}
+pub async fn update_split_part<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpdateSplitPartParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UPDATE_SPLIT_PART);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.category_id);
+    let q = q.bind(params.split_position);
+    let q = q.bind(params.set_merchant_name);
+    let q = q.bind(params.merchant_name);
+    let q = q.bind(params.set_notes);
+    let q = q.bind(params.notes);
+    let q = q.bind(params.is_hidden);
+    let q = q.bind(params.id);
+    let q = q.bind(params.original_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const COPY_ORIGINAL_TAGS_TO_SPLIT_PART: &str = r"INSERT OR IGNORE INTO transaction_tags (transaction_id, tag_id)
+SELECT p.id, tt.tag_id
+FROM transactions p
+JOIN transaction_tags tt ON tt.transaction_id = p.parent_id
+WHERE p.id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct CopyOriginalTagsToSplitPartParams {
+    pub part_id: i64,
+}
+pub async fn copy_original_tags_to_split_part<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CopyOriginalTagsToSplitPartParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(COPY_ORIGINAL_TAGS_TO_SPLIT_PART);
+    let q = q.bind(params.part_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const MARK_TRANSACTION_SPLIT: &str = r"UPDATE transactions
+SET is_split = 1,
+    staged_for_llm = 0,
+    awaiting_split = 0,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct MarkTransactionSplitParams {
+    pub id: i64,
+}
+pub async fn mark_transaction_split<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: MarkTransactionSplitParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(MARK_TRANSACTION_SPLIT);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const RESTORE_UNSPLIT_TRANSACTION: &str = r"UPDATE transactions
+SET is_split = 0,
+    is_reviewed = 0,
+    unsplit_by_user = 1,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct RestoreUnsplitTransactionParams {
+    pub id: i64,
+}
+pub async fn restore_unsplit_transaction<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: RestoreUnsplitTransactionParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(RESTORE_UNSPLIT_TRANSACTION);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const DELETE_SPLIT_PARTS: &str = r"DELETE FROM transactions
+WHERE parent_id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteSplitPartsParams {
+    pub original_id: Option<i64>,
+}
+pub async fn delete_split_parts<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteSplitPartsParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(DELETE_SPLIT_PARTS);
+    let q = q.bind(params.original_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const COPY_ORIGINAL_FIELDS_TO_SPLIT_PARTS: &str = r"UPDATE transactions
+SET account_id = ?1,
+    datetime = ?2,
+    posted_datetime = ?3,
+    original_name = ?4
+WHERE parent_id = ?5";
+#[derive(Debug, Clone, Default)]
+pub struct CopyOriginalFieldsToSplitPartsParams<'a> {
+    pub account_id: i64,
+    pub datetime: crate::database::Timestamp,
+    pub posted_datetime: crate::database::Timestamp,
+    pub original_name: Option<&'a str>,
+    pub original_id: Option<i64>,
+}
+pub async fn copy_original_fields_to_split_parts<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CopyOriginalFieldsToSplitPartsParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(COPY_ORIGINAL_FIELDS_TO_SPLIT_PARTS);
+    let q = q.bind(params.account_id);
+    let q = q.bind(params.datetime);
+    let q = q.bind(params.posted_datetime);
+    let q = q.bind(params.original_name);
+    let q = q.bind(params.original_id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const RESIZE_SPLIT_REMAINDER: &str = r"UPDATE transactions
+SET amount_cents = ?1,
+    is_reviewed = 0,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?2";
+#[derive(Debug, Clone, Default)]
+pub struct ResizeSplitRemainderParams {
+    pub amount_cents: crate::money::Cents,
+    pub id: i64,
+}
+pub async fn resize_split_remainder<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ResizeSplitRemainderParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(RESIZE_SPLIT_REMAINDER);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const SPLIT_PART_FOR_IMPORT: &str = r"SELECT p.id, p.amount_cents, p.category_id
+FROM transactions p
+JOIN transactions o ON o.id = p.parent_id
+WHERE p.source = 'split'
+  AND p.external_id = ?1
+  AND o.external_id = ?2";
+#[derive(Debug, Clone, Default)]
+pub struct SplitPartForImportParams<'a> {
+    pub external_id: &'a str,
+    pub split_of: &'a str,
+}
+pub struct SplitPartForImportRow {
+    pub id: i64,
+    pub amount_cents: crate::money::Cents,
+    pub category_id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for SplitPartForImportRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+            amount_cents: sqlx::Row::try_get(row, 1)?,
+            category_id: sqlx::Row::try_get(row, 2)?,
+        })
+    }
+}
+pub async fn split_part_for_import<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SplitPartForImportParams<'_>,
+) -> Result<SplitPartForImportRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, SplitPartForImportRow>(SPLIT_PART_FOR_IMPORT);
+    let q = q.bind(params.external_id);
+    let q = q.bind(params.split_of);
+    q.fetch_one(executor).await
+}
+pub async fn split_part_for_import_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SplitPartForImportParams<'_>,
+) -> Result<Option<SplitPartForImportRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, SplitPartForImportRow>(SPLIT_PART_FOR_IMPORT);
+    let q = q.bind(params.external_id);
+    let q = q.bind(params.split_of);
+    q.fetch_optional(executor).await
+}
+pub const SET_AWAITING_SPLIT: &str = r"UPDATE transactions
+SET awaiting_split = ?1
+WHERE id = ?2";
+#[derive(Debug, Clone, Default)]
+pub struct SetAwaitingSplitParams {
+    pub awaiting_split: bool,
+    pub id: i64,
+}
+pub async fn set_awaiting_split<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SetAwaitingSplitParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(SET_AWAITING_SPLIT);
+    let q = q.bind(params.awaiting_split);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
 pub const LOG_SYNC_BATCH: &str = r"INSERT INTO plaid_sync_log (item_id, api, added, modified, removed)
 VALUES (?1, ?2, ?3, ?4, ?5)";
 #[derive(Debug, Clone, Default)]
@@ -14830,7 +15487,7 @@ pub async fn log_sync_batch<'e>(
     let q = q.bind(params.removed);
     q.execute(executor).await.map(|_| ())
 }
-pub const SYNCED_TRANSACTION_STATE: &str = r"SELECT is_reviewed, category_id
+pub const SYNCED_TRANSACTION_STATE: &str = r"SELECT is_reviewed, is_split, unsplit_by_user, category_id, staged_for_llm, pfc2_categorized
 FROM transactions
 WHERE external_id = ?1
   AND source = ?2";
@@ -14841,13 +15498,21 @@ pub struct SyncedTransactionStateParams<'a> {
 }
 pub struct SyncedTransactionStateRow {
     pub is_reviewed: bool,
+    pub is_split: bool,
+    pub unsplit_by_user: bool,
     pub category_id: i64,
+    pub staged_for_llm: bool,
+    pub pfc_2_categorized: bool,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for SyncedTransactionStateRow {
     fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             is_reviewed: sqlx::Row::try_get(row, 0)?,
-            category_id: sqlx::Row::try_get(row, 1)?,
+            is_split: sqlx::Row::try_get(row, 1)?,
+            unsplit_by_user: sqlx::Row::try_get(row, 2)?,
+            category_id: sqlx::Row::try_get(row, 3)?,
+            staged_for_llm: sqlx::Row::try_get(row, 4)?,
+            pfc_2_categorized: sqlx::Row::try_get(row, 5)?,
         })
     }
 }
@@ -14887,7 +15552,8 @@ pub const UPSERT_SYNCED_TRANSACTION: &str = r"INSERT INTO transactions (
   is_recurring,
   is_hidden,
   staged_for_llm,
-  pfc2_categorized
+  pfc2_categorized,
+  awaiting_split
 ) VALUES (
   ?1,
   ?2,
@@ -14906,7 +15572,8 @@ pub const UPSERT_SYNCED_TRANSACTION: &str = r"INSERT INTO transactions (
   ?15,
   ?16,
   ?17,
-  ?18
+  ?18,
+  ?19
 )
 ON CONFLICT(source, external_id) DO UPDATE SET
   account_id = excluded.account_id,
@@ -14917,26 +15584,27 @@ ON CONFLICT(source, external_id) DO UPDATE SET
   original_name = excluded.original_name,
   logo_url = excluded.logo_url,
   category_id = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.category_id
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.category_id
     ELSE excluded.category_id
   END,
   is_reviewed = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.is_reviewed
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.is_reviewed
     ELSE excluded.is_reviewed
   END,
   staged_for_llm = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.staged_for_llm
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.staged_for_llm
     ELSE excluded.staged_for_llm
   END,
   pfc2_categorized = CASE
-    WHEN transactions.is_reviewed = 1 THEN transactions.pfc2_categorized
+    WHEN transactions.is_reviewed = 1 OR transactions.is_split = 1 THEN transactions.pfc2_categorized
     ELSE excluded.pfc2_categorized
   END,
+  awaiting_split = excluded.awaiting_split,
   plaid_category = excluded.plaid_category,
   raw_provider_json = excluded.raw_provider_json,
   pending = excluded.pending,
   updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-RETURNING id";
+RETURNING id, is_split";
 #[derive(Debug, Clone, Default)]
 pub struct UpsertSyncedTransactionParams<'a> {
     pub external_id: &'a str,
@@ -14957,14 +15625,17 @@ pub struct UpsertSyncedTransactionParams<'a> {
     pub is_hidden: bool,
     pub staged_for_llm: bool,
     pub pfc_2_categorized: bool,
+    pub awaiting_split: bool,
 }
 pub struct UpsertSyncedTransactionRow {
     pub id: i64,
+    pub is_split: bool,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for UpsertSyncedTransactionRow {
     fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: sqlx::Row::try_get(row, 0)?,
+            is_split: sqlx::Row::try_get(row, 1)?,
         })
     }
 }
@@ -14991,6 +15662,7 @@ pub async fn upsert_synced_transaction<'e>(
     let q = q.bind(params.is_hidden);
     let q = q.bind(params.staged_for_llm);
     let q = q.bind(params.pfc_2_categorized);
+    let q = q.bind(params.awaiting_split);
     q.fetch_one(executor).await
 }
 pub async fn upsert_synced_transaction_opt<'e>(
@@ -15016,6 +15688,7 @@ pub async fn upsert_synced_transaction_opt<'e>(
     let q = q.bind(params.is_hidden);
     let q = q.bind(params.staged_for_llm);
     let q = q.bind(params.pfc_2_categorized);
+    let q = q.bind(params.awaiting_split);
     q.fetch_optional(executor).await
 }
 pub const PLAID_TRANSACTION_IDS_IN_WINDOW: &str = r"SELECT t.external_id
@@ -16312,6 +16985,7 @@ SET merchant_name = CASE WHEN CAST(?1 AS BOOLEAN) = 1 THEN ?2 ELSE merchant_name
     is_reviewed = CASE WHEN CAST(?9 AS BOOLEAN) = 1 THEN 1 ELSE is_reviewed END,
     staged_for_llm = CASE WHEN CAST(?9 AS BOOLEAN) = 1 THEN 0 ELSE staged_for_llm END,
     pfc2_categorized = CASE WHEN CAST(?9 AS BOOLEAN) = 1 THEN 0 ELSE pfc2_categorized END,
+    awaiting_split = CASE WHEN CAST(?9 AS BOOLEAN) = 1 THEN 0 ELSE awaiting_split END,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 WHERE id IN (/*SLICE:ids*/?11)";
 static UPDATE_TRANSACTION_FIELDS_BY_IDS_DYN: std::sync::LazyLock<dynfilter::Compiled> =
@@ -16486,18 +17160,18 @@ SET account_id = ?1,
     amount_cents = ?2,
     datetime = ?3,
     posted_datetime = ?4,
-    merchant_name = ?5,
+    merchant_name = CASE WHEN is_split = 1 THEN merchant_name ELSE ?5 END,
     original_name = ?6,
-    category_id = ?7,
-    is_reviewed = ?8,
-    is_recurring = ?9,
-    is_hidden = ?10,
-    notes = ?11,
+    category_id = CASE WHEN is_split = 1 THEN category_id ELSE ?7 END,
+    is_reviewed = CASE WHEN is_split = 1 THEN is_reviewed ELSE ?8 END,
+    is_recurring = CASE WHEN is_split = 1 THEN is_recurring ELSE ?9 END,
+    is_hidden = CASE WHEN is_split = 1 THEN is_hidden ELSE ?10 END,
+    notes = CASE WHEN is_split = 1 THEN notes ELSE ?11 END,
     staged_for_llm = 0,
     pfc2_categorized = 0,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 WHERE source = ?12 AND external_id = ?13
-RETURNING id";
+RETURNING id, is_split";
 #[derive(Debug, Clone, Default)]
 pub struct UpdateTransactionBySourceExternalIdParams<'a> {
     pub account_id: i64,
@@ -16516,11 +17190,13 @@ pub struct UpdateTransactionBySourceExternalIdParams<'a> {
 }
 pub struct UpdateTransactionBySourceExternalIdRow {
     pub id: i64,
+    pub is_split: bool,
 }
 impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for UpdateTransactionBySourceExternalIdRow {
     fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: sqlx::Row::try_get(row, 0)?,
+            is_split: sqlx::Row::try_get(row, 1)?,
         })
     }
 }
@@ -16568,7 +17244,9 @@ pub const TRANSACTION_RECORDS: &str = r"SELECT
   t.id, t.source, t.external_id, t.amount_cents,
   t.datetime, t.posted_datetime, t.merchant_name, t.original_name, t.logo_url,
   t.plaid_category, t.is_recurring, t.is_reviewed, t.is_hidden, t.pending,
-  t.notes, t.created_at, t.updated_at,
+  t.notes, t.created_at, t.updated_at, t.is_split_remainder,
+  CAST(COALESCE(t.parent_id, t.id) AS INTEGER) AS split_group,
+  CAST(COALESCE((SELECT o.external_id FROM transactions o WHERE o.id = t.parent_id), '') AS TEXT) AS split_of,
   a.connection_id, a.created_at, a.external_id, a.id, a.is_closed, a.is_hidden, a.manual, a.mask, a.name, a.needs_review, a.notes, a.owner_id, a.review_reason, a.subtype, a.type, a.updated_at, a.opened_at, a.closed_at,
   o.name AS owner_name,
   cr.cat_id, cr.cat_name, cr.cat_emoji, cr.group_name, cr.group_emoji, cr.group_kind, cr.sort_order, cr.group_id, cr.group_sort_order, cr.plaid_pfc2_codes
@@ -16579,12 +17257,13 @@ JOIN category_rows cr ON cr.cat_id = t.category_id
 WHERE
   t.staged_for_llm = 0
   AND t.id IN (/*SLICE:ids*/?1) -- :if $1
+  AND t.is_split = 0 -- :if $28
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?2) -- :if $2
   AND t.datetime >= ?3 -- :if $3
   AND t.datetime <  ?4 -- :if $4
   AND t.category_id IN (/*SLICE:category_ids*/?5) -- :if $5
   AND t.id IN (SELECT transaction_id FROM transaction_tags WHERE transaction_tags.tag_id IN (/*SLICE:tag_ids*/?6)) -- :if $6
-  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $27
+  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $29
   AND t.account_id IN (/*SLICE:account_ids*/?7) -- :if $7
   AND a.owner_id IN (/*SLICE:owner_ids*/?8) -- :if $8
   AND t.is_reviewed = ?9 -- :if $9
@@ -16596,25 +17275,27 @@ WHERE
   AND t.amount_cents =  ?15 -- :if $15
   AND t.amount_cents >= ?16 -- :if $16
   AND t.amount_cents <= ?17 -- :if $17
-  AND cr.group_kind != 'TRANSFER' -- :if $28
-  AND cr.group_kind != 'INCOME' -- :if $29
-  AND TRUE -- :if $22
-  AND (t.datetime > ?18 OR (t.datetime = ?18 AND t.id > ?19)) -- :if $23
-  AND (t.datetime < ?18 OR (t.datetime = ?18 AND t.id < ?19)) -- :if $24
-  AND (t.amount_cents > ?20 OR (t.amount_cents = ?20 AND t.id > ?19)) -- :if $25
-  AND (t.amount_cents < ?20 OR (t.amount_cents = ?20 AND t.id < ?19)) -- :if $26
+  AND cr.group_kind != 'TRANSFER' -- :if $30
+  AND cr.group_kind != 'INCOME' -- :if $31
+  AND TRUE -- :if $23
+  AND (t.datetime > ?18 OR (t.datetime = ?18 AND (COALESCE(t.parent_id, t.id) > CAST(?19 AS INTEGER) OR (COALESCE(t.parent_id, t.id) = CAST(?19 AS INTEGER) AND t.id > ?20)))) -- :if $24
+  AND (t.datetime < ?18 OR (t.datetime = ?18 AND (COALESCE(t.parent_id, t.id) < CAST(?19 AS INTEGER) OR (COALESCE(t.parent_id, t.id) = CAST(?19 AS INTEGER) AND t.id < ?20)))) -- :if $25
+  AND (t.amount_cents > ?21 OR (t.amount_cents = ?21 AND t.id > ?20)) -- :if $26
+  AND (t.amount_cents < ?21 OR (t.amount_cents = ?21 AND t.id < ?20)) -- :if $27
 ORDER BY
-  t.amount_cents ASC, -- :if $30
-  t.id ASC, -- :if $30
-  t.amount_cents DESC, -- :if $31
-  t.id DESC, -- :if $31
-  t.datetime ASC, -- :if $32
+  t.amount_cents ASC, -- :if $32
   t.id ASC, -- :if $32
-  t.datetime DESC, -- :if $33
+  t.amount_cents DESC, -- :if $33
   t.id DESC, -- :if $33
+  t.datetime ASC, -- :if $34
+  COALESCE(t.parent_id, t.id) ASC, -- :if $34
   t.id ASC, -- :if $34
-  t.id DESC -- :if $35
-LIMIT ?21";
+  t.datetime DESC, -- :if $35
+  COALESCE(t.parent_id, t.id) DESC, -- :if $35
+  t.id DESC, -- :if $35
+  t.id ASC, -- :if $36
+  t.id DESC -- :if $37
+LIMIT ?22";
 static TRANSACTION_RECORDS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
     dynfilter::compile_with_arg_order(
         TRANSACTION_RECORDS,
@@ -16622,23 +17303,24 @@ static TRANSACTION_RECORDS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::
         dynfilter::Dialect::Sqlite,
         &[
             1usize, 2usize, 3usize, 4usize, 5usize, 6usize, 7usize, 8usize, 9usize, 10usize, 11usize, 12usize, 13usize,
-            14usize, 15usize, 16usize, 17usize, 18usize, 19usize, 20usize, 21usize,
+            14usize, 15usize, 16usize, 17usize, 18usize, 19usize, 20usize, 21usize, 22usize,
         ],
         &[
             dynfilter::Clause {
-                header: 12usize,
+                header: 14usize,
                 connector: dynfilter::Connector::And,
                 items: &[
-                    13usize, 14usize, 15usize, 16usize, 17usize, 18usize, 19usize, 20usize, 21usize, 22usize, 23usize,
-                    24usize, 25usize, 26usize, 27usize, 28usize, 29usize, 30usize, 31usize, 32usize, 33usize, 34usize,
-                    35usize, 36usize, 37usize, 38usize,
+                    15usize, 16usize, 17usize, 18usize, 19usize, 20usize, 21usize, 22usize, 23usize, 24usize, 25usize,
+                    26usize, 27usize, 28usize, 29usize, 30usize, 31usize, 32usize, 33usize, 34usize, 35usize, 36usize,
+                    37usize, 38usize, 39usize, 40usize, 41usize,
                 ],
             },
             dynfilter::Clause {
-                header: 39usize,
+                header: 42usize,
                 connector: dynfilter::Connector::Comma,
                 items: &[
-                    40usize, 41usize, 42usize, 43usize, 44usize, 45usize, 46usize, 47usize, 48usize, 49usize,
+                    43usize, 44usize, 45usize, 46usize, 47usize, 48usize, 49usize, 50usize, 51usize, 52usize, 53usize,
+                    54usize,
                 ],
             },
         ],
@@ -16683,10 +17365,12 @@ pub struct TransactionRecordsParams<'a> {
     pub amount_min: Option<i64>,
     pub amount_max: Option<i64>,
     pub cursor_datetime: crate::database::Timestamp,
+    pub cursor_group: i64,
     pub cursor_id: i64,
     pub cursor_amount: i64,
     pub row_limit: i64,
     pub cursor: TransactionRecordsCursor,
+    pub skip_split_originals: bool,
     pub untagged: bool,
     pub exclude_transfers: bool,
     pub exclude_income: bool,
@@ -16710,6 +17394,9 @@ pub struct TransactionRecordsRow {
     pub notes: Option<String>,
     pub created_at: crate::database::Timestamp,
     pub updated_at: crate::database::Timestamp,
+    pub is_split_remainder: bool,
+    pub split_group: i64,
+    pub split_of: String,
     pub accounts: Accounts,
     pub owner_name: String,
     pub category_rows: CategoryRows,
@@ -16734,38 +17421,41 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TransactionRecordsRow {
             notes: sqlx::Row::try_get(row, 14)?,
             created_at: sqlx::Row::try_get(row, 15)?,
             updated_at: sqlx::Row::try_get(row, 16)?,
+            is_split_remainder: sqlx::Row::try_get(row, 17)?,
+            split_group: sqlx::Row::try_get(row, 18)?,
+            split_of: sqlx::Row::try_get(row, 19)?,
             accounts: Accounts {
-                connection_id: sqlx::Row::try_get(row, 17)?,
-                created_at: sqlx::Row::try_get(row, 18)?,
-                external_id: sqlx::Row::try_get(row, 19)?,
-                id: sqlx::Row::try_get(row, 20)?,
-                is_closed: sqlx::Row::try_get(row, 21)?,
-                is_hidden: sqlx::Row::try_get(row, 22)?,
-                manual: sqlx::Row::try_get(row, 23)?,
-                mask: sqlx::Row::try_get(row, 24)?,
-                name: sqlx::Row::try_get(row, 25)?,
-                needs_review: sqlx::Row::try_get(row, 26)?,
-                notes: sqlx::Row::try_get(row, 27)?,
-                owner_id: sqlx::Row::try_get(row, 28)?,
-                review_reason: sqlx::Row::try_get(row, 29)?,
-                subtype: sqlx::Row::try_get(row, 30)?,
-                r#type: sqlx::Row::try_get(row, 31)?,
-                updated_at: sqlx::Row::try_get(row, 32)?,
-                opened_at: sqlx::Row::try_get(row, 33)?,
-                closed_at: sqlx::Row::try_get(row, 34)?,
+                connection_id: sqlx::Row::try_get(row, 20)?,
+                created_at: sqlx::Row::try_get(row, 21)?,
+                external_id: sqlx::Row::try_get(row, 22)?,
+                id: sqlx::Row::try_get(row, 23)?,
+                is_closed: sqlx::Row::try_get(row, 24)?,
+                is_hidden: sqlx::Row::try_get(row, 25)?,
+                manual: sqlx::Row::try_get(row, 26)?,
+                mask: sqlx::Row::try_get(row, 27)?,
+                name: sqlx::Row::try_get(row, 28)?,
+                needs_review: sqlx::Row::try_get(row, 29)?,
+                notes: sqlx::Row::try_get(row, 30)?,
+                owner_id: sqlx::Row::try_get(row, 31)?,
+                review_reason: sqlx::Row::try_get(row, 32)?,
+                subtype: sqlx::Row::try_get(row, 33)?,
+                r#type: sqlx::Row::try_get(row, 34)?,
+                updated_at: sqlx::Row::try_get(row, 35)?,
+                opened_at: sqlx::Row::try_get(row, 36)?,
+                closed_at: sqlx::Row::try_get(row, 37)?,
             },
-            owner_name: sqlx::Row::try_get(row, 35)?,
+            owner_name: sqlx::Row::try_get(row, 38)?,
             category_rows: CategoryRows {
-                cat_id: sqlx::Row::try_get(row, 36)?,
-                cat_name: sqlx::Row::try_get(row, 37)?,
-                cat_emoji: sqlx::Row::try_get(row, 38)?,
-                group_name: sqlx::Row::try_get(row, 39)?,
-                group_emoji: sqlx::Row::try_get(row, 40)?,
-                group_kind: sqlx::Row::try_get(row, 41)?,
-                sort_order: sqlx::Row::try_get(row, 42)?,
-                group_id: sqlx::Row::try_get(row, 43)?,
-                group_sort_order: sqlx::Row::try_get(row, 44)?,
-                plaid_pfc_2_codes: sqlx::Row::try_get(row, 45)?,
+                cat_id: sqlx::Row::try_get(row, 39)?,
+                cat_name: sqlx::Row::try_get(row, 40)?,
+                cat_emoji: sqlx::Row::try_get(row, 41)?,
+                group_name: sqlx::Row::try_get(row, 42)?,
+                group_emoji: sqlx::Row::try_get(row, 43)?,
+                group_kind: sqlx::Row::try_get(row, 44)?,
+                sort_order: sqlx::Row::try_get(row, 45)?,
+                group_id: sqlx::Row::try_get(row, 46)?,
+                group_sort_order: sqlx::Row::try_get(row, 47)?,
+                plaid_pfc_2_codes: sqlx::Row::try_get(row, 48)?,
             },
         })
     }
@@ -16796,11 +17486,13 @@ pub async fn transaction_records<'e>(
         dynfilter::Arg::Active,
         dynfilter::Arg::Active,
         dynfilter::Arg::Active,
+        dynfilter::Arg::Active,
         dynfilter::Arg::Flag(matches!(params.cursor, TransactionRecordsCursor::None)),
         dynfilter::Arg::Flag(matches!(params.cursor, TransactionRecordsCursor::DatetimeGt)),
         dynfilter::Arg::Flag(matches!(params.cursor, TransactionRecordsCursor::DatetimeLt)),
         dynfilter::Arg::Flag(matches!(params.cursor, TransactionRecordsCursor::AmountGt)),
         dynfilter::Arg::Flag(matches!(params.cursor, TransactionRecordsCursor::AmountLt)),
+        dynfilter::Arg::Flag(params.skip_split_originals),
         dynfilter::Arg::Flag(params.untagged),
         dynfilter::Arg::Flag(params.exclude_transfers),
         dynfilter::Arg::Flag(params.exclude_income),
@@ -16848,9 +17540,10 @@ pub async fn transaction_records<'e>(
             dynfilter::Bind::Arg(15usize) => q.bind(params.amount_min.unwrap()),
             dynfilter::Bind::Arg(16usize) => q.bind(params.amount_max.unwrap()),
             dynfilter::Bind::Arg(17usize) => q.bind(params.cursor_datetime),
-            dynfilter::Bind::Arg(18usize) => q.bind(params.cursor_id),
-            dynfilter::Bind::Arg(19usize) => q.bind(params.cursor_amount),
-            dynfilter::Bind::Arg(20usize) => q.bind(params.row_limit),
+            dynfilter::Bind::Arg(18usize) => q.bind(params.cursor_group),
+            dynfilter::Bind::Arg(19usize) => q.bind(params.cursor_id),
+            dynfilter::Bind::Arg(20usize) => q.bind(params.cursor_amount),
+            dynfilter::Bind::Arg(21usize) => q.bind(params.row_limit),
             _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
         };
     }
@@ -16864,12 +17557,13 @@ JOIN category_rows cr ON cr.cat_id = t.category_id -- :if $18
 WHERE
   t.staged_for_llm = 0
   AND t.id IN (/*SLICE:ids*/?1) -- :if $1
+  AND t.is_split = 0 -- :if $19
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?2) -- :if $2
   AND t.datetime >= ?3 -- :if $3
   AND t.datetime <  ?4 -- :if $4
   AND t.category_id IN (/*SLICE:category_ids*/?5) -- :if $5
   AND t.id IN (SELECT transaction_id FROM transaction_tags WHERE transaction_tags.tag_id IN (/*SLICE:tag_ids*/?6)) -- :if $6
-  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $19
+  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $20
   AND t.account_id IN (/*SLICE:account_ids*/?7) -- :if $7
   AND a.owner_id IN (/*SLICE:owner_ids*/?8) -- :if $8
   AND t.is_reviewed = ?9 -- :if $9
@@ -16896,7 +17590,7 @@ static COUNT_TRANSACTION_RECORDS_DYN: std::sync::LazyLock<dynfilter::Compiled> =
             connector: dynfilter::Connector::And,
             items: &[
                 5usize, 6usize, 7usize, 8usize, 9usize, 10usize, 11usize, 12usize, 13usize, 14usize, 15usize, 16usize,
-                17usize, 18usize, 19usize, 20usize, 21usize, 22usize, 23usize, 24usize,
+                17usize, 18usize, 19usize, 20usize, 21usize, 22usize, 23usize, 24usize, 25usize,
             ],
         }],
     )
@@ -16921,6 +17615,7 @@ pub struct CountTransactionRecordsParams<'a> {
     pub amount_min: Option<i64>,
     pub amount_max: Option<i64>,
     pub excluded_kinds: Option<&'a [String]>,
+    pub skip_split_originals: bool,
     pub untagged: bool,
 }
 pub struct CountTransactionRecordsRow {
@@ -16956,6 +17651,7 @@ pub async fn count_transaction_records<'e>(
         dynfilter::Arg::from_option(&params.amount_min),
         dynfilter::Arg::from_option(&params.amount_max),
         dynfilter::Arg::Slice(params.excluded_kinds.map(<[_]>::len)),
+        dynfilter::Arg::Flag(params.skip_split_originals),
         dynfilter::Arg::Flag(params.untagged),
     ];
     let (sql, binds) = COUNT_TRANSACTION_RECORDS_DYN.build(&args);
@@ -17027,6 +17723,7 @@ pub async fn count_transaction_records_opt<'e>(
         dynfilter::Arg::from_option(&params.amount_min),
         dynfilter::Arg::from_option(&params.amount_max),
         dynfilter::Arg::Slice(params.excluded_kinds.map(<[_]>::len)),
+        dynfilter::Arg::Flag(params.skip_split_originals),
         dynfilter::Arg::Flag(params.untagged),
     ];
     let (sql, binds) = COUNT_TRANSACTION_RECORDS_DYN.build(&args);
@@ -17087,12 +17784,13 @@ JOIN accounts a ON a.id = t.account_id -- :if $8
 JOIN category_rows cr ON cr.cat_id = t.category_id -- :if $18
 WHERE
   t.id IN (/*SLICE:ids*/?1) -- :if $1
+  AND t.is_split = 0 -- :if $19
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?2) -- :if $2
   AND t.datetime >= ?3 -- :if $3
   AND t.datetime <  ?4 -- :if $4
   AND t.category_id IN (/*SLICE:category_ids*/?5) -- :if $5
   AND t.id IN (SELECT transaction_id FROM transaction_tags WHERE transaction_tags.tag_id IN (/*SLICE:tag_ids*/?6)) -- :if $6
-  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $19
+  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $20
   AND t.account_id IN (/*SLICE:account_ids*/?7) -- :if $7
   AND a.owner_id IN (/*SLICE:owner_ids*/?8) -- :if $8
   AND t.is_reviewed = ?9 -- :if $9
@@ -17120,7 +17818,7 @@ static TRANSACTION_RECORDS_SUMMARY_DYN: std::sync::LazyLock<dynfilter::Compiled>
             connector: dynfilter::Connector::And,
             items: &[
                 11usize, 12usize, 13usize, 14usize, 15usize, 16usize, 17usize, 18usize, 19usize, 20usize, 21usize,
-                22usize, 23usize, 24usize, 25usize, 26usize, 27usize, 28usize, 29usize, 30usize,
+                22usize, 23usize, 24usize, 25usize, 26usize, 27usize, 28usize, 29usize, 30usize, 31usize,
             ],
         }],
     )
@@ -17145,6 +17843,7 @@ pub struct TransactionRecordsSummaryParams<'a> {
     pub amount_min: Option<i64>,
     pub amount_max: Option<i64>,
     pub excluded_kinds: Option<&'a [String]>,
+    pub skip_split_originals: bool,
     pub untagged: bool,
 }
 pub struct TransactionRecordsSummaryRow {
@@ -17190,6 +17889,7 @@ pub async fn transaction_records_summary<'e>(
         dynfilter::Arg::from_option(&params.amount_min),
         dynfilter::Arg::from_option(&params.amount_max),
         dynfilter::Arg::Slice(params.excluded_kinds.map(<[_]>::len)),
+        dynfilter::Arg::Flag(params.skip_split_originals),
         dynfilter::Arg::Flag(params.untagged),
     ];
     let (sql, binds) = TRANSACTION_RECORDS_SUMMARY_DYN.build(&args);
@@ -17261,6 +17961,7 @@ pub async fn transaction_records_summary_opt<'e>(
         dynfilter::Arg::from_option(&params.amount_min),
         dynfilter::Arg::from_option(&params.amount_max),
         dynfilter::Arg::Slice(params.excluded_kinds.map(<[_]>::len)),
+        dynfilter::Arg::Flag(params.skip_split_originals),
         dynfilter::Arg::Flag(params.untagged),
     ];
     let (sql, binds) = TRANSACTION_RECORDS_SUMMARY_DYN.build(&args);
@@ -17316,12 +18017,13 @@ JOIN category_rows cr ON cr.cat_id = t.category_id
 WHERE
   t.staged_for_llm = 0
   AND t.id IN (/*SLICE:ids*/?1) -- :if $1
+  AND t.is_split = 0 -- :if $18
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?2) -- :if $2
   AND t.datetime >= ?3 -- :if $3
   AND t.datetime <  ?4 -- :if $4
   AND t.category_id IN (/*SLICE:category_ids*/?5) -- :if $5
   AND t.id IN (SELECT transaction_id FROM transaction_tags WHERE transaction_tags.tag_id IN (/*SLICE:tag_ids*/?6)) -- :if $6
-  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $18
+  AND t.id NOT IN (SELECT transaction_id FROM transaction_tags) -- :if $19
   AND t.account_id IN (/*SLICE:account_ids*/?7) -- :if $7
   AND a.owner_id IN (/*SLICE:owner_ids*/?8) -- :if $8
   AND t.is_reviewed = ?9 -- :if $9
@@ -17333,8 +18035,8 @@ WHERE
   AND t.amount_cents =  ?15 -- :if $15
   AND t.amount_cents >= ?16 -- :if $16
   AND t.amount_cents <= ?17 -- :if $17
-  AND cr.group_kind != 'TRANSFER' -- :if $19
-  AND cr.group_kind != 'INCOME' -- :if $20";
+  AND cr.group_kind != 'TRANSFER' -- :if $20
+  AND cr.group_kind != 'INCOME' -- :if $21";
 static TRANSACTION_IDS_BY_FILTER_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
     dynfilter::compile_with_arg_order(
         TRANSACTION_IDS_BY_FILTER,
@@ -17349,7 +18051,7 @@ static TRANSACTION_IDS_BY_FILTER_DYN: std::sync::LazyLock<dynfilter::Compiled> =
             connector: dynfilter::Connector::And,
             items: &[
                 5usize, 6usize, 7usize, 8usize, 9usize, 10usize, 11usize, 12usize, 13usize, 14usize, 15usize, 16usize,
-                17usize, 18usize, 19usize, 20usize, 21usize, 22usize, 23usize, 24usize, 25usize,
+                17usize, 18usize, 19usize, 20usize, 21usize, 22usize, 23usize, 24usize, 25usize, 26usize,
             ],
         }],
     )
@@ -17373,6 +18075,7 @@ pub struct TransactionIDsByFilterParams<'a> {
     pub exact_amount: Option<i64>,
     pub amount_min: Option<i64>,
     pub amount_max: Option<i64>,
+    pub skip_split_originals: bool,
     pub untagged: bool,
     pub exclude_transfers: bool,
     pub exclude_income: bool,
@@ -17409,6 +18112,7 @@ pub async fn transaction_ids_by_filter<'e>(
         dynfilter::Arg::from_option(&params.exact_amount),
         dynfilter::Arg::from_option(&params.amount_min),
         dynfilter::Arg::from_option(&params.amount_max),
+        dynfilter::Arg::Flag(params.skip_split_originals),
         dynfilter::Arg::Flag(params.untagged),
         dynfilter::Arg::Flag(params.exclude_transfers),
         dynfilter::Arg::Flag(params.exclude_income),
@@ -17845,6 +18549,7 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("CountCategoriesByGroup", COUNT_CATEGORIES_BY_GROUP),
     ("DeleteCategoryGroup", DELETE_CATEGORY_GROUP),
     ("CategoryInfo", CATEGORY_INFO),
+    ("UncategorizeSplitOriginals", UNCATEGORIZE_SPLIT_ORIGINALS),
     ("DeleteCategory", DELETE_CATEGORY),
     ("UpdateCategorySortOrder", UPDATE_CATEGORY_SORT_ORDER),
     ("CountNonSentinelCategories", COUNT_NON_SENTINEL_CATEGORIES),
@@ -17950,6 +18655,11 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("TagsByRuleIDs", TAGS_BY_RULE_IDS),
     ("AccountsByRuleIDs", ACCOUNTS_BY_RULE_IDS),
     ("RetroactiveRuleTransactionIDs", RETROACTIVE_RULE_TRANSACTION_IDS),
+    ("DeleteRuleSplitLines", DELETE_RULE_SPLIT_LINES),
+    ("InsertRuleSplitLine", INSERT_RULE_SPLIT_LINE),
+    ("InsertRuleSplitLineTag", INSERT_RULE_SPLIT_LINE_TAG),
+    ("RuleSplitLines", RULE_SPLIT_LINES),
+    ("RuleSplitLineTags", RULE_SPLIT_LINE_TAGS),
     ("CreateSimpleFinAccessToken", CREATE_SIMPLE_FIN_ACCESS_TOKEN),
     ("SimpleFinAccessTokens", SIMPLE_FIN_ACCESS_TOKENS),
     ("SimpleFinTokenSecrets", SIMPLE_FIN_TOKEN_SECRETS),
@@ -17965,6 +18675,18 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("ResetSimpleFinTokenSyncedAt", RESET_SIMPLE_FIN_TOKEN_SYNCED_AT),
     ("SimpleFinTokenSecretByConnID", SIMPLE_FIN_TOKEN_SECRET_BY_CONN_ID),
     ("SpendingTransactions", SPENDING_TRANSACTIONS),
+    ("SplitStates", SPLIT_STATES),
+    ("SplitPartStates", SPLIT_PART_STATES),
+    ("InsertSplitPart", INSERT_SPLIT_PART),
+    ("UpdateSplitPart", UPDATE_SPLIT_PART),
+    ("CopyOriginalTagsToSplitPart", COPY_ORIGINAL_TAGS_TO_SPLIT_PART),
+    ("MarkTransactionSplit", MARK_TRANSACTION_SPLIT),
+    ("RestoreUnsplitTransaction", RESTORE_UNSPLIT_TRANSACTION),
+    ("DeleteSplitParts", DELETE_SPLIT_PARTS),
+    ("CopyOriginalFieldsToSplitParts", COPY_ORIGINAL_FIELDS_TO_SPLIT_PARTS),
+    ("ResizeSplitRemainder", RESIZE_SPLIT_REMAINDER),
+    ("SplitPartForImport", SPLIT_PART_FOR_IMPORT),
+    ("SetAwaitingSplit", SET_AWAITING_SPLIT),
     ("LogSyncBatch", LOG_SYNC_BATCH),
     ("SyncedTransactionState", SYNCED_TRANSACTION_STATE),
     ("UpsertSyncedTransaction", UPSERT_SYNCED_TRANSACTION),

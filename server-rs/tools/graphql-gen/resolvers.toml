@@ -3,6 +3,14 @@ type = "Transaction"
 field = "tags"
 
 [[resolver]]
+type = "Transaction"
+field = "splitParent"
+
+[[resolver]]
+type = "Transaction"
+field = "splitParts"
+
+[[resolver]]
 type = "Connection"
 field = "provider"
 
@@ -49,6 +57,10 @@ field = "tags"
 [[resolver]]
 type = "Rule"
 field = "accounts"
+
+[[resolver]]
+type = "Rule"
+field = "split"
 
 [[resolver]]
 type = "Asset"

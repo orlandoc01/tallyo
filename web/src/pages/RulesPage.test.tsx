@@ -94,6 +94,43 @@ describe('RulesPage', () => {
     expect(screen.getByRole('button', { name: /^Filters$/i })).toBeInTheDocument()
   })
 
+  it('summarizes split rules in their rows', async () => {
+    await renderAndWait()
+
+    expect(screen.getByText('Split: 60% 🍏 Groceries, rest 🛍️ Shopping · Priority 5')).toBeInTheDocument()
+    expect(screen.getByText('Split: -$2,400.00 🛰️ Interest, $650.00 💡 Utilities, rest ↔️ Transfer · Priority 0')).toBeInTheDocument()
+  })
+
+  it('saves a changed percent on a split rule and updates its summary', async () => {
+    const user = userEvent.setup()
+    await renderAndWait()
+    await user.click(screen.getByRole('button', { name: /whole foods/i }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('A split rule divides each matching transaction into parts as it syncs.')).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/apply retroactively/i)).not.toBeInTheDocument()
+
+    const percent = within(dialog).getByRole('spinbutton', { name: 'Percent for part 1' })
+    await user.clear(percent)
+    await user.type(percent, '75')
+    await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await screen.findByText('Split: 75% 🍏 Groceries, rest 🛍️ Shopping · Priority 5')).toBeInTheDocument()
+    expect(screen.queryByText(/Split: 60%/)).not.toBeInTheDocument()
+  })
+
+  it('shows the server error when a split rule is rejected', async () => {
+    const user = userEvent.setup()
+    await renderAndWait()
+    await user.click(screen.getByRole('button', { name: /whole foods/i }))
+    const dialog = screen.getByRole('dialog')
+    server.use(graphql.link('/query').mutation('UpdateRule', () => HttpResponse.json({ errors: [{ message: 'split rules are not supported yet' }] })))
+
+    await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
+
+    expect(await within(dialog).findByText(/split rules are not supported yet/)).toBeInTheDocument()
+  })
+
   it('shows empty state when no rules exist', async () => {
     mockQuery('Rules', { rules: { __typename: 'RuleList', items: [] } })
 

@@ -1,5 +1,6 @@
 import type { Account, AccountSnapshot, AnalysisInput, AnalysisReport, AnalysisView, Asset, BudgetReport, BudgetReportHistory, Connection, HistoricalNetWorthReport, Holding, NetWorthReport, Owner, PlaidCredential, PlaidItem, RecurringCharge, SimpleFinAccessToken, SimpleFinConnection, Tag, Transaction } from '../../types/graphql'
 import { assets, categories, categoryGroups, classifierLabels, dateString, DAY, money, monthDate, mulberry32, owners, tags } from './shared'
+import { UNCATEGORIZED_CATEGORY_ID } from '../../utils/categoryTint'
 
 type DemoData = {
   accounts: Account[]
@@ -19,6 +20,7 @@ type DemoData = {
   plaidItems: PlaidItem[]
   recurringCharges: RecurringCharge[]
   simpleFinAccessTokens: SimpleFinAccessToken[]
+  splitOriginals: Transaction[]
   tags: Tag[]
 }
 
@@ -47,7 +49,7 @@ export function buildDemoData(today = new Date()): DemoData {
   }))
   const snapshots = buildSnapshots(accounts, now)
   for (const account of accounts) account.latestSnapshot = snapshots.find((snapshot) => snapshot.accountId === account.id && snapshot.date === dateString(now)) ?? null
-  const transactions = buildTransactions(accounts, now)
+  const { transactions, splitOriginals } = withDemoSplit(buildTransactions(accounts, now))
   const updatedTags = tags.map((tag) => ({ ...tag, transactionCount: transactions.filter((transaction) => transaction.tags.some((item) => item.id === tag.id)).length }))
   transactions.forEach((transaction) => { transaction.tags = transaction.tags.map((tag) => updatedTags.find((item) => item.id === tag.id) ?? tag) })
   const reports = buildBudgetReports(transactions, now)
@@ -60,7 +62,7 @@ export function buildDemoData(today = new Date()): DemoData {
     { __typename: 'Connection', id: 'conn-simplefin', name: 'Capital One', owner: owners[1], isActive: true, provider: simpleFin.connections[0] },
     { __typename: 'Connection', id: 'conn-evm', name: 'Family Wallet', owner: owners[1], isActive: true, provider: { __typename: 'EVMWallet', address: '0x8f3a92c41b7e5d60a1f4e2b9c7d3a5e6f1b2c3d4', chainIds: ['eth', 'base', 'arb'] } },
   ]
-  return { accounts, accountSnapshots: snapshots, allTransactions: transactions, analysisReportForInput: analysisReportFor(accounts), assets, budgetReport: reports[0], budgetReportHistory: { items: reports }, categories, categoryGroups, connections, historicalNetWorthReport: netWorthReports.history, netWorthReport: netWorthReports.current, owners, plaidCredentials: credentials, plaidItems: [plaidItem], recurringCharges: recurringChargesFor(transactions, now), simpleFinAccessTokens: [simpleFin], tags: updatedTags }
+  return { accounts, accountSnapshots: snapshots, allTransactions: transactions, analysisReportForInput: analysisReportFor(accounts), assets, budgetReport: reports[0], budgetReportHistory: { items: reports }, categories, categoryGroups, connections, historicalNetWorthReport: netWorthReports.history, netWorthReport: netWorthReports.current, owners, plaidCredentials: credentials, plaidItems: [plaidItem], recurringCharges: recurringChargesFor(transactions, now), simpleFinAccessTokens: [simpleFin], splitOriginals, tags: updatedTags }
 }
 
 function buildSnapshots(accounts: Account[], today: Date) {
@@ -93,7 +95,7 @@ function buildTransactions(accounts: Account[], today: Date) {
   const create = (monthOffset: number, index: number, day: number, amount: number, merchantName: string, categoryId: string, accountId: string, recurring = false, tagIds: string[] = []): Transaction => {
     const datetime = `${dateString(monthDate(today, monthOffset, day))}T12:00:00Z`
     const unreviewed = monthOffset === 0 && (index === 20 || index === 21)
-    return { __typename: 'Transaction', id: `demo-txn-${monthOffset}-${index}`, account: account(accountId), amount: money(amount), datetime, postedDatetime: datetime, merchantName, originalName: merchantName.toUpperCase(), logoUrl: null, category: unreviewed ? category('0') : category(categoryId), isRecurring: recurring, isReviewed: !unreviewed, notes: null, plaidCategory: null, pending: monthOffset === 0 && index === 21, isHidden: monthOffset === 0 && index === 22, tags: tagIds.map(tag), createdAt: datetime, updatedAt: datetime }
+    return { __typename: 'Transaction', id: `demo-txn-${monthOffset}-${index}`, account: account(accountId), amount: money(amount), datetime, postedDatetime: datetime, merchantName, originalName: merchantName.toUpperCase(), logoUrl: null, category: unreviewed ? category(UNCATEGORIZED_CATEGORY_ID) : category(categoryId), isRecurring: recurring, isReviewed: !unreviewed, notes: null, plaidCategory: null, pending: monthOffset === 0 && index === 21, isHidden: monthOffset === 0 && index === 22, tags: tagIds.map(tag), splitParent: null, splitParts: [], isSplitRemainder: false, createdAt: datetime, updatedAt: datetime }
   }
   return Array.from({ length: 12 }, (_, monthOffset) => {
     const variance = (amount: number, spread: number) => amount + (random() - 0.5) * spread
@@ -111,12 +113,19 @@ function buildTransactions(accounts: Account[], today: Date) {
   }).flat()
 }
 
+function withDemoSplit(ledger: Transaction[]) {
+  const original = ledger.find((transaction) => transaction.id === 'demo-txn-1-20')!
+  const part = (suffix: string, amount: number, categoryId: string, notes: string | null): Transaction => ({ ...original, id: `${original.id}-${suffix}`, amount, category: categories.find((item) => item.id === categoryId)!, notes, splitParent: original })
+  const parts = [part('a', 19.95, '1', null), part('b', 10, '5', 'Household supplies')]
+  return { transactions: ledger.flatMap((transaction) => transaction === original ? parts : [transaction]), splitOriginals: [original] }
+}
+
 function buildBudgetReports(transactions: Transaction[], today: Date) {
   return Array.from({ length: 12 }, (_, offset) => budgetReportFor(transactions, today, offset))
 }
 
 // Fixed targets so some lines land over budget instead of tracking actuals.
-const budgetTargets: Record<string, number> = { '0': 50, '1': 450, '2': 150, '5': 200, '6': 250, '7': 60, '8': 60, '9': 0, '10': 2_450, '11': 190, '12': 20, '13': 300 }
+const budgetTargets: Record<string, number> = { [UNCATEGORIZED_CATEGORY_ID]: 50, '1': 450, '2': 150, '5': 200, '6': 250, '7': 60, '8': 60, '9': 0, '10': 2_450, '11': 190, '12': 20, '13': 300 }
 
 function budgetReportFor(transactions: Transaction[], today: Date, offset: number): BudgetReport {
   const month = dateString(monthDate(today, offset, 1)).slice(0, 7)

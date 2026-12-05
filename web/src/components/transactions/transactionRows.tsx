@@ -8,7 +8,7 @@ export interface TransactionRowContext {
   onCategoryChange?: (transaction: Transaction, category: Category) => void
   onDetailsOpen: (transaction: Transaction) => void
   selectedIds?: Set<string>
-  toggleSelected?: (id: string) => void
+  toggleSelected?: (id: string, isPart?: boolean) => void
   updatingCategoryIds: Set<string>
 }
 

@@ -448,6 +448,32 @@ CREATE TABLE rule_accounts (
 CREATE INDEX idx_rule_accounts_account
 ON rule_accounts(account_id);
 
+CREATE TABLE rule_split_line_tags (
+    line_id INTEGER NOT NULL REFERENCES rule_split_lines(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (line_id, tag_id)
+);
+
+CREATE INDEX idx_rule_split_line_tags_tag ON rule_split_line_tags(tag_id);
+
+CREATE TABLE rule_split_lines (
+    id INTEGER PRIMARY KEY,
+    rule_id INTEGER NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    allocation TEXT NOT NULL CHECK (allocation IN ('FIXED', 'PERCENT', 'REMAINDER')),
+    amount_cents INTEGER,
+    percent_bp INTEGER,
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    merchant_name TEXT,
+    notes TEXT,
+    is_hidden BOOLEAN NOT NULL DEFAULT 0,
+    UNIQUE (rule_id, position),
+    CHECK ((allocation = 'FIXED') = (amount_cents IS NOT NULL)),
+    CHECK ((allocation = 'PERCENT') = (percent_bp IS NOT NULL))
+);
+
+CREATE INDEX idx_rule_split_lines_category ON rule_split_lines(category_id);
+
 CREATE TABLE rule_tags (
     rule_id INTEGER NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
     tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
@@ -632,7 +658,7 @@ CREATE TABLE transactions (
     source TEXT NOT NULL DEFAULT 'plaid',
     staged_for_llm BOOLEAN NOT NULL DEFAULT 0,
     updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-);
+, parent_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE, is_split BOOLEAN NOT NULL DEFAULT 0, is_split_remainder BOOLEAN NOT NULL DEFAULT 0, split_position INTEGER NOT NULL DEFAULT 0, awaiting_split BOOLEAN NOT NULL DEFAULT 0, unsplit_by_user BOOLEAN NOT NULL DEFAULT 0);
 
 CREATE INDEX idx_transactions_account ON transactions(account_id);
 
@@ -641,7 +667,10 @@ ON transactions(amount_cents DESC, id DESC);
 
 CREATE INDEX idx_transactions_category ON transactions(category_id);
 
-CREATE INDEX idx_transactions_datetime_id ON transactions(datetime DESC, id DESC);
+CREATE INDEX idx_transactions_datetime_group_id
+ON transactions(datetime DESC, COALESCE(parent_id, id) DESC, id DESC);
+
+CREATE INDEX idx_transactions_parent ON transactions(parent_id) WHERE parent_id IS NOT NULL;
 
 CREATE INDEX idx_transactions_reviewed_merchant_key_datetime
 ON transactions(LTRIM(LOWER(COALESCE(NULLIF(merchant_name, ''), original_name))), datetime DESC, id DESC)
@@ -649,11 +678,10 @@ WHERE is_reviewed = 1;
 
 CREATE UNIQUE INDEX idx_transactions_source_external ON transactions(source, external_id);
 
-CREATE INDEX idx_transactions_staged_for_llm
-ON transactions(staged_for_llm);
-
 CREATE INDEX idx_transactions_staged_for_llm_datetime
 ON transactions(datetime DESC) WHERE staged_for_llm = 1;
+
+CREATE INDEX idx_transactions_staged_for_llm_split ON transactions(staged_for_llm, is_split);
 
 CREATE VIRTUAL TABLE transactions_fts USING fts5(
   merchant_name, original_name, notes,
@@ -726,6 +754,12 @@ CREATE TRIGGER assets_fts_au AFTER UPDATE OF identifier, name ON assets BEGIN
   VALUES (new.id, new.identifier, new.name);
 END;
 
+CREATE TRIGGER categories_split_rules_bd
+BEFORE DELETE ON categories
+BEGIN
+    DELETE FROM rules WHERE id IN (SELECT rule_id FROM rule_split_lines WHERE category_id = OLD.id);
+END;
+
 CREATE TRIGGER plaid_sync_log_retention_sweep
 AFTER UPDATE OF trigger_sweep ON retention_sweeps
 FOR EACH ROW WHEN NEW.id = 'plaid_sync_log_retention' AND NEW.trigger_sweep = 1
@@ -788,12 +822,14 @@ END;
 
 CREATE TRIGGER transaction_tags_count_delete
 AFTER DELETE ON transaction_tags
+WHEN NOT EXISTS (SELECT 1 FROM transactions WHERE id = OLD.transaction_id AND is_split = 1)
 BEGIN
     UPDATE tags SET transaction_count = transaction_count - 1 WHERE id = OLD.tag_id;
 END;
 
 CREATE TRIGGER transaction_tags_count_insert
 AFTER INSERT ON transaction_tags
+WHEN NOT EXISTS (SELECT 1 FROM transactions WHERE id = NEW.transaction_id AND is_split = 1)
 BEGIN
     UPDATE tags SET transaction_count = transaction_count + 1 WHERE id = NEW.tag_id;
 END;
@@ -818,4 +854,20 @@ BEGIN
   VALUES('delete', old.id, old.merchant_name, old.original_name, old.notes);
   INSERT INTO transactions_fts(rowid, merchant_name, original_name, notes)
   VALUES (new.id, new.merchant_name, new.original_name, new.notes);
+END;
+
+CREATE TRIGGER transactions_split_tag_counts
+AFTER UPDATE OF is_split ON transactions
+WHEN OLD.is_split <> NEW.is_split
+BEGIN
+    UPDATE tags
+    SET transaction_count = transaction_count + CASE WHEN NEW.is_split = 1 THEN -1 ELSE 1 END
+    WHERE id IN (SELECT tag_id FROM transaction_tags WHERE transaction_id = NEW.id);
+END;
+
+CREATE TRIGGER transactions_split_tags_bd
+BEFORE DELETE ON transactions
+WHEN OLD.is_split = 1
+BEGIN
+    DELETE FROM transaction_tags WHERE transaction_id = OLD.id;
 END;

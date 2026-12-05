@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use chrono::NaiveDate;
 use rand::Rng;
-use sqlx::{Executor, Sqlite, SqlitePool};
+use sqlx::SqlitePool;
 
 use crate::{
     accounts::store::account_by_id,
@@ -19,12 +19,13 @@ use crate::{
 use super::{
     categories::category_by_id,
     query::{FilterValues, local_id, local_ids, query_cursor},
+    splits::{ensure_not_split_original, ensure_not_split_part, ids_without},
     transaction_targets::{resolve_bulk_target_ids, transactions_by_ids},
     transaction_updates::{replace_transaction_tags, update_params},
 };
 
 const UPDATES_REQUIRED: &str = "updates is required";
-const TRANSACTION_NOT_FOUND: &str = "transaction not found";
+pub(super) const TRANSACTION_NOT_FOUND: &str = "transaction not found";
 
 pub async fn transaction_by_id(pool: &SqlitePool, id: i64) -> Result<Option<Transaction>> {
     let values = FilterValues::from_filter(None, vec![id])?;
@@ -55,14 +56,9 @@ pub async fn transactions(pool: &SqlitePool, query: TransactionQuery) -> Result<
     }
     let edges = rows
         .into_iter()
-        .map(Transaction::from)
-        .map(|node| {
-            let cursor = super::super::encode_cursor(&Cursor {
-                datetime: node.datetime,
-                id: node.id,
-                amount: node.amount,
-            });
-            TransactionEdge { node, cursor }
+        .map(|row| TransactionEdge {
+            cursor: super::super::encode_cursor(&row_cursor(&row)),
+            node: row.into(),
         })
         .collect::<Vec<_>>();
     Ok(TransactionConnection {
@@ -158,19 +154,17 @@ pub async fn create_transaction(pool: &SqlitePool, input: CreateTransactionInput
 }
 
 pub async fn update_transaction(pool: &SqlitePool, id: i64, updates: &TransactionUpdates) -> Result<Transaction> {
-    let params = update_params(updates, &[id])?;
+    let params = update_params(updates)?;
     let tags = updates
         .tag_ids
         .as_deref()
         .map(|tag_ids| local_ids(Some(tag_ids), GlobalIdType::Tag))
         .transpose()?;
-    if !params.changed && tags.is_none() {
-        return transaction_by_id(pool, id).await?.ok_or_else(transaction_not_found);
-    }
     database::with_tx(pool, |transaction| {
         Box::pin(async move {
+            ensure_not_split_original(&mut **transaction, id).await?;
             if params.changed
-                && queries::update_transaction_fields_by_ids(&mut **transaction, params.query()).await? == 0
+                && queries::update_transaction_fields_by_ids(&mut **transaction, params.query(&[id])).await? == 0
             {
                 return Err(transaction_not_found());
             }
@@ -196,38 +190,45 @@ pub async fn bulk_update_transactions(
 ) -> Result<Vec<Transaction>> {
     let updates = updates.ok_or_else(|| anyhow!(UPDATES_REQUIRED))?;
     let ids = resolve_bulk_target_ids(pool, transaction_ids, filter).await?;
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let params = update_params(updates, &ids)?;
+    let params = update_params(updates)?;
     let tags = updates
         .tag_ids
         .as_deref()
         .map(|tag_ids| local_ids(Some(tag_ids), GlobalIdType::Tag))
         .transpose()?;
-    if params.changed || tags.is_some() {
-        let updated_ids = ids.clone();
-        database::with_tx(pool, |transaction| {
-            Box::pin(async move {
-                if params.changed {
-                    queries::update_transaction_fields_by_ids(&mut **transaction, params.query()).await?;
-                }
-                if let Some(tags) = tags {
-                    replace_transaction_tags(transaction, &updated_ids, &tags).await?;
-                }
-                Ok(())
-            })
+    let ids = database::with_tx(pool, |transaction| {
+        Box::pin(async move {
+            let ids = ids_without(&mut **transaction, ids, |state| state.is_split).await?;
+            if ids.is_empty() {
+                return Ok(ids);
+            }
+            if params.changed {
+                queries::update_transaction_fields_by_ids(&mut **transaction, params.query(&ids)).await?;
+            }
+            if let Some(tags) = tags {
+                replace_transaction_tags(transaction, &ids, &tags).await?;
+            }
+            Ok(ids)
         })
-        .await?;
-    }
+    })
+    .await?;
     transactions_by_ids(pool, &ids).await
 }
 
-pub async fn delete_transaction(executor: impl Executor<'_, Database = Sqlite>, id: i64) -> Result<bool> {
-    queries::delete_transactions_by_ids(executor, queries::DeleteTransactionsByIDsParams { ids: &[id] })
-        .await
-        .map(|rows| rows > 0)
-        .map_err(Into::into)
+pub async fn delete_transaction(pool: &SqlitePool, id: i64) -> Result<bool> {
+    database::with_tx(pool, |transaction| {
+        Box::pin(async move {
+            ensure_not_split_part(&mut **transaction, id).await?;
+            queries::delete_transactions_by_ids(
+                &mut **transaction,
+                queries::DeleteTransactionsByIDsParams { ids: &[id] },
+            )
+            .await
+            .map(|rows| rows > 0)
+            .map_err(Into::into)
+        })
+    })
+    .await
 }
 
 pub async fn bulk_delete_transactions(
@@ -236,13 +237,22 @@ pub async fn bulk_delete_transactions(
     filter: Option<&crate::schema::TransactionsFilter>,
 ) -> Result<i64> {
     let ids = resolve_bulk_target_ids(pool, transaction_ids, filter).await?;
-    if ids.is_empty() {
-        return Ok(0);
-    }
-    queries::delete_transactions_by_ids(pool, queries::DeleteTransactionsByIDsParams { ids: &ids })
-        .await
-        .map(|rows| rows as i64)
-        .map_err(Into::into)
+    database::with_tx(pool, |transaction| {
+        Box::pin(async move {
+            let ids = ids_without(&mut **transaction, ids, |state| state.parent_id.is_some()).await?;
+            if ids.is_empty() {
+                return Ok(0);
+            }
+            queries::delete_transactions_by_ids(
+                &mut **transaction,
+                queries::DeleteTransactionsByIDsParams { ids: &ids },
+            )
+            .await
+            .map(|rows| rows as i64)
+            .map_err(Into::into)
+        })
+    })
+    .await
 }
 
 pub async fn export_transaction_page(
@@ -259,25 +269,28 @@ pub async fn export_transaction_page(
     .await?;
     let has_more = rows.len() > limit;
     rows.truncate(limit);
-    let next = has_more.then(|| {
-        let row = rows.last().expect("over-fetch leaves a page row");
-        Cursor {
-            datetime: row.datetime.into(),
-            id: row.id,
-            amount: Default::default(),
-        }
-    });
+    let next = has_more.then(|| row_cursor(rows.last().expect("over-fetch leaves a page row")));
     Ok((
         rows.into_iter()
             .map(|row| ExportTransaction {
                 external_id: row.external_id.clone(),
                 source: row.source.clone(),
+                split_of: row.split_of.clone(),
                 owner_name: row.owner_name.clone(),
                 transaction: row.into(),
             })
             .collect(),
         next,
     ))
+}
+
+fn row_cursor(row: &queries::TransactionRecordsRow) -> Cursor {
+    Cursor {
+        datetime: row.datetime.into(),
+        group: row.split_group,
+        id: row.id,
+        amount: row.amount_cents,
+    }
 }
 
 fn trimmed(value: Option<&str>) -> Option<String> {
@@ -462,19 +475,18 @@ mod tests {
         let cursor = first.page_info.end_cursor.clone();
         let second = transactions(&pool, query(Some(1), cursor.clone())).await?;
         assert_eq!(second.edges[0].node.id, old);
-        let backward = transactions(
-            &pool,
-            TransactionQuery {
-                filter: None,
-                sort: None,
-                first: None,
-                after: None,
-                last: Some(1),
-                before: cursor,
-            },
-        )
-        .await?;
-        assert_eq!(backward.edges[0].node.id, old);
+        let last_before = |before| TransactionQuery {
+            last: Some(1),
+            before,
+            ..query(None, None)
+        };
+        let backward = transactions(&pool, last_before(second.page_info.end_cursor)).await?;
+        assert_eq!(backward.edges[0].node.id, new);
+        assert_eq!(
+            (backward.page_info.has_previous_page, backward.page_info.has_next_page),
+            (false, true)
+        );
+        assert!(transactions(&pool, last_before(cursor)).await?.edges.is_empty());
         let summary = transactions_summary(&pool, None).await?;
         assert_eq!(
             (
@@ -523,22 +535,86 @@ mod tests {
         let pool = crate::database::dbtest::open().await?;
         crate::database::dbtest::assert_query_plan_omits(
             &pool,
-            "SELECT COUNT(t.id) FROM transactions t WHERE t.staged_for_llm = 0",
+            "SELECT COUNT(t.id) FROM transactions t WHERE t.staged_for_llm = 0 AND t.is_split = 0",
             &["SEARCH a", "SEARCH c", "SEARCH cg"],
         )
         .await?;
         crate::database::dbtest::assert_query_plan_uses(
             &pool,
-            "SELECT COUNT(t.id) FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.staged_for_llm = 0 AND a.owner_id IN (1)",
+            "SELECT COUNT(t.id) FROM transactions t WHERE t.staged_for_llm = 0 AND t.is_split = 0",
+            &["USING COVERING INDEX idx_transactions_staged_for_llm_split (staged_for_llm=? AND is_split=?)"],
+        )
+        .await?;
+        crate::database::dbtest::assert_query_plan_uses(
+            &pool,
+            super::super::llm_store::SIMILAR_CATEGORIZED_BY_MERCHANTS_SQL,
+            &["idx_transactions_reviewed_merchant_key_datetime"],
+        )
+        .await?;
+        crate::database::dbtest::assert_query_plan_uses(
+            &pool,
+            "SELECT id FROM transactions WHERE parent_id IN (1, 2)",
+            &["USING COVERING INDEX idx_transactions_parent (parent_id=?)"],
+        )
+        .await?;
+        crate::database::dbtest::assert_query_plan_uses(
+            &pool,
+            "SELECT COUNT(t.id) FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.staged_for_llm = 0 AND t.is_split = 0 AND a.owner_id IN (1)",
             &["idx_accounts_owner"],
         )
         .await?;
         crate::database::dbtest::assert_query_plan_uses(
             &pool,
-            "SELECT COUNT(t.id) FROM transactions t JOIN category_rows cr ON cr.cat_id = t.category_id WHERE t.staged_for_llm = 0 AND cr.group_kind NOT IN ('INCOME')",
+            "SELECT COUNT(t.id) FROM transactions t JOIN category_rows cr ON cr.cat_id = t.category_id WHERE t.staged_for_llm = 0 AND t.is_split = 0 AND cr.group_kind NOT IN ('INCOME')",
             &["SEARCH c", "SEARCH cg"],
         )
         .await?;
+        Ok(())
+    }
+
+    const DATE_SORTED_LIST_SQL: &str = "SELECT t.id, CAST(COALESCE((SELECT o.external_id FROM transactions o WHERE o.id = t.parent_id), '') AS TEXT) AS split_of, a.name, o.name, cr.cat_name FROM transactions t JOIN accounts a ON a.id = t.account_id JOIN owners o ON o.id = a.owner_id JOIN category_rows cr ON cr.cat_id = t.category_id WHERE t.staged_for_llm = 0 AND t.is_split = 0";
+
+    const SPLIT_GROUP: &str = "COALESCE(t.parent_id, t.id)";
+
+    #[tokio::test]
+    async fn date_sorted_lists_read_in_index_order() -> Result<()> {
+        let pool = crate::database::dbtest::open().await?;
+        let account_id = account(&pool, "plan-account").await?;
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+             INSERT INTO transactions (account_id, category_id, amount_cents, datetime, posted_datetime, external_id)
+             SELECT ?, 0, i, '2026-01-01T12:00:00Z', '2026-01-01T12:00:00Z', 'plan-' || i FROM n",
+        )
+        .bind(account_id)
+        .execute(&pool)
+        .await?;
+        // Without statistics the planner prefers the staged_for_llm index and sorts.
+        sqlx::query("ANALYZE").execute(&pool).await?;
+
+        for (comparison, direction) in [("<", "DESC"), (">", "ASC")] {
+            let group_order = format!("{SPLIT_GROUP} {direction},");
+            let group_before = format!("({SPLIT_GROUP} {comparison} CAST(");
+            let group_equal = format!("({SPLIT_GROUP} = CAST(");
+            for fragment in [&group_order, &group_before, &group_equal] {
+                assert!(queries::TRANSACTION_RECORDS.contains(fragment.as_str()), "{fragment}");
+            }
+            let order = format!("ORDER BY t.datetime {direction}, {group_order} t.id {direction} LIMIT 51");
+            let cursor = format!(
+                "AND (t.datetime {comparison} '2026-01-01T12:00:00Z' OR (t.datetime = '2026-01-01T12:00:00Z' AND {group_before}5 AS INTEGER) OR {group_equal}5 AS INTEGER) AND t.id {comparison} 5))))"
+            );
+            let first_page = format!("{DATE_SORTED_LIST_SQL} {order}");
+            let cursor_page = format!("{DATE_SORTED_LIST_SQL} {cursor} {order}");
+            for (query, access) in [
+                (&first_page, "SCAN t USING INDEX idx_transactions_datetime_group_id"),
+                (
+                    &cursor_page,
+                    &*format!("SEARCH t USING INDEX idx_transactions_datetime_group_id (datetime{comparison}?)"),
+                ),
+            ] {
+                crate::database::dbtest::assert_query_plan_uses(&pool, query, &[access]).await?;
+                crate::database::dbtest::assert_query_plan_omits(&pool, query, &["USE TEMP B-TREE"]).await?;
+            }
+        }
         Ok(())
     }
 }

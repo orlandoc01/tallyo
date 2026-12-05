@@ -27,6 +27,7 @@ async function submitPrefilledRule(user: ReturnType<typeof userEvent.setup>) {
   expect(within(dialog).getAllByRole('checkbox', { name: new RegExp(accounts[0].name) })[0]).toBeChecked()
   await user.click(within(dialog).getByRole('button', { name: /category/i }))
   await user.click(screen.getByRole('button', { name: `${categories[0].emoji} ${categories[0].name}` }))
+  await user.type(within(dialog).getByLabelText(/merchant pattern/i), 'Target')
   await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
 }
 

@@ -56,6 +56,7 @@ impl From<queries::TransactionRecordsRow> for Transaction {
             plaid_category: row.plaid_category,
             pending: row.pending,
             is_hidden: row.is_hidden,
+            is_split_remainder: row.is_split_remainder,
             created_at: row.created_at.into(),
             updated_at: row.updated_at.into(),
         }

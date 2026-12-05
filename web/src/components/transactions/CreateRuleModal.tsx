@@ -6,13 +6,13 @@ import { amountToInputValue } from '../../utils/amount'
 import { FormError } from '../common/FormControls'
 import { Modal, ModalActions } from '../common/Modal'
 import { ModalHeader } from '../common/ModalHeader'
-import { ToggleSettingRow } from '../common/ToggleSwitch'
 import { useSaveAction } from '../../hooks/useSaveAction'
 import { useTags } from '../../hooks/useEntityQueries'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { RuleFormFields } from './RuleFormFields'
+import { RuleFormFields, RuleRetroactiveRow, RuleTemplateStatus } from './RuleFormFields'
 import { RuleSheet } from './RuleSheet'
-import { ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
+import { RULE_SPLIT_SUBTITLE } from './ruleSplitCopy'
+import { canSubmitRule, ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
 
 function initialAmountRange(filter: TransactionsFilter) {
   if (filter.exactAmount !== undefined) {
@@ -58,18 +58,20 @@ export function CreateRuleModal({
   >(CREATE_RULE_MUTATION)
   const { tags } = useTags()
 
-  const canSubmit = !!fields.categoryId || !!fields.merchantName.trim() || fields.tagIds.length > 0 || fields.shouldHide
+  const split = fields.mode === 'split'
+  const canSubmit = canSubmitRule(fields)
 
   async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault()
     setError(null)
+    if (fields.templateIssue) return
 
     if (!canSubmit) {
       setError('Choose a merchant name, category, tag, or hide matching transactions before creating a rule.')
       return
     }
 
-    const input: CreateRuleInput = { applyRetroactively, ...ruleInputFromFields(fields) }
+    const input: CreateRuleInput = { ...(split ? {} : { applyRetroactively }), ...ruleInputFromFields(fields) }
     if (fields.shouldHide) input.changes.isHidden = true
 
     await save(() => createRule({ input }), () => { onCreated?.(); onClose() })
@@ -80,15 +82,17 @@ export function CreateRuleModal({
   }
 
   return (
-    <Modal onClose={onClose} scrollable size="lg">
-      <ModalHeader onClose={onClose} subtitle="Use the current transaction filters to prefill a backend auto-categorization rule." title="Create rule" />
+    <Modal onClose={onClose} scrollable size="xl">
+      <ModalHeader onClose={onClose} subtitle={split ? RULE_SPLIT_SUBTITLE : 'Use the current transaction filters to prefill a backend auto-categorization rule.'} title="Create rule" />
 
       <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
         {error ? <FormError>{error}</FormError> : null}
 
         <RuleFormFields accounts={accounts} categories={categories} fields={fields} tags={tags} />
 
-        <ToggleSettingRow checked={applyRetroactively} onChange={setApplyRetroactively} title="Apply retroactively" />
+        <RuleRetroactiveRow applyRetroactively={applyRetroactively} fields={fields} onChange={setApplyRetroactively} />
+
+        <RuleTemplateStatus fields={fields} />
 
         <ModalActions busy={saving} busyLabel="Creating..." className="pt-2" disabled={saving || !canSubmit} onCancel={onClose} submitLabel="Submit rule" />
       </form>

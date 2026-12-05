@@ -1,5 +1,6 @@
 import type { Category } from '../../types/graphql'
 import { accountDisplayLabel } from '../../utils/accounts'
+import { AMOUNT_SIGN_HINT } from '../../utils/amount'
 import { FormError, FormWarning } from '../common/FormControls'
 import { MobileFilterFooter } from '../common/MobileFilterFooter'
 import { MobileSheet } from '../common/MobileFilterDropdown'
@@ -44,7 +45,7 @@ export function CreateTransactionSheet({ categories, form, onClose }: {
       <SheetField expanded={open === 'notes'} label="Notes" multiline onChange={(notes) => patch({ notes })} onToggle={toggle('notes')} placeholder="Add a note" value={draft.notes} />
       <SheetToggleRow checked={draft.isHidden} label="Hidden" onChange={(isHidden) => patch({ isHidden })} />
       <SheetToggleRow checked={draft.isRecurring} label="Recurring" onChange={(isRecurring) => patch({ isRecurring })} />
-      <p className="py-3 text-xs text-text-3">Use positive amounts for spending and negative amounts for refunds or credits.</p>
+      <p className="py-3 text-xs text-text-3">{AMOUNT_SIGN_HINT}</p>
       {visibleAccounts.length === 0 ? <FormWarning className="mb-3">Add an account before creating transactions.</FormWarning> : null}
     </MobileSheet>
   )

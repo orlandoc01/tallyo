@@ -18,8 +18,9 @@ use crate::{
 use super::{
     PlaidClientFactory, fields_from_plaid_account,
     store::{
-        accounts_by_item, create_connection, create_evm_wallet, owner_by_id, plaid_item_by_id, plaid_item_secret_by_id,
-        reset_item_sync, set_plaid_product_flags, upsert_account, upsert_plaid_item,
+        accounts_by_item, connection_by_plaid_item_id, create_connection, create_evm_wallet, owner_by_id,
+        plaid_item_by_id, plaid_item_secret_by_id, reset_item_sync, set_plaid_product_flags, upsert_account,
+        upsert_plaid_item,
     },
     types::CompleteLinkUpdatePayload,
 };
@@ -164,6 +165,14 @@ impl LinkService {
             .ok_or_else(|| ApiError::bad_input(format!("plaid item {item_id} not found")))?;
         if self.syncer.sync_item(item_id).await.is_ok() {
             self.sync_product_flags(item_id).await?;
+            let connection = connection_by_plaid_item_id(&self.pool, item_id)
+                .await?
+                .ok_or_else(|| anyhow!("no connection for plaid item {item_id}"))?;
+            self.events.publish(AccountsCreated {
+                connection_id: connection.connection.id,
+                provider: SourceTable::PlaidItems,
+                source_id: item_id,
+            });
         }
         let item = plaid_item_by_id(&self.pool, item_id)
             .await?
@@ -269,7 +278,7 @@ fn is_evm_address(address: &str) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use anyhow::Result;
+    use anyhow::{Result, ensure};
     use wiremock::MockServer;
 
     use crate::{
@@ -282,11 +291,16 @@ mod tests {
         utils::future::BoxFuture,
     };
 
-    struct FakeItemSyncer;
+    struct FakeItemSyncer {
+        fails: bool,
+    }
 
     impl ItemSyncer for FakeItemSyncer {
-        fn sync_item<'a>(&'a self, _item_id: i64) -> BoxFuture<'a, Result<()>> {
-            Box::pin(async { Ok(()) })
+        fn sync_item<'a>(&'a self, item_id: i64) -> BoxFuture<'a, Result<()>> {
+            Box::pin(async move {
+                ensure!(!self.fails, "sync plaid item {item_id} failed");
+                Ok(())
+            })
         }
     }
 
@@ -309,7 +323,7 @@ mod tests {
         let credential_id = create_plaid_credential(&pool).await?;
         let events = EventBus::default();
         let mut subscriber = events.register_subscriber("test");
-        let syncer: Arc<dyn ItemSyncer> = Arc::new(FakeItemSyncer);
+        let syncer: Arc<dyn ItemSyncer> = Arc::new(FakeItemSyncer { fails: false });
         let service = LinkService {
             pool: pool.clone(),
             clients: Arc::new(PlaidClientFactory::with_base_url(pool.clone(), server.uri())),
@@ -325,15 +339,28 @@ mod tests {
             .await?;
         assert_eq!(exchange.accounts.len(), 1);
         assert_eq!(exchange.item.institution_id.as_deref(), Some("ins"));
-        assert_eq!(subscriber.recv().await.unwrap().provider, SourceTable::PlaidItems);
+        let linked = subscriber.recv().await.unwrap();
+        assert_eq!(linked.provider, SourceTable::PlaidItems);
+        assert_eq!(linked.source_id, exchange.item.id);
         assert_eq!(
             service.create_update_link_token(exchange.item.id).await?.link_token,
             "link"
         );
+
+        let failing_service = LinkService {
+            pool: pool.clone(),
+            clients: service.clients.clone(),
+            syncer: Arc::new(FakeItemSyncer { fails: true }),
+            events: events.clone(),
+        };
+        failing_service.complete_link_update(exchange.item.id).await?;
+        assert!(subscriber.try_recv().is_err());
+
         assert!(
             service.complete_link_update(exchange.item.id).await?.item.health_state
                 == crate::accounts::PlaidItemHealthState::Healthy
         );
+        assert_eq!(subscriber.try_recv().ok(), Some(linked));
 
         let wallet = service
             .link_evm_wallet(

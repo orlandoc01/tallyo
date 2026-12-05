@@ -4,6 +4,35 @@ All notable changes to Tallyo. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+### Changed
+- **Replaced wallet holdings are flagged for review** (e871125d). A DeBank wallet snapshot that keeps less than 10% of the previous snapshot's value in the same assets is retried and then flagged. A real full swap or withdrawal flags too: choose "Use provider balance" in the review.
+
+### Fixed
+- A DeBank wallet whose snapshot kept deviating was retried without end and stalled the wallets behind it (e871125d).
+
+## [0.5.0] - 2026-12-05
+
+### Added
+- **Split transactions.** A posted transaction can be split by hand into two or more parts that sum to its amount, each with its own category, merchant name, notes, tags, and hidden flag. Parts replace the original in lists, spending, budgets, cash flow, and category and tag counts; unsplitting removes the parts and returns the original to Review. When the bank later changes the original's amount, the server adds, adjusts, or removes one Remainder part; date, account, and description changes are copied to the parts. Sorting by date keeps a split's parts together. A split original cannot be updated and a single part cannot be deleted; bulk update skips originals and bulk delete skips parts. Pending transactions cannot be split. CSV export lists parts with a new last column, `split_of` (the original's external id). API: `splitTransaction` and `unsplitTransaction` (`write:transactions`), `Transaction.splitParent`, `Transaction.splitParts`, `Transaction.isSplitRemainder`. MCP: `split_transaction` and `unsplit_transaction` (the latter requires `confirm: true`); `list_transactions` rows carry `splitParentId` and `isSplitRemainder`, and `get_transaction` on an original returns `splitParts`. Migrations 0010 and 0011 add the split columns on `transactions` and replace two indexes.
+- **Split rules.** A rule can carry a split template in place of a category: fixed and percent lines plus one remainder line, each with a category and optional merchant name, note, tags, and hidden flag. A matching posted transaction that is unreviewed and not yet split is split at sync; a pending match waits in Review and is split when it posts. This includes unreviewed transactions that existed before the rule, at their next sync. Split rules cannot be applied retroactively, and CSV import never splits. A transaction that was unsplit is never split by a rule again. Deleting a category used by a template line deletes the rule. API: `Rule.split`, `split` on `CreateRuleInput` and `UpdateRuleInput`, `RuleSplitLine`, `RuleSplitAllocation`. MCP: `list_rules` returns the template and `create_rule` accepts it. Migration 0012 adds the `rule_split_lines` and `rule_split_line_tags` tables and two columns on `transactions`.
+- **Plaid: share more accounts on Update login.** The update flow now lets you select additional accounts at an institution that is already linked (Plaid ignores this for OAuth institutions that show their own account selection). Balances refresh right after the update instead of at the next daily sync.
+
+### Changed
+- **DeBank wallet sync cross-checks its answers.** DeBank's API sometimes returns another address's data. Each request is now repeated until two answers agree (three for an empty answer), with a 5 second pause between attempts and at most 8 attempts; a wallet whose answers never agree gets no snapshot and is retried later. A wallet sync takes about a minute where it took a few seconds.
+- A rule needs a merchant or original-name pattern before the form will submit; the server already required one.
+- Transaction details stay open on the Transactions page when an edit moves the row out of the current filter.
+
+### Fixed
+- The daily balance sync no longer dies until restart when a Plaid security has several holding rows and none is the aggregate.
+- An `Authorization` header with a scheme and no token returns 401 instead of panicking the request.
+- Net worth history no longer panics when a sampled time falls in an hour that daylight saving repeats or skips.
+- `transactions(last:, before:)` and `transactions(first:, before:)` honor the cursor; before, they ignored it.
+- The web app recognises the Uncategorized category on real data. Since 0.3.1, Review offered Approve on uncategorized rows (and "Approve all" included them), Categories offered Delete on Uncategorized, and it lacked its grey tint.
+- After Select all on a list longer than its loaded pages, a row edit could empty the list to "No transactions"; a refetched later page could render above the first.
+
+### Security
+- `jsonwebtoken` 12 moves to the patched `curve25519-dalek` (RUSTSEC-2026-0620); `react-router` 8.5.3 and `vite` 6.4.6 clear the `npm audit` high findings.
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

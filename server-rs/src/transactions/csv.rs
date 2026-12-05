@@ -9,7 +9,7 @@ use crate::{
     transactions::{ExportTransaction, ImportRow, ImportRowError},
 };
 
-pub const EXPORT_CSV_HEADER: [&str; 16] = [
+pub const EXPORT_CSV_HEADER: [&str; 17] = [
     "external_id",
     "source",
     "datetime",
@@ -26,6 +26,7 @@ pub const EXPORT_CSV_HEADER: [&str; 16] = [
     "is_reviewed",
     "is_hidden",
     "pending",
+    "split_of",
 ];
 
 pub fn normalize_datetime(value: &str) -> Result<DateTime<Utc>> {
@@ -131,6 +132,7 @@ pub fn parse_import_csv(reader: impl Read) -> Result<(Vec<ImportRow>, Vec<Import
                 notes: value("notes").to_owned(),
                 is_recurring: value("is_recurring").eq_ignore_ascii_case("true"),
                 is_hidden: value("is_hidden").eq_ignore_ascii_case("true"),
+                split_of: value("split_of").to_owned(),
             });
             Ok((rows, errors))
         },
@@ -158,6 +160,7 @@ pub fn export_row(row: &ExportTransaction) -> Vec<String> {
         transaction.is_reviewed.to_string(),
         transaction.is_hidden.to_string(),
         transaction.pending.to_string(),
+        safe_csv_text(&row.split_of),
     ]
 }
 
@@ -194,6 +197,20 @@ mod tests {
         let (rows, errors) = parse_import_csv("account_id,datetime,amount,merchant_name\n,2026-09-06,1,Coffee\na,2026-09-06,no,Coffee\na,2026-09-06,1,Coffee\n".as_bytes()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(errors.iter().map(|error| error.row).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn reads_split_of_and_accepts_files_without_the_column() {
+        let (rows, errors) = parse_import_csv(
+            "account_id,datetime,amount,merchant_name,split_of\na,2026-09-06,1,Coffee,coffee-1\n".as_bytes(),
+        )
+        .unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(rows[0].split_of, "coffee-1");
+        let (rows, errors) =
+            parse_import_csv("account_id,datetime,amount,merchant_name\na,2026-09-06,1,Coffee\n".as_bytes()).unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(rows[0].split_of, "");
     }
 
     #[test]

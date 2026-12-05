@@ -9,12 +9,12 @@ import { Button } from '../common/Button'
 import { FormError } from '../common/FormControls'
 import { Modal, ModalActions } from '../common/Modal'
 import { ModalHeader } from '../common/ModalHeader'
-import { ToggleSettingRow } from '../common/ToggleSwitch'
 import { useSaveAction } from '../../hooks/useSaveAction'
 import { SheetDangerAction } from '../common/SheetDangerAction'
-import { RuleFormFields } from './RuleFormFields'
+import { RuleFormFields, RuleRetroactiveRow, RuleTemplateStatus } from './RuleFormFields'
 import { RuleSheet } from './RuleSheet'
-import { ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
+import { RULE_SPLIT_SUBTITLE } from './ruleSplitCopy'
+import { canSubmitRule, ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
 
 export function EditRuleModal({
   rule,
@@ -44,6 +44,7 @@ export function EditRuleModal({
     tagIds: rule.tags?.map((tag) => tag.id) ?? [],
     shouldHide: rule.shouldHide ?? false,
     priority: String(rule.priority),
+    split: rule.split,
   })
   const [applyRetroactively, setApplyRetroactively] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -57,11 +58,13 @@ export function EditRuleModal({
   const [{ fetching: deleting }, deleteRule] = useMutation(DELETE_RULE_MUTATION)
 
   const hasRecurringAction = rule.shouldBeRecurring !== null && rule.shouldBeRecurring !== undefined
-  const canSubmit = !!fields.categoryId || !!fields.merchantName.trim() || fields.tagIds.length > 0 || fields.shouldHide || hasRecurringAction
+  const split = fields.mode === 'split'
+  const canSubmit = canSubmitRule(fields, hasRecurringAction)
 
   async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault()
     setError(null)
+    if (fields.templateIssue) return
 
     if (!canSubmit) {
       setError('Choose a merchant name, category, tag, or hide matching transactions before saving.')
@@ -70,7 +73,7 @@ export function EditRuleModal({
 
     const input: UpdateRuleInput = {
       id: rule.id,
-      applyRetroactively,
+      ...(split ? {} : { applyRetroactively }),
       ...ruleInputFromFields(fields),
     }
     if (fields.shouldHide) input.changes.isHidden = true
@@ -126,15 +129,17 @@ export function EditRuleModal({
   }
 
   return (
-    <Modal onClose={onClose} scrollable size="lg">
-      <ModalHeader onClose={onClose} subtitle="Update the rule fields. Optionally apply the new settings retroactively." title="Edit rule" />
+    <Modal onClose={onClose} scrollable size="xl">
+      <ModalHeader onClose={onClose} subtitle={split ? RULE_SPLIT_SUBTITLE : 'Update the rule fields. Optionally apply the new settings retroactively.'} title="Edit rule" />
 
       <form aria-describedby={formErrorId} className="mt-6 space-y-4" onSubmit={handleSubmit}>
         {error ? <FormError id={formErrorId}>{error}</FormError> : null}
 
         <RuleFormFields accounts={accounts} categories={categories} fields={fields} includePriority tags={tags} />
 
-        <ToggleSettingRow checked={applyRetroactively} onChange={setApplyRetroactively} title="Apply retroactively" />
+        <RuleRetroactiveRow applyRetroactively={applyRetroactively} fields={fields} onChange={setApplyRetroactively} />
+
+        <RuleTemplateStatus fields={fields} />
 
         <div className="flex items-center justify-between gap-3 pt-2">
           <Button disabled={fetching} onClick={handleDelete} type="button" variant={confirmDelete ? 'danger-solid' : 'danger'}>

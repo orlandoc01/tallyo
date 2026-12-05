@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import { Split } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { RecurringCharge } from '../../types/graphql'
 import { categoryTint } from '../../utils/categoryTint'
@@ -12,9 +13,15 @@ import { Card } from '../common/FormControls'
 import { StatBlock, StatGrid } from '../common/StatBlock'
 import { CategoryTag, Tag } from '../common/Tag'
 import { TransactionAmount } from '../common/TransactionAmount'
-import { type CadenceGroup, chargeAccount, type RecurringStats } from './recurringCadence'
+import { type CadenceGroup, chargeAccount, chargeSplitPartCount, type RecurringStats } from './recurringCadence'
 
 const GRID_COLUMNS = 'minmax(180px,2fr) minmax(100px,1fr) minmax(130px,1.5fr) minmax(150px,1.5fr) minmax(90px,110px)'
+
+function RecurringSplitTag({ charge }: { charge: RecurringCharge }) {
+  const partCount = chargeSplitPartCount(charge)
+  if (partCount === 0) return null
+  return <Tag className="shrink-0" title={`Split into ${partCount} parts. Recurring tracks the full bank payment.`}><Split aria-hidden className="h-3 w-3" />Split</Tag>
+}
 
 export function RecurringStatsCard({ stats }: { stats: RecurringStats }) {
   const rows: Array<{ label: string; value: ReactNode }> = [
@@ -63,6 +70,7 @@ export function RecurringCadenceCard({ group, onSelect, selectAction = 'transact
               <span className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-sm font-medium text-text-1">{charge.merchantName}</span>
                 {charge.status === 'EARLY_DETECTION' ? <Tag className="shrink-0">Early detection</Tag> : null}
+                <RecurringSplitTag charge={charge} />
               </span>
               <span className={clsx(dataGridTextCell, 'text-text-3')}>{formatDisplayDate(charge.lastDate)}</span>
               <span className="flex min-w-0 items-center">{charge.category ? <CategoryTag category={charge.category} /> : <span className="text-text-muted">—</span>}</span>
@@ -82,7 +90,10 @@ export function RecurringCadenceCard({ group, onSelect, selectAction = 'transact
           >
             <EmojiAvatar emoji={charge.category?.emoji ?? '•'} tint={charge.category ? categoryTint(charge.category) : 'gray'} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-text-1">{charge.merchantName}</span>
+              <span className="flex items-center gap-2">
+                <span className="truncate text-sm font-medium text-text-1">{charge.merchantName}</span>
+                <RecurringSplitTag charge={charge} />
+              </span>
               <span className="block truncate text-xs text-text-muted">{chargeAccount(charge)}</span>
             </span>
             <TransactionAmount amount={charge.estimatedAmount} />

@@ -682,6 +682,37 @@ pub enum Role {
     strum_macros::EnumString,
     strum_macros::EnumIter,
 )]
+#[graphql(name = "RuleSplitAllocation")]
+pub enum RuleSplitAllocation {
+    #[graphql(name = "FIXED")]
+    #[serde(rename = "FIXED")]
+    #[strum(serialize = "FIXED")]
+    Fixed,
+    #[graphql(name = "PERCENT")]
+    #[serde(rename = "PERCENT")]
+    #[strum(serialize = "PERCENT")]
+    Percent,
+    #[graphql(name = "REMAINDER")]
+    #[serde(rename = "REMAINDER")]
+    #[strum(serialize = "REMAINDER")]
+    Remainder,
+}
+
+#[derive(
+    async_graphql::Enum,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    strum_macros::Display,
+    strum_macros::EnumString,
+    strum_macros::EnumIter,
+)]
 #[graphql(name = "SortDirection")]
 pub enum SortDirection {
     #[graphql(name = "ASC")]
@@ -1160,6 +1191,9 @@ pub struct CreateRuleInput {
     #[graphql(name = "applyRetroactively")]
     #[serde(rename = "applyRetroactively")]
     pub apply_retroactively: Option<bool>,
+    #[graphql(name = "split")]
+    #[serde(rename = "split")]
+    pub split: Option<Vec<RuleSplitLineInput>>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1800,6 +1834,40 @@ pub struct ResolveBalanceReviewInput {
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "RuleSplitLineInput")]
+#[serde(deny_unknown_fields)]
+pub struct RuleSplitLineInput {
+    #[graphql(name = "allocation")]
+    #[serde(rename = "allocation")]
+    pub allocation: RuleSplitAllocation,
+    /// Send on a FIXED line only.
+    #[graphql(name = "amount")]
+    #[serde(rename = "amount")]
+    pub amount: Option<crate::money::Cents>,
+    /// Percent of the original's amount, 0–100. PERCENT lines only.
+    #[graphql(name = "percent")]
+    #[serde(rename = "percent")]
+    pub percent: Option<f64>,
+    #[graphql(name = "categoryId")]
+    #[serde(rename = "categoryId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub category_id: async_graphql::ID,
+    #[graphql(name = "merchantName")]
+    #[serde(rename = "merchantName")]
+    pub merchant_name: Option<String>,
+    #[graphql(name = "notes")]
+    #[serde(rename = "notes")]
+    pub notes: Option<String>,
+    #[graphql(name = "tagIds")]
+    #[serde(rename = "tagIds")]
+    #[schemars(with = "Option<Vec<crate::ids::GlobalId>>")]
+    pub tag_ids: Option<Vec<async_graphql::ID>>,
+    #[graphql(name = "isHidden")]
+    #[serde(rename = "isHidden")]
+    pub is_hidden: Option<bool>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "RulesInput")]
 #[serde(deny_unknown_fields)]
 pub struct RulesInput {
@@ -1939,6 +2007,52 @@ pub struct SpendingFilter {
     #[graphql(name = "untagged")]
     #[serde(rename = "untagged")]
     pub untagged: Option<bool>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "SplitPartInput")]
+#[serde(deny_unknown_fields)]
+pub struct SplitPartInput {
+    /// Send to keep an existing part. Leave out to create one.
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "Option<crate::ids::GlobalId>")]
+    pub id: Option<async_graphql::ID>,
+    #[graphql(name = "amount")]
+    #[serde(rename = "amount")]
+    pub amount: crate::money::Cents,
+    #[graphql(name = "categoryId")]
+    #[serde(rename = "categoryId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub category_id: async_graphql::ID,
+    #[graphql(name = "merchantName")]
+    #[serde(rename = "merchantName")]
+    pub merchant_name: Option<String>,
+    #[graphql(name = "notes")]
+    #[serde(rename = "notes")]
+    pub notes: Option<String>,
+    #[graphql(name = "tagIds")]
+    #[serde(rename = "tagIds")]
+    #[schemars(with = "Option<Vec<crate::ids::GlobalId>>")]
+    pub tag_ids: Option<Vec<async_graphql::ID>>,
+    #[graphql(name = "isHidden")]
+    #[serde(rename = "isHidden")]
+    pub is_hidden: Option<bool>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "SplitTransactionInput")]
+#[serde(deny_unknown_fields)]
+pub struct SplitTransactionInput {
+    /// The original's id, never a part's.
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+    /// The full list of parts. An existing part left out is removed.
+    #[graphql(name = "parts")]
+    #[serde(rename = "parts")]
+    pub parts: Vec<SplitPartInput>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -2373,6 +2487,9 @@ pub struct UpdateRuleInput {
     #[graphql(name = "applyRetroactively")]
     #[serde(rename = "applyRetroactively")]
     pub apply_retroactively: Option<bool>,
+    #[graphql(name = "split")]
+    #[serde(rename = "split")]
+    pub split: Option<Vec<RuleSplitLineInput>>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]

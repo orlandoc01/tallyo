@@ -61,6 +61,7 @@ export function usePaginatedTransactions(
     totalCount: connection?.totalCount,
     loadMore,
     reexecuteQuery,
+    resetPages: () => setAfter(null),
   }
 }
 

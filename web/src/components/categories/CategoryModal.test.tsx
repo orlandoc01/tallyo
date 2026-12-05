@@ -5,6 +5,7 @@ import { categories, categoryGroups } from '../../mocks/fixtures'
 import { captureMutation, mockGraphqlError } from '../../test/msw'
 import { itHandlesCreateModal } from '../../test/createModal'
 import { GraphqlTestProvider } from '../../test/renderWithProviders'
+import { UNCATEGORIZED_CATEGORY_ID } from '../../utils/categoryTint'
 import { CategoryModal } from './CategoryModal'
 
 describe('CategoryModal', () => {
@@ -44,7 +45,7 @@ describe('CategoryModal', () => {
   it('disables delete for uncategorized category', () => {
     render(
       <CategoryModal
-        category={{ ...categories[0], id: '0' }}
+        category={{ ...categories[0], id: UNCATEGORIZED_CATEGORY_ID }}
         groups={categoryGroups}
         onClose={vi.fn()}
         onDeleted={vi.fn()}

@@ -20,6 +20,8 @@ function transactionConnection(ids: string[]): TransactionConnection {
         __typename: 'Transaction',
         id,
         tags: [],
+        splitParts: [],
+        isSplitRemainder: false,
         amount: 1,
         datetime: '2026-06-01T12:00:00Z',
         postedDatetime: '2026-06-01T12:00:00Z',

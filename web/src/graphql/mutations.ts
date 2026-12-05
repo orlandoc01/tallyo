@@ -1,5 +1,5 @@
 import { gql } from 'urql'
-import { ACCOUNT_FIELDS, ACCOUNT_WITH_SNAPSHOT_FIELDS, ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS, ASSET_FIELDS, CATEGORY_FIELDS, CONFIGURATION_FIELDS, CONNECTION_PROVIDER_FIELDS, OWNER_FIELDS, PLAID_CREDENTIAL_FIELDS, PLAID_ITEM_SUMMARY_FIELDS, TAG_FIELDS, TAX_DIVIDEND_FIELDS, TAX_ITEM_FIELDS, TAX_PAY_STUB_FIELDS, TAX_PROFILE_FIELDS, TRANSACTION_FIELDS } from './queries'
+import { ACCOUNT_FIELDS, ACCOUNT_WITH_SNAPSHOT_FIELDS, ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS, ASSET_FIELDS, CATEGORY_FIELDS, CONFIGURATION_FIELDS, CONNECTION_PROVIDER_FIELDS, OWNER_FIELDS, PLAID_CREDENTIAL_FIELDS, PLAID_ITEM_SUMMARY_FIELDS, RULE_FIELDS, TAG_FIELDS, TAX_DIVIDEND_FIELDS, TAX_ITEM_FIELDS, TAX_PAY_STUB_FIELDS, TAX_PROFILE_FIELDS, TRANSACTION_FIELDS } from './queries'
 
 const CATEGORY_GROUP_FIELDS = gql`
   ${CATEGORY_FIELDS}
@@ -86,62 +86,22 @@ export const REORDER_CATEGORIES_MUTATION = gql`
 `
 
 export const CREATE_RULE_MUTATION = gql`
-  ${CATEGORY_FIELDS}
-  ${ACCOUNT_FIELDS}
-  ${TAG_FIELDS}
+  ${RULE_FIELDS}
   mutation CreateRule($input: CreateRuleInput!) {
     createRule(input: $input) {
       rule {
-        id
-        merchantPattern
-        originalPattern
-        merchantName
-        shouldHide
-        shouldBeRecurring
-        accounts {
-          ...AccountFields
-        }
-        amountMin
-        amountMax
-        priority
-        createdAt
-        category {
-          ...CategoryFields
-        }
-        tags {
-          ...TagFields
-        }
+        ...RuleFields
       }
     }
   }
 `
 
 export const UPDATE_RULE_MUTATION = gql`
-  ${CATEGORY_FIELDS}
-  ${ACCOUNT_FIELDS}
-  ${TAG_FIELDS}
+  ${RULE_FIELDS}
   mutation UpdateRule($input: UpdateRuleInput!) {
     updateRule(input: $input) {
       rule {
-        id
-        merchantPattern
-        originalPattern
-        merchantName
-        shouldHide
-        shouldBeRecurring
-        accounts {
-          ...AccountFields
-        }
-        amountMin
-        amountMax
-        priority
-        createdAt
-        category {
-          ...CategoryFields
-        }
-        tags {
-          ...TagFields
-        }
+        ...RuleFields
       }
     }
   }
@@ -244,6 +204,34 @@ export const CREATE_TRANSACTION_MUTATION = gql`
     createTransaction(input: $input) {
       transaction {
         ...TransactionFields
+      }
+    }
+  }
+`
+
+export const SPLIT_TRANSACTION_MUTATION = gql`
+  ${TRANSACTION_FIELDS}
+  mutation SplitTransaction($input: SplitTransactionInput!) {
+    splitTransaction(input: $input) {
+      transaction {
+        ...TransactionFields
+        splitParts {
+          ...TransactionFields
+        }
+      }
+    }
+  }
+`
+
+export const UNSPLIT_TRANSACTION_MUTATION = gql`
+  ${TRANSACTION_FIELDS}
+  mutation UnsplitTransaction($id: ID!) {
+    unsplitTransaction(id: $id) {
+      transaction {
+        ...TransactionFields
+        splitParts {
+          id
+        }
       }
     }
   }

@@ -1,6 +1,7 @@
 mod credit_cards;
 mod experimental;
 mod payload;
+mod rule_splits;
 mod schema;
 mod server;
 mod snapshots;

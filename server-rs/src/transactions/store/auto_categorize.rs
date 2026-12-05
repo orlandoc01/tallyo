@@ -11,6 +11,7 @@ pub(super) struct AutoCategoryResult {
     pub(super) should_hide: Option<bool>,
     pub(super) should_be_recurring: Option<bool>,
     pub(super) from_pfc2: bool,
+    pub(super) split_rule_id: Option<i64>,
 }
 
 pub(super) async fn auto_categorization_result(
@@ -46,6 +47,7 @@ pub(super) async fn auto_categorization_result(
             .collect::<std::result::Result<_, _>>()?,
         should_hide: rule.should_hide,
         should_be_recurring: rule.should_be_recurring,
+        split_rule_id: rule.has_split.then_some(rule.id),
         ..Default::default()
     };
     Ok(result)

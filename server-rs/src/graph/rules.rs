@@ -8,8 +8,8 @@ use crate::{
     accounts::{Account, store as accounts},
     ids::GlobalIdType,
     schema::{
-        CreateRuleInput, CreateRulePayload, DeleteRulePayload, RuleList, RulesInput, TransactionUpdates,
-        UpdateRuleInput, UpdateRulePayload,
+        CreateRuleInput, CreateRulePayload, DeleteRulePayload, RuleList, RuleSplitLine, RuleSplitLineInput, RulesInput,
+        TransactionUpdates, UpdateRuleInput, UpdateRulePayload,
     },
     transactions::{Rule, Tag, store as transactions},
 };
@@ -20,6 +20,7 @@ pub struct HydratedRule {
     pub rule: Rule,
     pub tags: Vec<Tag>,
     pub accounts: Vec<Account>,
+    pub split: Vec<RuleSplitLine>,
 }
 
 impl Resolver {
@@ -40,18 +41,22 @@ impl Resolver {
         let mut accounts_by_rule = accounts::accounts_by_rule_ids(&self.pool, &rule_ids)
             .await
             .context("load rule accounts")?;
+        let mut split_by_rule = transactions::rule_splits_by_rule_ids(&self.pool, &rule_ids)
+            .await
+            .context("load rule split templates")?;
         Ok(rules
             .into_iter()
             .map(|rule| HydratedRule {
                 tags: tags_by_rule.remove(&rule.id).unwrap_or_default(),
                 accounts: accounts_by_rule.remove(&rule.id).unwrap_or_default(),
+                split: split_by_rule.remove(&rule.id).unwrap_or_default(),
                 rule,
             })
             .collect())
     }
 
     pub async fn create_rule(&self, input: CreateRuleInput) -> Result<CreateRulePayload> {
-        validate_rule_input(&input.changes, input.account_ids.as_deref())?;
+        validate_rule_input(&input.changes, input.account_ids.as_deref(), input.split.as_deref())?;
         let (rule, retroactively_updated) = transactions::create_rule(&self.pool, input).await?;
         Ok(CreateRulePayload {
             rule,
@@ -61,7 +66,7 @@ impl Resolver {
 
     pub async fn update_rule(&self, input: UpdateRuleInput) -> Result<UpdateRulePayload> {
         validate_id(&input.id, GlobalIdType::Rule)?;
-        validate_rule_input(&input.changes, input.account_ids.as_deref())?;
+        validate_rule_input(&input.changes, input.account_ids.as_deref(), input.split.as_deref())?;
         let (rule, retroactively_updated) = transactions::update_rule(&self.pool, input).await?;
         Ok(UpdateRulePayload {
             rule,
@@ -77,8 +82,16 @@ impl Resolver {
     }
 }
 
-fn validate_rule_input(changes: &TransactionUpdates, account_ids: Option<&[async_graphql::ID]>) -> Result<()> {
+fn validate_rule_input(
+    changes: &TransactionUpdates,
+    account_ids: Option<&[async_graphql::ID]>,
+    split: Option<&[RuleSplitLineInput]>,
+) -> Result<()> {
     validate_transaction_update_id_types(changes)?;
+    for line in split.unwrap_or_default() {
+        validate_id(&line.category_id, GlobalIdType::Category)?;
+        validate_ids(line.tag_ids.as_deref(), GlobalIdType::Tag)?;
+    }
     validate_ids(account_ids, GlobalIdType::Account)
 }
 

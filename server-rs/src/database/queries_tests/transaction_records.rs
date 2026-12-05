@@ -394,6 +394,7 @@ async fn transaction_records_datetime_cursors_preserve_ties() -> Result<()> {
             &pool,
             queries::TransactionRecordsParams {
                 cursor_datetime: equal_datetime,
+                cursor_group: 202,
                 cursor_id: 202,
                 cursor: queries::TransactionRecordsCursor::DatetimeLt,
                 order: queries::TransactionRecordsOrder::DatetimeDesc,
@@ -409,6 +410,7 @@ async fn transaction_records_datetime_cursors_preserve_ties() -> Result<()> {
             &pool,
             queries::TransactionRecordsParams {
                 cursor_datetime: equal_datetime,
+                cursor_group: 202,
                 cursor_id: 202,
                 cursor: queries::TransactionRecordsCursor::DatetimeGt,
                 order: queries::TransactionRecordsOrder::DatetimeDesc,

@@ -31,7 +31,7 @@ const ACCOUNT_TOOL_DESCRIPTIONS: [(&str, &str, &str); 3] = [
     ),
 ];
 
-const UNGATED_TOOLS: [&str; 31] = [
+const UNGATED_TOOLS: [&str; 33] = [
     "list_transactions",
     "get_transaction",
     "spending_by_category",
@@ -56,6 +56,8 @@ const UNGATED_TOOLS: [&str; 31] = [
     "delete_transaction",
     "bulk_delete_transactions",
     "create_transaction",
+    "split_transaction",
+    "unsplit_transaction",
     "update_account",
     "create_manual_account",
     "set_budget",

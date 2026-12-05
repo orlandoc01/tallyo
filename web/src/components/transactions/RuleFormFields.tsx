@@ -1,13 +1,27 @@
 import type { Account, Category, Tag } from '../../types/graphql'
-import { checkboxClass, SectionLabel, TextField } from '../common/FormControls'
+import { SectionLabel, TextField } from '../common/FormControls'
 import { ScrollFadeBox } from '../common/ScrollFadeBox'
 import { ToggleSettingRow } from '../common/ToggleSwitch'
 import { AccountCheckboxList } from './AccountCheckboxList'
 import { CategorySelect } from './CategorySelect'
+import { RuleModeControl } from './RuleSplitControls'
+import { RULE_SPLIT_AMOUNT_RANGE_HINT, RULE_SPLIT_NOT_RETROACTIVE, RULE_SPLIT_RULE_LEVEL_HINT } from './ruleSplitCopy'
+import { RuleSplitTemplate } from './RuleSplitTemplate'
+import { TagCheckboxList } from './TagCheckboxList'
 import type { RuleFormFieldsState } from './useRuleFormFields'
 
 const sectionClass = 'rounded-md border border-border p-4'
 const groupLabelClass = 'text-xs text-text-muted'
+const hintClass = 'text-xs text-text-3'
+
+export function RuleRetroactiveRow({ applyRetroactively, fields, onChange }: { applyRetroactively: boolean; fields: Pick<RuleFormFieldsState, 'mode'>; onChange: (value: boolean) => void }) {
+  if (fields.mode === 'split') return <p className={hintClass}>{RULE_SPLIT_NOT_RETROACTIVE}</p>
+  return <ToggleSettingRow checked={applyRetroactively} onChange={onChange} title="Apply retroactively" />
+}
+
+export function RuleTemplateStatus({ fields }: { fields: Pick<RuleFormFieldsState, 'mode' | 'templateIssue'> }) {
+  return <p className={fields.mode === 'split' ? 'min-h-4 text-right text-xs text-text-3' : 'sr-only'} role="status">{fields.templateIssue}</p>
+}
 
 export function RuleFormFields({
   fields,
@@ -22,9 +36,7 @@ export function RuleFormFields({
   tags: Tag[]
   includePriority?: boolean
 }) {
-  function toggleTag(tagId: string) {
-    fields.setTagIds(fields.tagIds.includes(tagId) ? fields.tagIds.filter((id) => id !== tagId) : [...fields.tagIds, tagId])
-  }
+  const split = fields.mode === 'split'
 
   return (
     <>
@@ -37,6 +49,7 @@ export function RuleFormFields({
             <TextField label="Amount min" onChange={fields.setAmountMin} step="0.01" type="number" value={fields.amountMin} />
             <TextField label="Amount max" onChange={fields.setAmountMax} step="0.01" type="number" value={fields.amountMax} />
           </div>
+          {split ? <p className={hintClass}>{RULE_SPLIT_AMOUNT_RANGE_HINT}</p> : null}
           {includePriority ? (
             <TextField label="Priority" min="0" onChange={fields.setPriority} type="number" value={fields.priority} />
           ) : null}
@@ -54,19 +67,18 @@ export function RuleFormFields({
         <div className="mt-3 space-y-3">
           <TextField label="Merchant name" onChange={fields.setMerchantName} placeholder="Replace merchant name" value={fields.merchantName} />
 
-          <CategorySelect categories={categories} label="Category" onChange={fields.setCategoryId} placeholder="Choose category" value={fields.categoryId} />
+          <div>
+            <div className={groupLabelClass}>Category</div>
+            <div className="mt-1"><RuleModeControl fields={fields} /></div>
+          </div>
+          {split
+            ? <RuleSplitTemplate categories={categories} fields={fields} tags={tags} />
+            : <CategorySelect categories={categories} hideLabel label="Category" onChange={fields.setCategoryId} placeholder="Choose category" value={fields.categoryId} />}
 
           <div>
             <div className={groupLabelClass}>Tags</div>
-            <div className="mt-1 max-h-36 overflow-auto rounded-md border border-border p-1.5">
-              {tags.length ? tags.map((tag) => (
-                <label className="flex h-8 cursor-pointer items-center gap-2 rounded-[5px] px-2 text-[13px] text-text-1 hover:bg-raised" key={tag.id}>
-                  <input checked={fields.tagIds.includes(tag.id)} className={`${checkboxClass} h-4 w-4`} onChange={() => toggleTag(tag.id)} type="checkbox" />
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: tag.color }} />
-                  {tag.name}
-                </label>
-              )) : <div className="px-2 py-1 text-[13px] text-text-muted">No tags yet.</div>}
-            </div>
+            <TagCheckboxList onChange={fields.setTagIds} selectedIds={fields.tagIds} tags={tags} />
+            {split ? <p className={`mt-2 ${hintClass}`}>{RULE_SPLIT_RULE_LEVEL_HINT}</p> : null}
           </div>
 
           <ToggleSettingRow
