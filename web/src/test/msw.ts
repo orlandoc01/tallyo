@@ -1,5 +1,7 @@
 import { graphql, HttpResponse } from 'msw'
+import { transactionsConnection } from '../mocks/handlers'
 import { server } from '../mocks/server'
+import type { TransactionsInput } from '../types/graphql'
 
 type Data = Record<string, unknown>
 type CapturedVariables<T extends Data> = Data & { input?: T }
@@ -22,6 +24,17 @@ export function deferred() {
     resolve,
     wait: () => promise,
   }
+}
+
+export function paginateTransactions(first: number, laterPageGate?: { wait: () => Promise<void> }) {
+  const requests: Array<string | null> = []
+  server.use(graphql.link('/query').query('Transactions', async ({ variables }) => {
+    const input = variables.input as TransactionsInput
+    requests.push(input.after ?? null)
+    if (input.after) await laterPageGate?.wait()
+    return HttpResponse.json({ data: { transactions: transactionsConnection({ ...input, first }) } })
+  }))
+  return requests
 }
 
 export function captureQuery(name: string, data: Data | ((calls: number) => Data)) {

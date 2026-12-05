@@ -13,16 +13,9 @@ type TransactionQueryVariables = {
   }
 }
 
-export function useSortedTransactions(filter: TransactionsFilter | undefined, sort: TransactionSort, first = 50, after?: string | null, search?: string) {
-  const { connection, reexecuteQuery, result, transactions } = useTransactionsQuery(filter, sort, first, after, search)
+type Paging = { after: string | null; loadMoreFailed: boolean }
 
-  return {
-    ...result,
-    transactions,
-    connection,
-    reexecuteQuery,
-  }
-}
+const FIRST_PAGE: Paging = { after: null, loadMoreFailed: false }
 
 export function usePaginatedTransactions(
   filter: TransactionsFilter | undefined,
@@ -32,25 +25,30 @@ export function usePaginatedTransactions(
 ) {
   const filterSortKey = JSON.stringify({ filter, search: search?.trim() ?? '', sort })
   const [filterKey, setFilterKey] = useState(filterSortKey)
-  const [after, setAfter] = useState<string | null>(null)
+  const [paging, setPaging] = useState(FIRST_PAGE)
 
   // Reset when filter/sort/search changes (React-approved derived-state pattern)
   if (filterSortKey !== filterKey) {
     setFilterKey(filterSortKey)
-    setAfter(null)
+    setPaging(FIRST_PAGE)
   }
 
-  const { connection, reexecuteQuery: reexecuteUrql, result, transactions } = useTransactionsQuery(filter, sort, pageSize, after, search)
+  const { connection, reexecuteQuery: reexecuteUrql, result, transactions } = useTransactionsQuery(filter, sort, pageSize, paging.after, search)
   const pageInfo = connection?.pageInfo
 
+  // A failed later page has no data; the first-page request is a cache hit that the resolver merges every loaded page into.
+  if (paging.after !== null && result.error && !connection && !result.fetching) {
+    setPaging({ after: null, loadMoreFailed: true })
+  }
+
   function loadMore() {
-    if (!result.fetching && pageInfo?.hasNextPage && pageInfo.endCursor) {
-      setAfter(pageInfo.endCursor)
+    if (!result.fetching && pageInfo?.hasNextPage && pageInfo.endCursor && pageInfo.endCursor !== paging.after) {
+      setPaging({ after: pageInfo.endCursor, loadMoreFailed: false })
     }
   }
 
   function reexecuteQuery(opts?: { requestPolicy?: 'network-only' | 'cache-and-network' | 'cache-first' }) {
-    setAfter(null)
+    setPaging(FIRST_PAGE)
     reexecuteUrql({ requestPolicy: opts?.requestPolicy ?? 'network-only' })
   }
 
@@ -58,10 +56,11 @@ export function usePaginatedTransactions(
     fetching: result.fetching,
     transactions,
     hasNextPage: pageInfo?.hasNextPage ?? false,
+    loadMoreFailed: paging.loadMoreFailed,
     totalCount: connection?.totalCount,
     loadMore,
     reexecuteQuery,
-    resetPages: () => setAfter(null),
+    resetPages: () => setPaging(FIRST_PAGE),
   }
 }
 

@@ -10,6 +10,12 @@ All notable changes to Tallyo. The format follows [Keep a Changelog](https://kee
 ### Fixed
 - A DeBank wallet whose snapshot kept deviating was retried without end and stalled the wallets behind it (e871125d).
 
+## [0.5.1] - 2026-12-05
+
+### Fixed
+- The transaction list on Expenses (Breakdown and Trends) loads more rows as you scroll. Before, it stopped after the first 25 in the selected range.
+- When a later page of transactions fails to load, on Expenses or Transactions, the rows already shown stay and the button becomes "Couldn't load more — retry". Before, on Transactions, the list went empty.
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
