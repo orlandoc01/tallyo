@@ -23,6 +23,7 @@ export function TransactionList({
   hasNextPage,
   isBulkMode = false,
   loadMore,
+  loadMoreFailed = false,
   headerActions,
   onCategoryUpdated,
   onDetailsClose,
@@ -45,6 +46,7 @@ export function TransactionList({
   headerActions?: ReactNode
   isBulkMode?: boolean
   loadMore?: () => void
+  loadMoreFailed?: boolean
   onCategoryUpdated?: () => void
   onDetailsClose?: () => void
   onDetailsOpen?: (transaction: Transaction, options?: { replace?: boolean }) => void
@@ -125,7 +127,7 @@ export function TransactionList({
   const sentinelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!loadMore || !hasNextPage) return
+    if (!loadMore || !hasNextPage || loadMoreFailed) return
     const el = sentinelRef.current
     if (!el || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
@@ -134,7 +136,7 @@ export function TransactionList({
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [loadMore, hasNextPage])
+  }, [loadMore, hasNextPage, loadMoreFailed])
 
   const rowContext: TransactionRowContext = {
     categories: canWriteTransactions ? categories : undefined,
@@ -197,7 +199,7 @@ export function TransactionList({
 
         <div ref={sentinelRef} className="h-px" />
         {hasNextPage && loadMore ? (
-          <Button className="w-full" onClick={loadMore} size="lg" variant="ghost">Load more</Button>
+          <Button className="w-full" onClick={loadMore} size="lg" variant="ghost">{loadMoreFailed ? "Couldn't load more — retry" : 'Load more'}</Button>
         ) : null}
       </Card>
 

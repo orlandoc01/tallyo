@@ -2,7 +2,7 @@ import { ArrowUpDown } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useIsMobile } from '../../hooks/useIsMobile'
-import { useSortedTransactions } from '../../hooks/useTransactions'
+import { usePaginatedTransactions } from '../../hooks/useTransactions'
 import type { Category, TransactionsFilter, TransactionSort } from '../../types/graphql'
 import { Button } from '../common/Button'
 import { PickerSheet } from '../common/PickerSheet'
@@ -22,7 +22,7 @@ export function ReportsTransactionList({ categories, onCategoryUpdated, sort, on
   const navigate = useNavigate()
   const isMobile = useIsMobile()
   const [sortOpen, setSortOpen] = useState(false)
-  const transactions = useSortedTransactions(transactionFilter, sort, 25)
+  const transactions = usePaginatedTransactions(transactionFilter, sort, 25)
   const sortButton = (
     <Button aria-label={`Sort: ${SORT_LABELS[sortId(sort)]}`} onClick={() => (isMobile ? setSortOpen(true) : onSortChange(nextSort(sort)))} variant="secondary">
       {SORT_LABELS[sortId(sort)]}
@@ -33,7 +33,10 @@ export function ReportsTransactionList({ categories, onCategoryUpdated, sort, on
     <>
       <TransactionList
         categories={categories}
+        hasNextPage={transactions.hasNextPage}
         headerActions={sortButton}
+        loadMore={transactions.loadMore}
+        loadMoreFailed={transactions.loadMoreFailed}
         onCategoryUpdated={onCategoryUpdated}
         onDetailsOpen={(transaction) => navigate(`/transactions/${transaction.id}`)}
         reexecuteQuery={transactions.reexecuteQuery}

@@ -210,6 +210,7 @@ export function TransactionsPage() {
             hasNextPage={transactions.hasNextPage}
             isBulkMode={isBulkMode}
             loadMore={transactions.loadMore}
+            loadMoreFailed={transactions.loadMoreFailed}
             reexecuteQuery={transactions.reexecuteQuery}
             selectedIds={selectedIds}
             selectedTransactionId={selectedTransactionId}

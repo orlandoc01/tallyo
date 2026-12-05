@@ -4,11 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Route, Routes, useNavigate } from 'react-router'
 import { TransactionSelectionProvider } from '../components/transactions/TransactionSelectionProvider'
 import { useIsMobile } from '../hooks/useIsMobile'
-import { graphql, HttpResponse } from 'msw'
+import { graphql } from 'msw'
 import { transactionsConnection } from '../mocks/handlers'
 import { server } from '../mocks/server'
-import { captureMutation, captureQuery, deferred, mockGraphqlError } from '../test/msw'
-import type { TransactionsInput } from '../types/graphql'
+import { captureMutation, captureQuery, deferred, mockGraphqlError, paginateTransactions } from '../test/msw'
 import { LocationPathname, LocationSearch, renderWithProviders } from '../test/renderWithProviders'
 import { TransactionsPage } from './TransactionsPage'
 
@@ -44,16 +43,6 @@ function renderPage(initialEntry = '/transactions', router: 'memory' | 'browser'
     </TransactionSelectionProvider>,
     { auth: { scopes: ['read:transactions', 'write:transactions'] }, initialEntries: [initialEntry], probes: <><LocationSearch /><LocationPathname /><BackButton /></>, router, withGraphql: true, withMobileHeader: true },
   )
-}
-
-function paginateStub(first: number) {
-  const requests: Array<string | null> = []
-  server.use(graphql.link('/query').query('Transactions', ({ variables }) => {
-    const input = variables.input as TransactionsInput
-    requests.push(input.after ?? null)
-    return HttpResponse.json({ data: { transactions: transactionsConnection({ ...input, first }) } })
-  }))
-  return requests
 }
 
 function desktopDates() {
@@ -248,7 +237,7 @@ describe('TransactionsPage', () => {
 
   it('keeps pages in order after a split save and an unsplit once a second page was loaded', async () => {
     const user = userEvent.setup()
-    paginateStub(8)
+    paginateTransactions(8)
     renderPage()
 
     await screen.findAllByRole('button', { name: /^View details for/ })
@@ -284,7 +273,7 @@ describe('TransactionsPage', () => {
 
   it('fetches the list once after a split change on a single page', async () => {
     const user = userEvent.setup()
-    const requests = paginateStub(50)
+    const requests = paginateTransactions(50)
     renderPage('/transactions/txn-07-split-a')
 
     const pane = (await screen.findAllByRole('region', { name: /details for trader joe's/i }))[0]
@@ -415,7 +404,7 @@ describe('TransactionsPage', () => {
 
   it('switches to the restored original without closing the dialog when more pages were loaded', async () => {
     const user = userEvent.setup()
-    paginateStub(8)
+    paginateTransactions(8)
     renderPage()
 
     await screen.findAllByRole('button', { name: /^View details for/ })
@@ -438,7 +427,7 @@ describe('TransactionsPage', () => {
 
   it('keeps the list and sends one id request when everything in the filter is selected', async () => {
     const user = userEvent.setup()
-    paginateStub(8)
+    paginateTransactions(8)
     const idRequests = captureQuery('TransactionIds', (calls) => ({ transactions: calls === 1 ? transactionsConnection({ first: 1000, filter: { isHidden: false } }) : null }))
     renderPage()
 
