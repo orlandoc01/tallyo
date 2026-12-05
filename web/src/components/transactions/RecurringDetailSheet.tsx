@@ -9,7 +9,7 @@ import { MobileSheet } from '../common/MobileFilterDropdown'
 import { SheetAvatar, SheetHero } from '../common/SheetHero'
 import { SheetStaticRow } from '../common/SheetRows'
 import { CategoryTag } from '../common/Tag'
-import { cadenceLabel, chargeAccount } from './recurringCadence'
+import { cadenceLabel, chargeAccount, chargeSplitPartCount } from './recurringCadence'
 
 // Read-only: the API exposes no mutation for a recurring stream's cadence,
 // category or active flag, so those rows are static and there is no
@@ -20,6 +20,7 @@ export function RecurringDetailSheet({ charge, onClose, onViewTransactions }: {
   onViewTransactions: (charge: RecurringCharge) => void
 }) {
   const tint = charge.category ? categoryTint(charge.category) : 'gray'
+  const splitPartCount = chargeSplitPartCount(charge)
   return (
     <MobileSheet
       bodyClassName="pb-2"
@@ -41,6 +42,7 @@ export function RecurringDetailSheet({ charge, onClose, onViewTransactions }: {
         <SheetStaticRow label="Frequency" value={cadenceLabel(charge.interval ?? null)} />
         <SheetStaticRow label="Next expected" value={charge.nextExpectedDate ? formatDisplayDate(charge.nextExpectedDate) : '—'} />
         <SheetStaticRow label="Last paid" value={formatDisplayDate(charge.lastDate)} />
+        {splitPartCount > 0 ? <SheetStaticRow label="Split" value={`Into ${splitPartCount} parts. Recurring tracks the full payment.`} /> : null}
         <SheetStaticRow label="Category" value={charge.category ? <CategoryTag category={charge.category} /> : '—'} />
       </div>
     </MobileSheet>

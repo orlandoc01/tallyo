@@ -106,6 +106,11 @@ impl FilterValues {
             || self.exclude_income
     }
 
+    // A lookup by id must still find a split original.
+    fn skips_split_originals(&self) -> bool {
+        self.ids.is_empty()
+    }
+
     pub(super) fn records_params(
         &self,
         cursor: Option<(Cursor, bool)>,
@@ -114,23 +119,22 @@ impl FilterValues {
         limit: i64,
     ) -> queries::TransactionRecordsParams<'_> {
         let (by_amount, ascending) = sort_direction(sort, reverse);
-        let (cursor, cursor_is_after) = cursor.unwrap_or((
-            Cursor {
-                datetime: Utc::now(),
-                id: 0,
-                amount: Default::default(),
-            },
-            false,
-        ));
         let display_ascending = sort.is_some_and(|sort| sort.direction == SortDirection::Asc);
-        let want_greater = cursor_is_after == display_ascending;
-        let cursor_case = match (cursor_is_after, by_amount, want_greater) {
-            (false, _, _) => queries::TransactionRecordsCursor::None,
-            (true, false, true) => queries::TransactionRecordsCursor::DatetimeGt,
-            (true, false, false) => queries::TransactionRecordsCursor::DatetimeLt,
-            (true, true, true) => queries::TransactionRecordsCursor::AmountGt,
-            (true, true, false) => queries::TransactionRecordsCursor::AmountLt,
+        let (cursor, cursor_is_after) = cursor.unzip();
+        let want_greater = cursor_is_after.map(|is_after| is_after == display_ascending);
+        let cursor_case = match (want_greater, by_amount) {
+            (None, _) => queries::TransactionRecordsCursor::None,
+            (Some(true), false) => queries::TransactionRecordsCursor::DatetimeGt,
+            (Some(false), false) => queries::TransactionRecordsCursor::DatetimeLt,
+            (Some(true), true) => queries::TransactionRecordsCursor::AmountGt,
+            (Some(false), true) => queries::TransactionRecordsCursor::AmountLt,
         };
+        let cursor = cursor.unwrap_or_else(|| Cursor {
+            datetime: Utc::now(),
+            group: 0,
+            id: 0,
+            amount: Default::default(),
+        });
         let order = match (by_amount, ascending) {
             (true, true) => queries::TransactionRecordsOrder::AmountAsc,
             (true, false) => queries::TransactionRecordsOrder::AmountDesc,
@@ -156,10 +160,12 @@ impl FilterValues {
             amount_min: self.amount_min,
             amount_max: self.amount_max,
             cursor_datetime: cursor.datetime.into(),
+            cursor_group: cursor.group,
             cursor_id: cursor.id,
             cursor_amount: cursor.amount.0,
             row_limit: limit,
             untagged: self.untagged,
+            skip_split_originals: self.skips_split_originals(),
             exclude_transfers: self.exclude_transfers,
             exclude_income: self.exclude_income,
             cursor: cursor_case,
@@ -188,6 +194,7 @@ impl FilterValues {
             amount_max: self.amount_max,
             excluded_kinds: option_slice(&self.excluded_kinds),
             untagged: self.untagged,
+            skip_split_originals: self.skips_split_originals(),
         }
     }
 
@@ -212,6 +219,7 @@ impl FilterValues {
             amount_max: self.amount_max,
             excluded_kinds: option_slice(&self.excluded_kinds),
             untagged: self.untagged,
+            skip_split_originals: self.skips_split_originals(),
         }
     }
 
@@ -235,6 +243,7 @@ impl FilterValues {
             amount_min: self.amount_min,
             amount_max: self.amount_max,
             untagged: self.untagged,
+            skip_split_originals: self.skips_split_originals(),
             exclude_transfers: self.exclude_transfers,
             exclude_income: self.exclude_income,
         }

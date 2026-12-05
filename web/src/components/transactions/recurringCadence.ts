@@ -70,6 +70,10 @@ export function latestTransaction<T extends { datetime: string }>(transactions: 
   return transactions.reduce<T | undefined>((latest, transaction) => (!latest || transaction.datetime > latest.datetime ? transaction : latest), undefined)
 }
 
+export function chargeSplitPartCount(charge: RecurringCharge) {
+  return latestTransaction(charge.transactions)?.splitParts.length ?? 0
+}
+
 export function chargeAccount(charge: RecurringCharge) {
   const account = latestTransaction(charge.transactions)?.account
   return account ? accountDisplayLabel(account) : '—'

@@ -5,7 +5,7 @@ import { Button, IconButton } from '../components/common/Button'
 import { EmptyState } from '../components/common/EmptyState'
 import { LoadingSpinner } from '../components/common/LoadingSpinner'
 import { SearchInput } from '../components/common/FormControls'
-import { BulkActionBar, BulkSelectAllCheckbox, BulkTransactionModals } from '../components/transactions/BulkTransactionsUI'
+import { BulkActionBar, BulkResultNote, BulkSelectAllCheckbox, BulkTransactionModals } from '../components/transactions/BulkTransactionsUI'
 import { TransactionActivePills } from '../components/transactions/TransactionActivePills'
 import { TransactionFilterPanel } from '../components/transactions/TransactionFilterPanel'
 import { TransactionList } from '../components/transactions/TransactionList'
@@ -40,7 +40,7 @@ export function TransactionsPage() {
   const { owners } = useOwners()
   const { tags } = useTags()
   const { closeFilter, filterOpen, openFilter } = useMobileHeader()
-  const { enterBulkMode, isBulkMode, selectedIds, toggleSelected } = useTransactionSelection()
+  const { isBulkMode, selectedIds, toggleSelected } = useTransactionSelection()
   const { canWrite } = usePermissions()
   const canWriteTransactions = canWrite('transactions')
   const isMobile = useIsMobile()
@@ -73,7 +73,7 @@ export function TransactionsPage() {
     setDraftFilter(filter)
   }, [filter])
 
-  const { cancelBulkMode } = bulk
+  const { cancelBulkMode, enterBulkMode } = bulk
   const mobileHeaderActions = useMemo(() => (
     <TransactionsMobileHeaderActions
       activeFilterCount={activeFilterCount}
@@ -194,16 +194,19 @@ export function TransactionsPage() {
 
       {isBulkMode ? (
         <BulkActionBar className="order-4 lg:order-none" selectedCount={selectedIds.size} onDelete={bulk.openBulkDelete} onEdit={bulk.openBulkEdit} />
+      ) : bulk.bulkDeleteNote ? (
+        <BulkResultNote className="order-4 lg:order-none" onDismiss={bulk.dismissBulkDeleteNote}>{bulk.bulkDeleteNote}</BulkResultNote>
       ) : null}
 
       <div aria-busy={transactions.fetching} aria-live="polite" className="order-5 lg:order-none">
         {transactions.fetching && transactions.transactions.length === 0 ? <LoadingSpinner label="Loading transactions" /> : null}
-        {!transactions.fetching ? (
+        {!transactions.fetching || selectedTransactionId ? (
           <TransactionList
             categories={categories}
-            emptyState={activeFilterCount > 0
+            emptyState={transactions.fetching ? undefined : activeFilterCount > 0
               ? <EmptyState action={clearFiltersButton} title="No transactions match" description="Try changing or clearing filters." />
               : <EmptyState title="No transactions found" description="Transactions appear here once an account has synced." />}
+            fetching={transactions.fetching}
             hasNextPage={transactions.hasNextPage}
             isBulkMode={isBulkMode}
             loadMore={transactions.loadMore}
@@ -215,7 +218,8 @@ export function TransactionsPage() {
             toggleSelected={toggleSelected}
             transactions={transactions.transactions}
             onDetailsClose={() => navigate({ pathname: '/transactions', search: window.location.search })}
-            onDetailsOpen={(transaction) => navigate({ pathname: `/transactions/${transaction.id}`, search: window.location.search })}
+            onDetailsOpen={(transaction, options) => navigate({ pathname: `/transactions/${transaction.id}`, search: window.location.search }, { replace: options?.replace })}
+            onSplitChange={transactions.resetPages}
             onShowMerchant={(merchant) => handleFilterDraftChange({ ...draftFilter, merchantPrefix: merchant })}
           />
         ) : null}

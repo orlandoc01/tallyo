@@ -1030,6 +1030,10 @@ export interface Mutation {
   /** Edit transaction metadata (notes, recurring flag, etc.). */
   updateTransaction: UpdateTransactionPayload;
   deleteTransaction: DeleteTransactionPayload;
+  /** Split a transaction into parts, or replace the parts of an existing split. */
+  splitTransaction: SplitTransactionPayload;
+  /** Remove every part of a split and restore the original, unreviewed. */
+  unsplitTransaction: UpdateTransactionPayload;
   /** Batch-update transaction metadata for selected transactions. */
   bulkUpdateTransactions: BulkUpdateTransactionsPayload;
   /** Permanently delete transactions. Exactly one of transactionIds or filter is required. */
@@ -1319,6 +1323,16 @@ export interface MutationupdateTransactionArgs {
 
 
 export interface MutationdeleteTransactionArgs {
+  id: Scalars['ID']['input'];
+}
+
+
+export interface MutationsplitTransactionArgs {
+  input: SplitTransactionInput;
+}
+
+
+export interface MutationunsplitTransactionArgs {
   id: Scalars['ID']['input'];
 }
 
@@ -2198,6 +2212,12 @@ export interface Transaction extends Node {
   createdAt: Scalars['DateTime']['output'];
   updatedAt: Scalars['DateTime']['output'];
   tags: Array<Tag>;
+  /** The original this part belongs to. Null unless this is a part of a split. */
+  splitParent?: Maybe<Transaction>;
+  /** This original's parts. Empty unless this transaction is split. */
+  splitParts: Array<Transaction>;
+  /** True on the part the server adds when the bank changes a split original's amount. */
+  isSplitRemainder: Scalars['Boolean']['output'];
 }
 
 export interface TransactionConnection {
@@ -2349,7 +2369,28 @@ export interface Rule extends Node {
   amountMin?: Maybe<Scalars['Money']['output']>;
   amountMax?: Maybe<Scalars['Money']['output']>;
   priority: Scalars['Int']['output'];
+  /** The split template. Null unless the rule splits. */
+  split?: Maybe<Array<RuleSplitLine>>;
   createdAt: Scalars['DateTime']['output'];
+}
+
+export type RuleSplitAllocation =
+  | 'FIXED'
+  | 'PERCENT'
+  | 'REMAINDER';
+
+export interface RuleSplitLine {
+  __typename?: 'RuleSplitLine';
+  allocation: RuleSplitAllocation;
+  /** Set on a FIXED line only. */
+  amount?: Maybe<Scalars['Money']['output']>;
+  /** Percent of the original's amount, 0–100. PERCENT lines only. */
+  percent?: Maybe<Scalars['Float']['output']>;
+  category: Category;
+  merchantName?: Maybe<Scalars['String']['output']>;
+  notes?: Maybe<Scalars['String']['output']>;
+  tags: Array<Tag>;
+  isHidden: Scalars['Boolean']['output'];
 }
 
 export interface RuleList {
@@ -2508,6 +2549,19 @@ export interface ReorderCategoriesPayload {
   group: CategoryGroup;
 }
 
+export interface RuleSplitLineInput {
+  allocation: RuleSplitAllocation;
+  /** Send on a FIXED line only. */
+  amount?: InputMaybe<Scalars['Money']['input']>;
+  /** Percent of the original's amount, 0–100. PERCENT lines only. */
+  percent?: InputMaybe<Scalars['Float']['input']>;
+  categoryId: Scalars['ID']['input'];
+  merchantName?: InputMaybe<Scalars['String']['input']>;
+  notes?: InputMaybe<Scalars['String']['input']>;
+  tagIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  isHidden?: InputMaybe<Scalars['Boolean']['input']>;
+}
+
 export interface CreateRuleInput {
   merchantPattern?: InputMaybe<Scalars['String']['input']>;
   originalPattern?: InputMaybe<Scalars['String']['input']>;
@@ -2517,6 +2571,7 @@ export interface CreateRuleInput {
   amountMax?: InputMaybe<Scalars['Money']['input']>;
   priority?: InputMaybe<Scalars['Int']['input']>;
   applyRetroactively?: InputMaybe<Scalars['Boolean']['input']>;
+  split?: InputMaybe<Array<RuleSplitLineInput>>;
 }
 
 export interface CreateRulePayload {
@@ -2535,6 +2590,7 @@ export interface UpdateRuleInput {
   amountMax?: InputMaybe<Scalars['Money']['input']>;
   priority?: InputMaybe<Scalars['Int']['input']>;
   applyRetroactively?: InputMaybe<Scalars['Boolean']['input']>;
+  split?: InputMaybe<Array<RuleSplitLineInput>>;
 }
 
 export interface UpdateRulePayload {
@@ -2587,6 +2643,29 @@ export interface UpdateTransactionPayload {
 export interface DeleteTransactionPayload {
   __typename?: 'DeleteTransactionPayload';
   success: Scalars['Boolean']['output'];
+}
+
+export interface SplitPartInput {
+  /** Send to keep an existing part. Leave out to create one. */
+  id?: InputMaybe<Scalars['ID']['input']>;
+  amount: Scalars['Money']['input'];
+  categoryId: Scalars['ID']['input'];
+  merchantName?: InputMaybe<Scalars['String']['input']>;
+  notes?: InputMaybe<Scalars['String']['input']>;
+  tagIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  isHidden?: InputMaybe<Scalars['Boolean']['input']>;
+}
+
+export interface SplitTransactionInput {
+  /** The original's id, never a part's. */
+  id: Scalars['ID']['input'];
+  /** The full list of parts. An existing part left out is removed. */
+  parts: Array<SplitPartInput>;
+}
+
+export interface SplitTransactionPayload {
+  __typename?: 'SplitTransactionPayload';
+  transaction: Transaction;
 }
 
 export interface BulkUpdateTransactionsInput {

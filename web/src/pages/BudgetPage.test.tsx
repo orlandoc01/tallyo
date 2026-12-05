@@ -399,7 +399,7 @@ describe('BudgetPage', () => {
 
     await user.click(screen.getAllByRole('radio', { name: 'Yearly' })[0])
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/budgets/2027'))
-  }, 10000)
+  })
 
   it('fires setBudget mutation when the inline editor commits a new amount', async () => {
     const user = userEvent.setup()

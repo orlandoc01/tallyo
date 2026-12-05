@@ -95,7 +95,9 @@ ORDER BY ra.rule_id, o.name, a.name;
 SELECT t.id
 FROM transactions t
 WHERE
-  (
+  t.is_split = 0
+  AND t.parent_id IS NULL
+  AND (
     instr(lower(coalesce(t.merchant_name, t.original_name, '')), @merchant_pattern) > 0 -- :if @merchant_pattern
     OR instr(lower(coalesce(t.original_name, '')), @original_pattern) > 0 -- :if @original_pattern
   )
@@ -104,3 +106,37 @@ WHERE
   -- :if @account_ids
   AND t.account_id IN (sqlc.slice('account_ids'))
 ;
+
+-- Used by createRule/updateRule to replace a rule's split template; the line tags cascade.
+-- name: DeleteRuleSplitLines :exec
+DELETE FROM rule_split_lines
+WHERE rule_id = @rule_id;
+
+-- name: InsertRuleSplitLine :one
+INSERT INTO rule_split_lines (rule_id, position, allocation, amount_cents, percent_bp, category_id, merchant_name, notes, is_hidden)
+VALUES (@rule_id, @position, @allocation, sqlc.narg('amount_cents'), sqlc.narg('percent_bp'), @category_id, sqlc.narg('merchant_name'), sqlc.narg('notes'), @is_hidden)
+RETURNING id;
+
+-- name: InsertRuleSplitLineTag :exec
+INSERT OR IGNORE INTO rule_split_line_tags (line_id, tag_id)
+VALUES (@line_id, @tag_id);
+
+-- Used by the Rule.split loader, MCP list_rules and sync to load split templates in saved order.
+-- name: RuleSplitLines :many
+SELECT
+  sqlc.embed(l),
+  sqlc.embed(cr)
+FROM rule_split_lines l
+JOIN category_rows cr ON cr.cat_id = l.category_id
+WHERE l.rule_id IN (sqlc.slice('rule_ids'))
+ORDER BY l.rule_id, l.position;
+
+-- name: RuleSplitLineTags :many
+SELECT
+  lt.line_id,
+  sqlc.embed(t)
+FROM tags t
+JOIN rule_split_line_tags lt ON lt.tag_id = t.id
+JOIN rule_split_lines l ON l.id = lt.line_id
+WHERE l.rule_id IN (sqlc.slice('rule_ids'))
+ORDER BY lt.line_id, t.name, t.id;

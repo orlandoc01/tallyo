@@ -9,6 +9,7 @@ SET merchant_name = CASE WHEN CAST(@set_merchant_name AS BOOLEAN) = 1 THEN sqlc.
     is_reviewed = CASE WHEN CAST(@set_category AS BOOLEAN) = 1 THEN 1 ELSE is_reviewed END,
     staged_for_llm = CASE WHEN CAST(@set_category AS BOOLEAN) = 1 THEN 0 ELSE staged_for_llm END,
     pfc2_categorized = CASE WHEN CAST(@set_category AS BOOLEAN) = 1 THEN 0 ELSE pfc2_categorized END,
+    awaiting_split = CASE WHEN CAST(@set_category AS BOOLEAN) = 1 THEN 0 ELSE awaiting_split END,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 WHERE id IN (sqlc.slice('ids'));
 
@@ -62,18 +63,18 @@ SET account_id = @account_id,
     amount_cents = @amount_cents,
     datetime = @datetime,
     posted_datetime = @posted_datetime,
-    merchant_name = @merchant_name,
+    merchant_name = CASE WHEN is_split = 1 THEN merchant_name ELSE @merchant_name END,
     original_name = @original_name,
-    category_id = @category_id,
-    is_reviewed = @is_reviewed,
-    is_recurring = @is_recurring,
-    is_hidden = @is_hidden,
-    notes = @notes,
+    category_id = CASE WHEN is_split = 1 THEN category_id ELSE @category_id END,
+    is_reviewed = CASE WHEN is_split = 1 THEN is_reviewed ELSE @is_reviewed END,
+    is_recurring = CASE WHEN is_split = 1 THEN is_recurring ELSE @is_recurring END,
+    is_hidden = CASE WHEN is_split = 1 THEN is_hidden ELSE @is_hidden END,
+    notes = CASE WHEN is_split = 1 THEN notes ELSE @notes END,
     staged_for_llm = 0,
     pfc2_categorized = 0,
     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
 WHERE source = @source AND external_id = @external_id
-RETURNING id;
+RETURNING id, is_split;
 
 -- Used by GraphQL query transactions / MCP (transactions/db.Store.Transactions), the CSV
 -- export page (ExportTransactionPage), Transaction-by-id, and the node batch loader.
@@ -82,7 +83,9 @@ SELECT
   t.id, t.source, t.external_id, t.amount_cents,
   t.datetime, t.posted_datetime, t.merchant_name, t.original_name, t.logo_url,
   t.plaid_category, t.is_recurring, t.is_reviewed, t.is_hidden, t.pending,
-  t.notes, t.created_at, t.updated_at,
+  t.notes, t.created_at, t.updated_at, t.is_split_remainder,
+  CAST(COALESCE(t.parent_id, t.id) AS INTEGER) AS split_group,
+  CAST(COALESCE((SELECT o.external_id FROM transactions o WHERE o.id = t.parent_id), '') AS TEXT) AS split_of,
   sqlc.embed(a),
   o.name AS owner_name,
   sqlc.embed(cr)
@@ -93,6 +96,7 @@ JOIN category_rows cr ON cr.cat_id = t.category_id
 WHERE -- :switch @cursor none datetime_gt datetime_lt amount_gt amount_lt default=none
   t.staged_for_llm = 0
   AND t.id IN (sqlc.slice('ids')) -- :if @ids
+  AND t.is_split = 0 -- :flag @skip_split_originals
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH @search_match) -- :if @search_match
   AND t.datetime >= @datetime_from -- :if @datetime_from
   AND t.datetime <  @datetime_to -- :if @datetime_to
@@ -113,15 +117,15 @@ WHERE -- :switch @cursor none datetime_gt datetime_lt amount_gt amount_lt defaul
   AND cr.group_kind != 'TRANSFER' -- :flag @exclude_transfers
   AND cr.group_kind != 'INCOME' -- :flag @exclude_income
   AND TRUE -- :case @none
-  AND (t.datetime > @cursor_datetime OR (t.datetime = @cursor_datetime AND t.id > @cursor_id)) -- :case @datetime_gt
-  AND (t.datetime < @cursor_datetime OR (t.datetime = @cursor_datetime AND t.id < @cursor_id)) -- :case @datetime_lt
+  AND (t.datetime > @cursor_datetime OR (t.datetime = @cursor_datetime AND (COALESCE(t.parent_id, t.id) > CAST(@cursor_group AS INTEGER) OR (COALESCE(t.parent_id, t.id) = CAST(@cursor_group AS INTEGER) AND t.id > @cursor_id)))) -- :case @datetime_gt
+  AND (t.datetime < @cursor_datetime OR (t.datetime = @cursor_datetime AND (COALESCE(t.parent_id, t.id) < CAST(@cursor_group AS INTEGER) OR (COALESCE(t.parent_id, t.id) = CAST(@cursor_group AS INTEGER) AND t.id < @cursor_id)))) -- :case @datetime_lt
   AND (t.amount_cents > @cursor_amount OR (t.amount_cents = @cursor_amount AND t.id > @cursor_id)) -- :case @amount_gt
   AND (t.amount_cents < @cursor_amount OR (t.amount_cents = @cursor_amount AND t.id < @cursor_id)) -- :case @amount_lt
 ORDER BY -- :switch @order amount_asc amount_desc datetime_asc datetime_desc id_asc id_desc default=id_asc
   t.amount_cents ASC, t.id ASC,   -- :case @amount_asc
   t.amount_cents DESC, t.id DESC, -- :case @amount_desc
-  t.datetime ASC, t.id ASC,       -- :case @datetime_asc
-  t.datetime DESC, t.id DESC,     -- :case @datetime_desc
+  t.datetime ASC, COALESCE(t.parent_id, t.id) ASC, t.id ASC, -- :case @datetime_asc
+  t.datetime DESC, COALESCE(t.parent_id, t.id) DESC, t.id DESC, -- :case @datetime_desc
   t.id ASC,                       -- :case @id_asc
   t.id DESC                       -- :case @id_desc
 LIMIT @row_limit;
@@ -135,6 +139,7 @@ JOIN category_rows cr ON cr.cat_id = t.category_id -- :if @excluded_kinds
 WHERE
   t.staged_for_llm = 0
   AND t.id IN (sqlc.slice('ids')) -- :if @ids
+  AND t.is_split = 0 -- :flag @skip_split_originals
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH @search_match) -- :if @search_match
   AND t.datetime >= @datetime_from -- :if @datetime_from
   AND t.datetime <  @datetime_to -- :if @datetime_to
@@ -170,6 +175,7 @@ JOIN accounts a ON a.id = t.account_id -- :if @owner_ids
 JOIN category_rows cr ON cr.cat_id = t.category_id -- :if @excluded_kinds
 WHERE
   t.id IN (sqlc.slice('ids')) -- :if @ids
+  AND t.is_split = 0 -- :flag @skip_split_originals
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH @search_match) -- :if @search_match
   AND t.datetime >= @datetime_from -- :if @datetime_from
   AND t.datetime <  @datetime_to -- :if @datetime_to
@@ -199,6 +205,7 @@ JOIN category_rows cr ON cr.cat_id = t.category_id
 WHERE
   t.staged_for_llm = 0
   AND t.id IN (sqlc.slice('ids')) -- :if @ids
+  AND t.is_split = 0 -- :flag @skip_split_originals
   AND t.id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH @search_match) -- :if @search_match
   AND t.datetime >= @datetime_from -- :if @datetime_from
   AND t.datetime <  @datetime_to -- :if @datetime_to

@@ -1,6 +1,8 @@
 -- Used by internal/transactions/categorizer during sync to find the highest-priority rule matching a transaction's merchant/original name, amount, and account.
 -- name: AutoRuleResult :one
 SELECT
+  r.id,
+  CAST(EXISTS (SELECT 1 FROM rule_split_lines l WHERE l.rule_id = r.id) AS BOOLEAN) AS has_split,
   r.category_id,
   r.merchant_name,
   r.should_hide,

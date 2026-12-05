@@ -12,12 +12,11 @@ pub(super) struct UpdateParams {
     is_recurring: Option<bool>,
     is_hidden: Option<bool>,
     category_id: Option<i64>,
-    ids: Vec<i64>,
     pub(super) changed: bool,
 }
 
 impl UpdateParams {
-    pub(super) fn query(&self) -> queries::UpdateTransactionFieldsByIDsParams<'_> {
+    pub(super) fn query<'a>(&'a self, ids: &'a [i64]) -> queries::UpdateTransactionFieldsByIDsParams<'a> {
         queries::UpdateTransactionFieldsByIDsParams {
             set_merchant_name: self.merchant_name.is_some(),
             merchant_name: self.merchant_name.as_ref().and_then(|value| value.as_deref()),
@@ -29,12 +28,12 @@ impl UpdateParams {
             is_hidden: self.is_hidden.unwrap_or(false),
             set_category: self.category_id.is_some(),
             category_id: self.category_id.unwrap_or_default(),
-            ids: &self.ids,
+            ids,
         }
     }
 }
 
-pub(super) fn update_params(updates: &TransactionUpdates, ids: &[i64]) -> Result<UpdateParams> {
+pub(super) fn update_params(updates: &TransactionUpdates) -> Result<UpdateParams> {
     let category_id = updates
         .category_id
         .as_ref()
@@ -53,7 +52,6 @@ pub(super) fn update_params(updates: &TransactionUpdates, ids: &[i64]) -> Result
         is_recurring: updates.is_recurring,
         is_hidden: updates.is_hidden,
         category_id,
-        ids: ids.to_vec(),
         changed,
     })
 }
@@ -81,7 +79,7 @@ pub(super) async fn replace_transaction_tags(
     Ok(())
 }
 
-fn trimmed(value: &str) -> Option<String> {
+pub(super) fn trimmed(value: &str) -> Option<String> {
     (!value.trim().is_empty()).then(|| value.trim().to_owned())
 }
 
@@ -95,18 +93,15 @@ mod tests {
 
     #[test]
     fn normalizes_update_values_and_preserves_false_flags() -> Result<()> {
-        let params = update_params(
-            &TransactionUpdates {
-                merchant_name: Some("  ".into()),
-                notes: Some(" Note ".into()),
-                is_recurring: Some(false),
-                is_hidden: Some(false),
-                category_id: Some(ID::from(GlobalId::new(GlobalIdType::Category, 7).encoded_string())),
-                tag_ids: None,
-            },
-            &[1, 2],
-        )?;
-        let query = params.query();
+        let params = update_params(&TransactionUpdates {
+            merchant_name: Some("  ".into()),
+            notes: Some(" Note ".into()),
+            is_recurring: Some(false),
+            is_hidden: Some(false),
+            category_id: Some(ID::from(GlobalId::new(GlobalIdType::Category, 7).encoded_string())),
+            tag_ids: None,
+        })?;
+        let query = params.query(&[1, 2]);
         assert!(params.changed);
         assert!(query.set_merchant_name && query.merchant_name.is_none());
         assert_eq!(query.notes, Some("Note"));
@@ -114,17 +109,14 @@ mod tests {
         assert!(query.set_hidden && !query.is_hidden);
         assert_eq!((query.category_id, query.ids), (7, &[1, 2][..]));
         assert!(
-            update_params(
-                &TransactionUpdates {
-                    merchant_name: None,
-                    notes: None,
-                    is_recurring: None,
-                    is_hidden: None,
-                    category_id: Some(ID::from(GlobalId::new(GlobalIdType::Tag, 7).encoded_string(),)),
-                    tag_ids: None,
-                },
-                &[],
-            )
+            update_params(&TransactionUpdates {
+                merchant_name: None,
+                notes: None,
+                is_recurring: None,
+                is_hidden: None,
+                category_id: Some(ID::from(GlobalId::new(GlobalIdType::Tag, 7).encoded_string(),)),
+                tag_ids: None,
+            },)
             .is_err()
         );
         Ok(())

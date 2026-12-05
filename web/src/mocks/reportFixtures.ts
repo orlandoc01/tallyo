@@ -195,6 +195,8 @@ function reportTransaction(id: string, date: string, amount: number, category: C
     __typename: 'Transaction',
     id,
     tags: [],
+    splitParts: [],
+    isSplitRemainder: false,
     account: accounts[0],
     amount,
     datetime,

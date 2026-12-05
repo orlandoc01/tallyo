@@ -71,7 +71,7 @@ export default defineConfig(({ mode }) => ({
       '/transactions/export': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
       '/auth': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
       '/.well-known': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
-      '/register': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
+      '^/register$': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
       '/authorize': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
       '/token': { target: process.env.VITE_DEV_API_TARGET ?? 'http://localhost:8082', changeOrigin: true },
     },

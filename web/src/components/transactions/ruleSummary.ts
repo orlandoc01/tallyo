@@ -1,4 +1,4 @@
-import type { Rule } from '../../types/graphql'
+import type { Rule, RuleSplitLine } from '../../types/graphql'
 import { accountDisplayLabel } from '../../utils/accounts'
 import { formatSignedCurrency } from '../../utils/currency'
 
@@ -6,11 +6,22 @@ export function ruleTitle(rule: Rule) {
   return rule.merchantPattern || rule.originalPattern || 'Rule'
 }
 
+function splitLineValue(line: RuleSplitLine) {
+  switch (line.allocation) {
+    case 'PERCENT': return `${line.percent ?? 0}%`
+    case 'FIXED': return formatSignedCurrency(line.amount ?? 0)
+    case 'REMAINDER': return 'rest'
+  }
+}
+
+function ruleTarget(rule: Rule) {
+  if (rule.split?.length) return [`Split: ${rule.split.map((line) => `${splitLineValue(line)} ${line.category.emoji} ${line.category.name}`).join(', ')}`]
+  if (!rule.category) return ['No category']
+  return [`${rule.category.emoji} ${rule.category.name}`, rule.category.groupName ? `${rule.category.groupEmoji ?? ''} ${rule.category.groupName}`.trim() : null]
+}
+
 export function ruleMeta(rule: Rule) {
-  const category = rule.category
-    ? [`${rule.category.emoji} ${rule.category.name}`, rule.category.groupName ? `${rule.category.groupEmoji ?? ''} ${rule.category.groupName}`.trim() : null]
-    : ['No category']
-  return [...category.filter(Boolean), `Priority ${rule.priority}`].join(' · ')
+  return [...ruleTarget(rule).filter(Boolean), `Priority ${rule.priority}`].join(' · ')
 }
 
 export function ruleChips(rule: Rule): Array<{ label: string; value: string }> {

@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use sqlx::SqlitePool;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -21,9 +21,13 @@ use crate::{
     },
 };
 
-use super::debank_retry::{FLAG_RETRY_WINDOW, next_flag_retry_delay};
+use super::{
+    debank_agreement::{AgreedFetch, DebankRequest, FETCH_RETRY_PAUSE, project_positions, token_positions},
+    debank_retry::{FLAG_RETRY_WINDOW, next_flag_retry_delay},
+};
 
-const NEW_ASSET_DUST_THRESHOLD_USD: f64 = 0.05;
+pub(super) const NEW_ASSET_DUST_THRESHOLD_USD: f64 = 0.05;
+pub(super) const WALLET_SYNC_CANCELED: &str = "wallet sync canceled";
 const WALLET_SYNC_STAGGER: Duration = Duration::from_secs(2);
 const WALLET_SYNC_MAX_CONCURRENT: usize = 4;
 
@@ -32,6 +36,7 @@ pub struct DebankSyncAdapter {
     pool: SqlitePool,
     client: Debank,
     cancellation: CancellationToken,
+    pub(super) fetch_retry_pause: Duration,
 }
 
 struct WalletTokens {
@@ -54,6 +59,7 @@ impl DebankSyncAdapter {
             pool,
             client,
             cancellation,
+            fetch_retry_pause: FETCH_RETRY_PAUSE,
         }
     }
 
@@ -64,9 +70,7 @@ impl DebankSyncAdapter {
         let mut retry_count = 0;
         let mut pending_since = None;
         loop {
-            if self.cancellation.is_cancelled() {
-                return Err(anyhow!("wallet sync canceled"));
-            }
+            ensure!(!self.cancellation.is_cancelled(), WALLET_SYNC_CANCELED);
             let WalletTokens {
                 tokens,
                 projects,
@@ -103,7 +107,7 @@ impl DebankSyncAdapter {
                 "evmchain: snapshot deviation detected, retrying after backoff"
             );
             tokio::select! {
-                _ = self.cancellation.cancelled() => return Err(anyhow!("wallet sync canceled")),
+                _ = self.cancellation.cancelled() => bail!(WALLET_SYNC_CANCELED),
                 _ = tokio::time::sleep(delay) => retry_count += 1,
             }
         }
@@ -126,13 +130,28 @@ impl DebankSyncAdapter {
         let mut tokens = Vec::new();
         for chain_id in &wallet.chain_ids {
             tokens.extend(
-                self.client
-                    .balance_list(&wallet.address, chain_id)
-                    .await
-                    .with_context(|| format!("fetch token balances for {} chain {chain_id}", wallet.address))?,
+                self.agreed_fetch(wallet, DebankRequest::TokenList { chain_id })
+                    .fetch_until_agreed(
+                        move || async move {
+                            self.client
+                                .balance_list(&wallet.address, chain_id)
+                                .await
+                                .with_context(|| {
+                                    format!("fetch token balances for {} chain {chain_id}", wallet.address)
+                                })
+                        },
+                        |tokens: &Vec<TokenBalance>| token_positions(tokens),
+                    )
+                    .await?,
             );
         }
-        let (projects, project_raw) = self.client.project_list(&wallet.address).await?;
+        let (projects, project_raw) = self
+            .agreed_fetch(wallet, DebankRequest::ProjectList)
+            .fetch_until_agreed(
+                || self.client.project_list(&wallet.address),
+                |(projects, _): &(Vec<Project>, String)| project_positions(projects),
+            )
+            .await?;
         let projects_raw = serde_json::from_str::<serde_json::Value>(&project_raw).unwrap_or(serde_json::Value::Null);
         let raw_payload = serde_json::to_string(&serde_json::json!({"tokens": tokens, "projects": projects_raw}))
             .context("marshal debank snapshot payload")?;
@@ -141,6 +160,15 @@ impl DebankSyncAdapter {
             projects,
             raw_payload,
         })
+    }
+
+    fn agreed_fetch<'a>(&'a self, wallet: &'a EvmWallet, request: DebankRequest<'a>) -> AgreedFetch<'a> {
+        AgreedFetch {
+            address: &wallet.address,
+            request,
+            cancellation: &self.cancellation,
+            retry_pause: self.fetch_retry_pause,
+        }
     }
 
     async fn build_snapshot(
@@ -298,11 +326,10 @@ impl SyncAdapter for DebankSyncAdapter {
 
 fn token_holding(token: TokenBalance) -> AssetDailyHolding {
     let symbol = first_non_empty([&token.symbol, &token.optimized_symbol, &token.display_symbol, &token.id]);
+    let value_usd = token_value_usd(&token);
     let name = (!token.name.is_empty())
         .then_some(token.name)
         .or_else(|| Some(symbol.clone()));
-    let value_usd =
-        if token.usd_value_present || token.usd_value != 0.0 { token.usd_value } else { token.amount * token.price };
     holding(HoldingInput {
         line_type: "WALLET_TOKEN",
         identifier: format!("{}:{}", token.chain, token.id),
@@ -317,12 +344,33 @@ fn token_holding(token: TokenBalance) -> AssetDailyHolding {
     })
 }
 
-fn project_holding(project: &Project, item: &ProjectItem) -> Result<Option<AssetDailyHolding>> {
+pub(super) fn token_value_usd(token: &TokenBalance) -> f64 {
+    if token.usd_value_present || token.usd_value != 0.0 { token.usd_value } else { token.amount * token.price }
+}
+
+pub(super) struct ProjectItemKey {
+    chain_id: String,
+    token_id: String,
+}
+
+impl ProjectItemKey {
+    pub(super) fn identifier(&self) -> String {
+        format!("{}:{}", self.chain_id, self.token_id)
+    }
+}
+
+pub(super) fn project_item_key(project: &Project, item: &ProjectItem) -> Option<ProjectItemKey> {
     let chain_id = project_item_chain_id(project, item);
     let token_id = first_non_empty([&item.pool.id, &item.pool.controller]);
-    if chain_id.is_empty() || token_id.is_empty() {
+    (!chain_id.is_empty() && !token_id.is_empty()).then_some(ProjectItemKey { chain_id, token_id })
+}
+
+fn project_holding(project: &Project, item: &ProjectItem) -> Result<Option<AssetDailyHolding>> {
+    let Some(key) = project_item_key(project, item) else {
         return Ok(None);
-    }
+    };
+    let identifier = key.identifier();
+    let ProjectItemKey { chain_id, token_id } = key;
     ensure!(
         item.stats.net_usd_value_present || item.stats.net_usd_value != 0.0,
         "project {:?} item {:?} missing net_usd_value",
@@ -332,7 +380,7 @@ fn project_holding(project: &Project, item: &ProjectItem) -> Result<Option<Asset
     let project_name = first_non_empty([&project.name, &project.id]);
     Ok(Some(holding(HoldingInput {
         line_type: "PROJECT_TOKEN",
-        identifier: format!("{chain_id}:{token_id}"),
+        identifier,
         chain_id,
         token_id: token_id.clone(),
         quantity: None,
@@ -520,6 +568,7 @@ mod tests {
         wealth::{PersistEvent, PersistSink},
     };
     use chrono::{DateTime, TimeZone, Utc};
+    use std::time::Duration;
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
         matchers::{method, path, query_param},
@@ -681,7 +730,9 @@ mod tests {
             .mount(&server)
             .await;
         let pool = dbtest::open().await?;
-        let adapter = DebankSyncAdapter::with_client(pool, Debank::with_base_url(server.uri())?);
+        let mut adapter = DebankSyncAdapter::with_client(pool, Debank::with_base_url(server.uri())?);
+        assert_eq!(adapter.fetch_retry_pause, Duration::from_secs(5));
+        adapter.fetch_retry_pause = Duration::ZERO;
         let wallet = wallet(&["eth"]);
         let wallet_tokens = adapter.wallet_tokens(&wallet).await?;
         assert!(wallet_tokens.tokens.is_empty());

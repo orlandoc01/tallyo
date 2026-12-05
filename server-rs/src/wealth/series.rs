@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Datelike, Days, Duration, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Days, Duration, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
 use crate::{
@@ -81,19 +81,17 @@ fn add_months_clamped(timestamp: DateTime<Tz>, months: i32) -> DateTime<Tz> {
     } else {
         timestamp.day().min(last_day)
     };
-    timestamp
-        .timezone()
-        .with_ymd_and_hms(
-            year,
-            month,
-            day,
-            timestamp.hour(),
-            timestamp.minute(),
-            timestamp.second(),
-        )
-        .single()
-        .expect("sample timestamp must be a valid local time")
-        + Duration::nanoseconds(i64::from(timestamp.nanosecond()))
+    let local = NaiveDate::from_ymd_opt(year, month, day)
+        .expect("clamped day exists in its month")
+        .and_time(timestamp.time());
+    resolve_local(timestamp.timezone(), local)
+}
+
+fn resolve_local(timezone: Tz, local: NaiveDateTime) -> DateTime<Tz> {
+    match timezone.from_local_datetime(&local) {
+        LocalResult::Single(timestamp) | LocalResult::Ambiguous(timestamp, _) => timestamp,
+        LocalResult::None => resolve_local(timezone, local + Duration::hours(1)),
+    }
 }
 
 fn days_in_month(year: i32, month: u32) -> u32 {
@@ -287,6 +285,22 @@ mod tests {
         let dates = sample_dates(NetWorthRange::OneMonth, None, None, now);
 
         assert_eq!(dates.last().unwrap().format("%F").to_string(), "2026-06-18");
+    }
+
+    #[test]
+    fn samples_across_daylight_saving_transitions() {
+        let repeated_hour = New_York.with_ymd_and_hms(2026, 12, 1, 1, 44, 0).single().unwrap();
+        let skipped_hour = New_York.with_ymd_and_hms(2026, 4, 8, 2, 30, 0).single().unwrap();
+
+        for (now, start) in [
+            (repeated_hour, "2026-11-01T01:44:00-04:00"),
+            (skipped_hour, "2026-03-08T03:30:00-04:00"),
+        ] {
+            let dates = sample_dates(NetWorthRange::OneMonth, None, None, now);
+
+            assert_eq!(dates.first().unwrap().to_rfc3339(), start);
+            assert_eq!(dates.last(), Some(&now));
+        }
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
@@ -32,9 +34,16 @@ pub(super) struct LeanTransaction {
     pub(super) pending: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) is_hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) split_parent_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) is_split_remainder: bool,
 }
 
-pub(super) fn map_transaction(transaction: Transaction) -> LeanTransaction {
+// part id to original id
+pub(super) type SplitParentIds = HashMap<i64, i64>;
+
+pub(super) fn map_transaction(transaction: Transaction, split_parent_ids: &SplitParentIds) -> LeanTransaction {
     LeanTransaction {
         id: encode(GlobalIdType::Transaction, transaction.id),
         account_id: encode(GlobalIdType::Account, transaction.account.id),
@@ -51,18 +60,29 @@ pub(super) fn map_transaction(transaction: Transaction) -> LeanTransaction {
         notes: transaction.notes,
         pending: transaction.pending,
         is_hidden: transaction.is_hidden,
+        split_parent_id: split_parent_ids
+            .get(&transaction.id)
+            .map(|id| encode(GlobalIdType::Transaction, *id)),
+        is_split_remainder: transaction.is_split_remainder,
     }
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+pub(super) fn map_transactions(
+    transactions: Vec<Transaction>,
+    split_parent_ids: &SplitParentIds,
+) -> Vec<LeanTransaction> {
+    transactions
+        .into_iter()
+        .map(|transaction| map_transaction(transaction, split_parent_ids))
+        .collect()
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct LeanTransactionPayload {
     pub(super) transaction: Option<LeanTransaction>,
-}
-
-pub(super) fn map_transaction_payload(transaction: Option<Transaction>) -> LeanTransactionPayload {
-    LeanTransactionPayload {
-        transaction: transaction.map(map_transaction),
-    }
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) split_parts: Vec<LeanTransaction>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -74,10 +94,11 @@ pub(super) struct LeanBulkUpdateTransactionsPayload {
 
 pub(super) fn map_bulk_update_transactions_payload(
     payload: BulkUpdateTransactionsPayload,
+    split_parent_ids: &SplitParentIds,
 ) -> LeanBulkUpdateTransactionsPayload {
     LeanBulkUpdateTransactionsPayload {
         updated_count: payload.updated_count,
-        transactions: payload.transactions.into_iter().map(map_transaction).collect(),
+        transactions: map_transactions(payload.transactions, split_parent_ids),
     }
 }
 
@@ -111,12 +132,15 @@ impl From<PageInfo> for LeanPageInfo {
     }
 }
 
-pub(super) fn map_transaction_connection(connection: TransactionConnection) -> LeanTransactionConnection {
+pub(super) fn map_transaction_connection(
+    connection: TransactionConnection,
+    split_parent_ids: &SplitParentIds,
+) -> LeanTransactionConnection {
     LeanTransactionConnection {
         items: connection
             .edges
             .into_iter()
-            .map(|edge| map_transaction(edge.node))
+            .map(|edge| map_transaction(edge.node, split_parent_ids))
             .collect(),
         page_info: connection.page_info.into(),
         total_count: connection.total_count,

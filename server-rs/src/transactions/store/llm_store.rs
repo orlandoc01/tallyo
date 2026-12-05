@@ -38,6 +38,8 @@ FROM (
   JOIN category_rows cr ON cr.cat_id = t.category_id
   WHERE t.is_reviewed = 1
     AND cr.cat_id != 0
+    AND t.is_split = 0
+    AND t.parent_id IS NULL
     AND t.datetime < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')
 ) ranked
 WHERE merchant_rank <= ?

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { graphql, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -409,7 +409,9 @@ describe('transaction components', () => {
     })
     render(<UncategorizedQueue />, { wrapper: GraphqlTestProvider })
 
-    expect(await screen.findAllByRole('button', { name: 'Approve' })).toHaveLength(4)
+    expect(await screen.findAllByRole('button', { name: 'Approve' })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Approve Whole Foods' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve Pizza Hut' })).toBeInTheDocument()
     expect(screen.getByText('3 to review')).toBeInTheDocument()
 
     await user.click(screen.getAllByRole('button', { name: 'Approve' })[0])
@@ -429,7 +431,7 @@ describe('transaction components', () => {
     mockQuery('Transactions', { transactions: transactionConnection([makeCloudflareReviewTransaction(), groceries]) })
     const { unmount } = render(<UncategorizedQueue />, { wrapper: GraphqlTestProvider })
 
-    expect(await screen.findAllByRole('button', { name: 'Approve' })).toHaveLength(2)
+    expect(await screen.findAllByRole('button', { name: /^Approve( Whole Foods)?$/ })).toHaveLength(2)
     expect(screen.queryByRole('button', { name: /^Approve all|loaded$/ })).not.toBeInTheDocument()
     unmount()
 
@@ -465,15 +467,17 @@ describe('transaction components', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
-  it('reserves the action slot on mobile rows without an approve button', async () => {
+  it('keeps the desktop action column the same width on every row', async () => {
     const groceries = { ...makeCloudflareReviewTransaction(), id: 'txn-groceries', merchantName: 'Whole Foods', category: categories[0] }
     mockQuery('Transactions', { transactions: transactionConnection([makeCloudflareReviewTransaction(), groceries]) })
     render(<UncategorizedQueue />, { wrapper: GraphqlTestProvider })
 
-    const rows = await screen.findAllByRole('button', { name: /view details for cloudflare/i })
-    expect(rows).toHaveLength(2)
-    rows.forEach((row) => expect(row.lastElementChild).toHaveClass('min-w-[76px]'))
-    expect(rows.every((row) => row.lastElementChild?.querySelector('button') === null)).toBe(true)
+    const [uncategorized] = await screen.findAllByRole('button', { name: /view details for cloudflare/i })
+    const [approvable] = screen.getAllByRole('button', { name: /view details for whole foods/i })
+    expect(uncategorized.lastElementChild).toHaveClass('w-[152px]')
+    expect(approvable.lastElementChild).toHaveClass('w-[152px]')
+    expect(within(uncategorized).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(within(approvable).getByRole('button', { name: 'Approve' })).toBeInTheDocument()
   })
 
   it('opens the details sheet on mobile', async () => {

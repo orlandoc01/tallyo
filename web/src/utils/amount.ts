@@ -1,3 +1,5 @@
+export const AMOUNT_SIGN_HINT = 'Use positive amounts for spending and negative amounts for refunds or credits.'
+
 /** Formats an optional amount for a controlled number input (`''` when unset). */
 export function amountToInputValue(value?: number | null): string {
   return value == null ? '' : String(value)

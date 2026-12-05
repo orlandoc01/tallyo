@@ -207,7 +207,7 @@ describe('TransactionFilterPanel', () => {
     await waitFor(() => expect(onRuleCreated).toHaveBeenCalled())
   })
 
-  it('creates a rule without a merchant pattern', async () => {
+  it('needs a pattern before a rule can be created', async () => {
     const user = userEvent.setup()
     const createRule = captureMutation('CreateRule', {
       createRule: {
@@ -217,7 +217,7 @@ describe('TransactionFilterPanel', () => {
           __typename: 'Rule',
           id: '10',
           merchantPattern: null,
-          originalPattern: null,
+          originalPattern: 'TARGET',
           merchantName: null,
           category: categories[1],
           tags: [],
@@ -239,10 +239,13 @@ describe('TransactionFilterPanel', () => {
 
     await user.click(within(dialog).getByRole('button', { name: /category/i }))
     await user.click(screen.getByRole('button', { name: new RegExp(categories[1].name, 'i') }))
+    expect(within(dialog).getByRole('button', { name: /submit rule/i })).toBeDisabled()
+    await user.type(within(dialog).getByLabelText(/original name pattern/i), 'TARGET')
     await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
 
     await waitFor(() => expect(createRule.variables).toEqual({
       input: {
+        originalPattern: 'TARGET',
         changes: { categoryId: categories[1].id },
         applyRetroactively: false,
       },

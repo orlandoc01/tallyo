@@ -7,8 +7,8 @@ use super::Resolver;
 use crate::{
     accounts::{self, Account, AccountRecord, ConnectionRecord, EvmWallet, PlaidItemRecord, SimpleFinConnection},
     admin::{self, PlaidCredential},
-    schema::CreditCardDetails,
-    transactions::{self, Tag},
+    schema::{CreditCardDetails, RuleSplitLine},
+    transactions::{self, Tag, Transaction},
     wealth::{self, AccountSnapshot, AssetAdapterSource, AssetRecord, AssetSnapshot},
 };
 
@@ -64,6 +64,7 @@ loader!(AssetAdapterSourcesKey(i64) => Vec<AssetAdapterSource>, |resolver, ids| 
 loader!(AssetLatestSnapshotKey(i64) => AssetSnapshot, |resolver, ids| resolver.wealth.asset_snapshots_by_ids(&ids));
 loader!(RuleAccountsKey(i64) => Vec<Account>, |resolver, ids| accounts::store::accounts_by_rule_ids(&resolver.pool, &ids));
 loader!(RuleTagsKey(i64) => Vec<Tag>, |resolver, ids| transactions::store::tags_by_rule_ids(&resolver.pool, &ids));
+loader!(RuleSplitKey(i64) => Vec<RuleSplitLine>, |resolver, ids| transactions::store::rule_splits_by_rule_ids(&resolver.pool, &ids));
 loader!(CreditCardDetailsKey(i64) => CreditCardDetails, |resolver, ids| accounts::store::credit_card_details_by_account_ids(&resolver.pool, &ids));
 loader!(ConnectionKey(i64) => ConnectionRecord, |resolver, ids| accounts::store::connections_by_ids(&resolver.pool, &ids));
 loader!(PlaidItemKey(i64) => PlaidItemRecord, |resolver, ids| accounts::store::plaid_items_by_ids(&resolver.pool, &ids));
@@ -86,3 +87,5 @@ loader!(SimpleFinConnectionsByTokenKey(i64) => Vec<SimpleFinConnection>, |resolv
 loader!(PlaidCredentialKey(i64) => PlaidCredential, |resolver, ids| admin::store::plaid_credentials_by_ids(&resolver.pool, &ids));
 loader!(ItemAccountsKey(i64) => Vec<Account>, |resolver, ids| accounts::store::accounts_by_items(&resolver.pool, &ids));
 loader!(TransactionTagsKey(i64) => Vec<Tag>, |resolver, ids| transactions::store::tags_by_transaction_ids(&resolver.pool, &ids));
+loader!(SplitParentKey(i64) => Transaction, |resolver, ids| transactions::store::split_parents_by_part_ids(&resolver.pool, &ids));
+loader!(SplitPartsKey(i64) => Vec<Transaction>, |resolver, ids| transactions::store::split_parts_by_original_ids(&resolver.pool, &ids));

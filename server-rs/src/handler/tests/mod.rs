@@ -349,7 +349,7 @@ async fn export_streams_csv_and_rejects_bad_filters() {
     let mut lines = body.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "external_id,source,datetime,posted_datetime,amount,merchant_name,original_name,category,account_id,account_name,owner,notes,is_recurring,is_reviewed,is_hidden,pending"
+        "external_id,source,datetime,posted_datetime,amount,merchant_name,original_name,category,account_id,account_name,owner,notes,is_recurring,is_reviewed,is_hidden,pending,split_of"
     );
     let row = lines.next().unwrap();
     assert!(

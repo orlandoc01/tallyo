@@ -104,7 +104,10 @@ fn bearer_token(request: &Request) -> Option<&str> {
         .ok()?
         .split_whitespace()
         .collect::<Vec<_>>();
-    (values.len() == 2 && values[0].eq_ignore_ascii_case("bearer")).then_some(values[1])
+    match values[..] {
+        [scheme, token] if scheme.eq_ignore_ascii_case("bearer") => Some(token),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +178,24 @@ mod tests {
             "Bearer resource_metadata=\"https://tallyo.test/.well-known/oauth-protected-resource/mcp\""
         );
         assert_eq!(to_bytes(response.into_body(), 1024).await.unwrap(), "unauthorized");
+    }
+
+    #[tokio::test]
+    async fn rejects_an_authorization_header_without_a_token() {
+        let router = Router::new()
+            .route("/", get(|| async { "ok" }))
+            .layer(middleware::from_fn_with_state(service().await, protect));
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header("Authorization", "Bearer")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

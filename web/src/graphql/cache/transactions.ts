@@ -2,7 +2,7 @@ import { stringifyVariables } from '@urql/core'
 import type { Cache, FieldArgs, Resolver } from '@urql/exchange-graphcache'
 import type { Transaction, TransactionConnection, TransactionsFilter, TransactionsInput } from '../../types/graphql'
 import { TRANSACTIONS_QUERY } from '../queries'
-import { forEachCachedQuery, invalidateRoot, invalidateRoots, TRANSACTION_RECURRING_ROOTS, TRANSACTION_ROOTS, type MutationUpdaters, type QueryCache } from './shared'
+import { forEachCachedQuery, invalidateRoot, invalidateRoots, invalidateRootVariants, TRANSACTION_RECURRING_ROOTS, TRANSACTION_ROOTS, type InvalidatingCache, type MutationUpdaters, type QueryCache } from './shared'
 
 type TransactionQueryData = {
   transactions: TransactionConnection
@@ -36,8 +36,8 @@ function transactionPaginationIdentity(args: FieldArgs) {
   const input = transactionInputFromArgs(args)
   if (!input || typeof input !== 'object') return { input }
 
+  // `first` stays: select-all and the badge ask for the same filter with another page size and are not this list's pages.
   const unpaginatedInput: TransactionsInput = { ...input }
-  delete unpaginatedInput.first
   delete unpaginatedInput.after
   delete unpaginatedInput.last
   delete unpaginatedInput.before
@@ -106,10 +106,30 @@ function concatTransactionEdges(cache: Cache, leftEdges: string[], rightEdges: s
   return edges
 }
 
+type CachedPageEntry = { input: TransactionsInput | null | undefined; page: CachedTransactionPage }
+
+// Cache insertion order is not page order: a refetched later page can land before page one.
+function forwardPageChain(pages: CachedPageEntry[]) {
+  const chain: CachedPageEntry[] = []
+  let next = pages.find((entry) => !entry.input?.after)
+  while (next) {
+    chain.push(next)
+    const endCursor = next.page.pageInfo.endCursor
+    next = endCursor ? pages.find((entry) => entry.input?.after === endCursor && !chain.includes(entry)) : undefined
+  }
+  return chain
+}
+
 export function transactionsPagination(): Resolver {
   return (_parent, fieldArgs, cache, info) => {
-    const fields = cache.inspectFields(info.parentKey).filter((field) => field.fieldName === info.fieldName)
-    if (fields.length === 0) return undefined
+    const pages = cache.inspectFields(info.parentKey)
+      .filter((field) => field.fieldName === info.fieldName && transactionPaginationArgsMatch(fieldArgs, field.arguments))
+      .flatMap((field): CachedPageEntry[] => {
+        const page = cachedTransactionPage(cache, info.parentKey, field.fieldKey)
+        return page ? [{ input: transactionInputFromArgs(field.arguments), page }] : []
+      })
+    const isBackwardPage = ({ input }: CachedPageEntry) => !!input?.before || typeof input?.last === 'number'
+    const orderedPages = [...forwardPageChain(pages.filter((entry) => !isBackwardPage(entry))), ...pages.filter(isBackwardPage)]
 
     let typename: string | null = null
     let edges: string[] = []
@@ -122,15 +142,9 @@ export function transactionsPagination(): Resolver {
     }
     let totalCount: number | null = null
 
-    for (const field of fields) {
-      if (!transactionPaginationArgsMatch(fieldArgs, field.arguments)) continue
-
-      const page = cachedTransactionPage(cache, info.parentKey, field.fieldKey)
-      if (!page) continue
-
-      const input = transactionInputFromArgs(field.arguments)
-      const isBackwardPage = !!input?.before || typeof input?.last === 'number'
-      if (isBackwardPage) {
+    for (const entry of orderedPages) {
+      const { page } = entry
+      if (isBackwardPage(entry)) {
         edges = concatTransactionEdges(cache, page.edges, edges)
         pageInfo = {
           ...pageInfo,
@@ -292,6 +306,11 @@ export function removeTransactionsFromCachedConnections(cache: QueryCache, trans
   })
 }
 
+// Parts are new rows that need server cursors, so a split change refetches instead of patching edges.
+function invalidateSplitRoots(_result: unknown, _args: Record<string, unknown>, cache: InvalidatingCache) {
+  invalidateRootVariants(cache, ...TRANSACTION_ROOTS, 'recurringCharges', 'transaction')
+}
+
 export const transactionMutationUpdaters = {
   updateTransaction(result, args, cache) {
     const transaction = (result as { updateTransaction?: { transaction?: Transaction } }).updateTransaction?.transaction
@@ -336,4 +355,6 @@ export const transactionMutationUpdaters = {
     }
     invalidateRoots(cache, ...TRANSACTION_RECURRING_ROOTS)
   },
+  splitTransaction: invalidateSplitRoots,
+  unsplitTransaction: invalidateSplitRoots,
 } satisfies MutationUpdaters

@@ -42,6 +42,6 @@ describe('ReviewPage badges', () => {
 
     await waitFor(() => expect(updateTransaction.variables).toEqual({ input: { id: 'txn-older', updates: { categoryId: categories[0].id } } }))
     await waitFor(() => expect(screen.getByRole('tab', { name: /^Transactions/ }).textContent).toBe('Transactions1'))
-    expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /^Approve/ })).toHaveLength(2)
   })
 })

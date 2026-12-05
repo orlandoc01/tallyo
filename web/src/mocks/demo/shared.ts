@@ -1,4 +1,5 @@
 import type { Asset, Category, CategoryGroup, Owner, Tag } from '../../types/graphql'
+import { UNCATEGORIZED_CATEGORY_ID } from '../../utils/categoryTint'
 
 export const DAY = 86_400_000
 
@@ -32,7 +33,7 @@ export const owners: Owner[] = [
 ]
 
 export const categories: Category[] = [
-  { __typename: 'Category', id: '0', name: 'uncategorized', emoji: '❓', groupName: 'Other', groupEmoji: '❓', kind: 'EXPENSE', sortOrder: 99, plaidPFC2Codes: [] },
+  { __typename: 'Category', id: UNCATEGORIZED_CATEGORY_ID, name: 'uncategorized', emoji: '❓', groupName: 'Other', groupEmoji: '❓', kind: 'EXPENSE', sortOrder: 99, plaidPFC2Codes: [] },
   { __typename: 'Category', id: '1', name: 'Groceries', emoji: '🥦', groupName: 'Food', groupEmoji: '🍽️', kind: 'EXPENSE', sortOrder: 1, plaidPFC2Codes: [] },
   { __typename: 'Category', id: '2', name: 'Restaurants', emoji: '🍜', groupName: 'Food', groupEmoji: '🍽️', kind: 'EXPENSE', sortOrder: 2, plaidPFC2Codes: [] },
   { __typename: 'Category', id: '3', name: 'Paychecks', emoji: '💵', groupName: 'Income', groupEmoji: '💰', kind: 'INCOME', sortOrder: 1, plaidPFC2Codes: [] },

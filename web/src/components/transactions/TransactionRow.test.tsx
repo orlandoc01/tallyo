@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { accounts, categories, transactions } from '../../mocks/fixtures'
+import { accounts, allTransactions, categories, transactions } from '../../mocks/fixtures'
 import { MobileTransactionRow, TransactionRow } from './TransactionRow'
 
 const mockAuth = vi.hoisted(() => ({ hideOwners: false }))
@@ -38,6 +38,25 @@ describe('TransactionRow', () => {
     render(<TransactionRow transaction={{ ...transactions[0], pending: true }} />)
 
     expect(screen.getByText('Pending')).toBeInTheDocument()
+  })
+
+  it.each([['desktop', TransactionRow], ['mobile', MobileTransactionRow]])('tags a remainder line amber until it has a category, then grey (%s)', (_name, Row) => {
+    const remainder = allTransactions.find((transaction) => transaction.id === 'txn-07-changed-remainder')!
+    const { rerender } = render(<Row transaction={remainder} />)
+    expect(screen.getByText('Remainder')).toHaveClass('text-[var(--tint-amber-text)]')
+
+    rerender(<Row transaction={{ ...remainder, category: categories[0] }} />)
+    expect(screen.getByText('Remainder')).toHaveClass('text-[var(--tint-gray-text)]')
+  })
+
+  it.each([['desktop', TransactionRow], ['mobile', MobileTransactionRow]])('renders a part as an ordinary row with no split marker (%s)', (_name, Row) => {
+    const part = allTransactions.find((transaction) => transaction.id === 'txn-07-split-b')!
+    const { container } = render(<Row transaction={part} />)
+
+    expect(screen.getByText("Trader Joe's")).toBeInTheDocument()
+    expect(screen.getByText('$35.25')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/split|part of|remainder/i)
+    expect(container).not.toHaveTextContent('$96.40')
   })
 
   it('renders italic amounts in mobile rows', () => {
@@ -98,7 +117,7 @@ describe('TransactionRow', () => {
     render(<TransactionRow isBulkMode onDetailsOpen={onDetailsOpen} onToggleSelect={onToggleSelect} transaction={transactions[0]} />)
 
     await user.click(screen.getByRole('checkbox', { name: 'Select transaction for Target' }))
-    expect(onToggleSelect).toHaveBeenCalledWith('txn-1')
+    expect(onToggleSelect).toHaveBeenCalledWith('txn-1', false)
     expect(onDetailsOpen).not.toHaveBeenCalled()
   })
 

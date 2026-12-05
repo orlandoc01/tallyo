@@ -1,4 +1,5 @@
 mod debank;
+mod debank_agreement;
 mod debank_retry;
 mod manual;
 mod plaid;

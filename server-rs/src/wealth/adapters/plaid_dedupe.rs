@@ -78,7 +78,10 @@ fn aggregate_row_index(holdings: &[Holding], indexes: &[usize]) -> Option<usize>
                 })
         })
         .collect::<Vec<_>>();
-    (candidates.len() == 1).then_some(candidates[0])
+    match candidates[..] {
+        [index] => Some(index),
+        _ => None,
+    }
 }
 
 fn floats_approx_equal(left: f64, right: f64) -> bool {
@@ -172,6 +175,16 @@ mod tests {
                 .sum::<f64>(),
             100.0
         );
+    }
+
+    #[test]
+    fn keeps_every_row_of_a_security_without_an_aggregate_row() {
+        let holdings = vec![
+            holding("acc", "vti", 100.0, 10000.0, Some(9000.0)),
+            holding("acc", "vti", 300.0, 30000.0, Some(27000.0)),
+        ];
+        let balances = HashMap::from([("acc".to_owned(), 40000.0)]);
+        assert_eq!(dedupe_aggregate_holdings(&holdings, &balances).len(), 2);
     }
 
     fn holding(

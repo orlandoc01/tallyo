@@ -217,6 +217,7 @@ async fn empty_relations_resolve_to_empty_lists() -> Result<()> {
             amount_max: None,
             priority: None,
             apply_retroactively: None,
+            split: None,
         },
     )
     .await?;

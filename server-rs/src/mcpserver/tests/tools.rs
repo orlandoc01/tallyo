@@ -11,13 +11,19 @@ use crate::{
     graph::{operation_scope, require_scope},
     ids::GlobalIdType,
     mcpserver::{
-        Server, tool_result,
-        tools::{Kind, NoInput, ToolOutput, ToolSpec, input_schema},
+        Server,
+        projections_transactions::LeanTransaction,
+        tool_result,
+        tools::{CONFIRM_REQUIRED, Kind, NoInput, ToolOutput, ToolSpec, input_schema},
     },
     money::Cents,
     schema::{AccountType, AnalysisInput, AnalysisView},
     testutil::{store::create_owner, transactions::transaction},
-    transactions::store as transactions_store,
+    transactions::ImportRow,
+    transactions::store::{
+        self as transactions_store,
+        splits::{DELETE_SPLIT_PART, EDIT_SPLIT_ORIGINAL},
+    },
     wealth::{AccountBalanceSnapshot, AssetDailyHolding, store as wealth_store},
 };
 
@@ -511,6 +517,136 @@ async fn scope_failures_and_panics_become_tool_errors() -> Result<()> {
     assert_eq!(
         require_scope(None, accounts).unwrap_err().message,
         "forbidden: read:accounts access required"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn split_tools_split_list_and_unsplit_a_transaction() -> Result<()> {
+    let (pool, server) = server().await?;
+    let seeded = seed_account(&pool).await?;
+    let tx = seed_transaction(&pool, "Coffee Shop", seeded.account_id, 4.50, "2026-05-20T12:00:00Z").await?;
+    let tx_id = global_id(GlobalIdType::Transaction, tx);
+    let groceries = groceries(&pool).await?;
+
+    let split = server
+        .split_transaction(input(json!({"id": tx_id, "parts": [
+            {"amount": 3.0, "categoryId": groceries},
+            {"amount": 1.5, "categoryId": groceries, "notes": "half"},
+        ]})))
+        .await?;
+    assert_eq!(split.summary, "Split transaction into 2 parts.");
+    assert_eq!(
+        split.value.transaction.as_ref().map(|t| t.id.as_str()),
+        Some(tx_id.as_str())
+    );
+    assert_eq!(
+        split
+            .value
+            .split_parts
+            .iter()
+            .map(|part| (part.amount, part.split_parent_id.as_deref(), part.is_split_remainder))
+            .collect::<Vec<_>>(),
+        [
+            (Cents(300), Some(tx_id.as_str()), false),
+            (Cents(150), Some(tx_id.as_str()), false)
+        ]
+    );
+    let part_id = split.value.split_parts[0].id.clone();
+
+    let listed = server.list_transactions(input(json!({"first": 10}))).await?;
+    assert_eq!(listed.value.total_count, 2);
+    assert!(
+        listed
+            .value
+            .items
+            .iter()
+            .all(|item| item.split_parent_id.as_deref() == Some(tx_id.as_str()))
+    );
+
+    let original = server.get_transaction(input(json!({"id": tx_id}))).await?.value;
+    assert_eq!(original.split_parts.len(), 2);
+    assert_eq!(original.transaction.and_then(|t| t.split_parent_id), None);
+    let part = serde_json::to_value(server.get_transaction(input(json!({"id": part_id}))).await?.value)?;
+    assert_eq!(part["transaction"]["splitParentId"], tx_id.as_str());
+    assert_eq!(part.get("splitParts"), None);
+    assert_eq!(part["transaction"].get("isSplitRemainder"), None);
+
+    let error = server
+        .update_transaction(input(json!({"id": tx_id, "updates": {"notes": "note"}})))
+        .await
+        .unwrap_err();
+    assert_eq!(api_error(&error).message, EDIT_SPLIT_ORIGINAL);
+    let error = server
+        .delete_transaction(input(json!({"id": part_id, "confirm": true})))
+        .await
+        .unwrap_err();
+    assert_eq!(api_error(&error).message, DELETE_SPLIT_PART);
+    let bulk_deleted = server
+        .bulk_delete_transactions(input(json!({"transactionIds": [part_id], "confirm": true})))
+        .await?;
+    assert_eq!(bulk_deleted.value.deleted_count, 0);
+    let bulk_updated = server
+        .bulk_update_transactions(input(
+            json!({"transactionIds": [tx_id, part_id], "updates": {"isHidden": true}}),
+        ))
+        .await?;
+    assert_eq!(bulk_updated.value.updated_count, 1);
+    assert_eq!(
+        bulk_updated.value.transactions[0].split_parent_id.as_deref(),
+        Some(tx_id.as_str())
+    );
+
+    transactions_store::import_transactions(
+        &pool,
+        &[ImportRow {
+            row_num: 1,
+            external_id: "Coffee Shop".into(),
+            source: "manual".into(),
+            account_id: "acc".into(),
+            datetime: "2026-05-20T12:00:00Z".parse()?,
+            posted_datetime: "2026-05-20T12:00:00Z".parse()?,
+            amount: Cents(500),
+            merchant_name: "Coffee Shop".into(),
+            original_name: String::new(),
+            category: String::new(),
+            notes: String::new(),
+            is_recurring: false,
+            is_hidden: false,
+            split_of: String::new(),
+        }],
+    )
+    .await?;
+    let remainder_flags = |items: &[LeanTransaction]| {
+        items
+            .iter()
+            .map(|item| (item.amount, item.is_split_remainder))
+            .filter(|(_, is_split_remainder)| *is_split_remainder)
+            .collect::<Vec<_>>()
+    };
+    let listed = server.list_transactions(input(json!({"first": 10}))).await?;
+    assert_eq!(remainder_flags(&listed.value.items), [(Cents(50), true)]);
+    let original = server.get_transaction(input(json!({"id": tx_id}))).await?.value;
+    assert_eq!(remainder_flags(&original.split_parts), [(Cents(50), true)]);
+
+    let error = server
+        .unsplit_transaction(input(json!({"id": tx_id, "confirm": false})))
+        .await
+        .unwrap_err();
+    assert_eq!(api_error(&error).message, CONFIRM_REQUIRED);
+    let unsplit = server
+        .unsplit_transaction(input(json!({"id": tx_id, "confirm": true})))
+        .await?;
+    assert_eq!(unsplit.summary, "Removed the split.");
+    assert!(unsplit.value.split_parts.is_empty());
+    assert_eq!(unsplit.value.transaction.map(|t| t.is_reviewed), Some(false));
+    assert_eq!(
+        server
+            .list_transactions(input(json!({"first": 10})))
+            .await?
+            .value
+            .total_count,
+        1
     );
     Ok(())
 }

@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { useMutation } from 'urql'
 import { Button } from '../common/Button'
 import { Card } from '../common/FormControls'
@@ -9,7 +9,9 @@ import { groupTransactionsByDate } from '../../hooks/useTransactions'
 import { formatSignedCurrency } from '../../utils/currency'
 import { formatDisplayDate } from '../../utils/dates'
 import { usePermissions } from '../../hooks/usePermissions'
+import { useSelectedTransaction } from '../../hooks/useSelectedTransaction'
 import { TransactionDetailsOverlay } from './TransactionDetailsOverlay'
+import { TransactionLookupDialog } from './TransactionLookupDialog'
 import { MobileTransactionRow, TransactionRow, type TransactionRowProps } from './TransactionRow'
 import { TransactionSortSelect } from './transactionRowGroups'
 import { type TransactionRowContext, dayTotal, renderTransactionRows } from './transactionRows'
@@ -17,6 +19,7 @@ import { type TransactionRowContext, dayTotal, renderTransactionRows } from './t
 export function TransactionList({
   categories,
   emptyState,
+  fetching = false,
   hasNextPage,
   isBulkMode = false,
   loadMore,
@@ -26,6 +29,7 @@ export function TransactionList({
   onDetailsOpen,
   onShowMerchant,
   onSortChange,
+  onSplitChange,
   selectedIds,
   selectedTransactionId,
   showTitle = true,
@@ -35,21 +39,24 @@ export function TransactionList({
 }: {
   categories?: Category[]
   emptyState?: ReactNode
+  /** The rows are being refetched; the selected transaction is not looked up by id until they are back. */
+  fetching?: boolean
   hasNextPage?: boolean
   headerActions?: ReactNode
   isBulkMode?: boolean
   loadMore?: () => void
   onCategoryUpdated?: () => void
   onDetailsClose?: () => void
-  onDetailsOpen?: (transaction: Transaction) => void
+  onDetailsOpen?: (transaction: Transaction, options?: { replace?: boolean }) => void
   onShowMerchant?: (merchant: string) => void
   onSortChange?: (sort: TransactionSort) => void
+  onSplitChange?: () => void
   reexecuteQuery?: (opts?: { requestPolicy?: 'network-only' | 'cache-and-network' | 'cache-first' }) => void
   selectedIds?: Set<string>
   selectedTransactionId?: string
   showTitle?: boolean
   sort?: TransactionSort
-  toggleSelected?: (id: string) => void
+  toggleSelected?: (id: string, isPart?: boolean) => void
   transactions: Transaction[]
 }) {
   const [, updateTransaction] = useMutation(UPDATE_TRANSACTION_MUTATION)
@@ -72,12 +79,19 @@ export function TransactionList({
   const groups = groupTransactionsByDate(displayedTransactions)
 
   const activeSelectedId = selectedTransactionId ?? selectedId
-  const selectedTransaction = displayedTransactions.find((t) => t.id === activeSelectedId)
+  const { firstPart, pending, remember, transaction: selectedTransaction } = useSelectedTransaction(activeSelectedId, displayedTransactions, fetching)
 
-  function openDetails(transaction: Transaction) {
-    if (onDetailsOpen) onDetailsOpen(transaction)
+  function openDetails(transaction: Transaction, options?: { replace?: boolean }) {
+    remember(transaction)
+    if (onDetailsOpen) onDetailsOpen(transaction, options)
     else setSelectedId(transaction.id)
   }
+
+  const openFirstPart = useEffectEvent((part: Transaction) => openDetails(part, { replace: true }))
+  useEffect(() => {
+    if (firstPart) openFirstPart(firstPart)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstPart])
 
   function closeDetails() {
     if (onDetailsClose) onDetailsClose()
@@ -86,6 +100,12 @@ export function TransactionList({
 
   function updateRenderedTransaction(transaction: Transaction) {
     setUpdatedTransactions((items) => new Map(items).set(transaction.id, transaction))
+  }
+
+  // A row override would outlive the refetch and keep showing a part's old amount.
+  function handleSplitChange() {
+    setUpdatedTransactions(new Map())
+    onSplitChange?.()
   }
 
   async function changeCategory(transaction: Transaction, category: Category) {
@@ -181,6 +201,7 @@ export function TransactionList({
         ) : null}
       </Card>
 
+      {!selectedTransaction && pending ? <TransactionLookupDialog lookup={pending} onClose={closeDetails} title="Transaction details" /> : null}
       {selectedTransaction && categories ? (
         <TransactionDetailsOverlay
           categories={categories}
@@ -190,8 +211,10 @@ export function TransactionList({
             setDeletedIds((ids) => new Set(ids).add(id))
             closeDetails()
           }}
+          onOpenTransaction={openDetails}
           onShowMerchant={onShowMerchant ? (merchant) => { onShowMerchant(merchant); closeDetails() } : undefined}
-          onUpdate={updateRenderedTransaction}
+          onSplitChange={handleSplitChange}
+          onUpdate={(updated) => { remember(updated); updateRenderedTransaction(updated) }}
           titleId={detailsTitleId}
           transaction={selectedTransaction}
         />

@@ -6,6 +6,7 @@ import { ModalCloseButton } from '../common/ModalHeader'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import type { Account, Category, Transaction } from '../../types/graphql'
 import { accountDisplayLabel } from '../../utils/accounts'
+import { AMOUNT_SIGN_HINT } from '../../utils/amount'
 import { CreateTransactionSheet } from './CreateTransactionSheet'
 import { useCreateTransactionForm } from './useCreateTransactionForm'
 
@@ -59,7 +60,7 @@ export function CreateTransactionModal({
           />
         </div>
 
-        <p className="text-xs text-text-3">Use positive amounts for spending and negative amounts for refunds or credits.</p>
+        <p className="text-xs text-text-3">{AMOUNT_SIGN_HINT}</p>
 
         <div className="space-y-2 border-t border-border pt-4">
           <ToggleSettingRow checked={draft.isHidden} onChange={(isHidden) => patch({ isHidden })} title="Hidden" />

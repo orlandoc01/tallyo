@@ -913,6 +913,16 @@ pub trait MutationResolvers {
         ctx: &async_graphql::Context<'_>,
         id: async_graphql::ID,
     ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTransactionPayload>> + Send;
+    fn split_transaction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: SplitTransactionInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<SplitTransactionPayload>> + Send;
+    fn unsplit_transaction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        id: async_graphql::ID,
+    ) -> impl std::future::Future<Output = async_graphql::Result<UpdateTransactionPayload>> + Send;
     fn bulk_update_transactions(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -1533,6 +1543,28 @@ impl Mutation {
     ) -> async_graphql::Result<DeleteTransactionPayload> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:transactions"), ctx).await?;
         MutationResolvers::delete_transaction(self, ctx, id).await
+    }
+
+    /// Split a transaction into parts, or replace the parts of an existing split.
+    #[graphql(name = "splitTransaction")]
+    async fn split_transaction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: SplitTransactionInput,
+    ) -> async_graphql::Result<SplitTransactionPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:transactions"), ctx).await?;
+        MutationResolvers::split_transaction(self, ctx, input).await
+    }
+
+    /// Remove every part of a split and restore the original, unreviewed.
+    #[graphql(name = "unsplitTransaction")]
+    async fn unsplit_transaction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "id")] id: async_graphql::ID,
+    ) -> async_graphql::Result<UpdateTransactionPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:transactions"), ctx).await?;
+        MutationResolvers::unsplit_transaction(self, ctx, id).await
     }
 
     /// Batch-update transaction metadata for selected transactions.

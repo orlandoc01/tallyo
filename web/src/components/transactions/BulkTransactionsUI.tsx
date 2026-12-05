@@ -3,14 +3,26 @@ import { Loader2 } from 'lucide-react'
 import clsx from 'clsx'
 import { Button } from '../common/Button'
 import { checkboxClass } from '../common/FormControls'
+import { RemoveButton } from '../common/RemoveButton'
 import type { Category, Tag } from '../../types/graphql'
 import { BulkDeleteTransactionsModal } from './BulkDeleteTransactionsModal'
 import { BulkEditTransactionsModal } from './BulkEditTransactionsModal'
 import type { useBulkTransactionActions } from './useBulkTransactionActions'
 
+const bulkBarClass = 'sticky top-[68px] z-20 flex items-center justify-between gap-4 rounded-md border border-border-strong bg-raised px-4 py-2 lg:top-4'
+
+export function BulkResultNote({ children, className, onDismiss }: { children: string; className?: string; onDismiss: () => void }) {
+  return (
+    <div className={clsx(bulkBarClass, className)}>
+      <span className="text-[13px] font-medium text-text-1" role="status">{children}</span>
+      <RemoveButton label="Dismiss" onClick={onDismiss} />
+    </div>
+  )
+}
+
 export function BulkActionBar({ className, selectedCount, onDelete, onEdit }: { className?: string; selectedCount: number; onDelete: () => void; onEdit: () => void }) {
   return (
-    <div className={clsx('sticky top-[68px] z-20 flex items-center justify-between gap-4 rounded-md border border-border-strong bg-raised px-4 py-2 lg:top-4', className)}>
+    <div className={clsx(bulkBarClass, className)}>
       <span className="text-[13px] font-medium text-text-1">{selectedCount} selected</span>
       <div className="flex items-center gap-2">
         <Button disabled={selectedCount === 0} onClick={onEdit} size="sm">Edit</Button>
@@ -85,6 +97,7 @@ export function BulkTransactionModals({
       {actions.showBulkDelete ? (
         <BulkDeleteTransactionsModal
           error={actions.bulkDeleteError}
+          partCount={actions.selectedPartCount}
           selectedCount={selectedCount}
           submitting={actions.bulkDeleteSubmitting}
           onClose={actions.closeBulkDelete}

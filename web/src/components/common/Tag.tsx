@@ -7,8 +7,8 @@ import { tagTintClass, type TagTint } from '../../utils/tagTints'
 const tagClass = 'inline-flex items-center gap-1 whitespace-nowrap rounded border px-2 py-0.5 text-xs'
 const badgeClass = 'inline-flex items-center whitespace-nowrap rounded border px-1.5 text-[10px] font-semibold leading-4 tracking-[0.5px]'
 
-export function Tag({ children, className, size = 'md', tint = 'gray' }: { children: ReactNode; className?: string; size?: 'md' | 'badge'; tint?: TagTint }) {
-  return <span className={clsx(size === 'badge' ? badgeClass : tagClass, tagTintClass[tint], className)}>{children}</span>
+export function Tag({ children, className, size = 'md', tint = 'gray', title }: { children: ReactNode; className?: string; size?: 'md' | 'badge'; tint?: TagTint; title?: string }) {
+  return <span className={clsx(size === 'badge' ? badgeClass : tagClass, tagTintClass[tint], className)} title={title}>{children}</span>
 }
 
 export function CategoryTag({ category, className, disabled = false, label, onClick, ref }: {

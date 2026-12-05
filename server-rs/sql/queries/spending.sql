@@ -8,6 +8,7 @@ WHERE
   t.datetime >= @datetime_from
   AND t.datetime <  @datetime_to
   AND t.staged_for_llm = 0
+  AND t.is_split = 0
   AND t.is_hidden = @is_hidden
   AND cr.group_kind != 'TRANSFER'
   AND cr.group_kind != 'INCOME' -- :flag @exclude_income

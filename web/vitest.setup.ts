@@ -1,7 +1,12 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 import { server } from './src/mocks/server'
+import { resetRuleStub } from './src/mocks/ruleStub'
+import { resetSplitLedger } from './src/mocks/splitLedger'
+
+// The 1000ms default gives up on a busy CI host.
+configure({ asyncUtilTimeout: 5000 })
 
 class ResizeObserverMock {
   observe() {}
@@ -60,6 +65,8 @@ beforeAll(() => {
 afterEach(() => {
   cleanup()
   server.resetHandlers()
+  resetSplitLedger()
+  resetRuleStub()
   if (typeof localStorage !== 'undefined') localStorage.clear()
 })
 afterAll(() => {

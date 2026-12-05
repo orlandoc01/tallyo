@@ -4,20 +4,18 @@ import { BULK_UPDATE_TRANSACTIONS_MUTATION, REPROCESS_UNCATEGORIZED_MUTATION, UP
 import { CONFIGURATION_QUERY, TRANSACTIONS_QUERY, TRANSACTIONS_STAGED_FOR_CATEGORIZATION_QUERY } from '../../graphql/queries'
 import { useCategories } from '../../hooks/useEntityQueries'
 import { usePermissions } from '../../hooks/usePermissions'
+import { useSelectedTransaction } from '../../hooks/useSelectedTransaction'
 import type { Transaction, TransactionConnection, TransactionsInput, TransactionsStagedForCategorization } from '../../types/graphql'
-import { UNCATEGORIZED_CATEGORY_ID } from '../../utils/categoryTint'
 import { Button } from '../common/Button'
 import { EmptyState } from '../common/EmptyState'
 import { Card, FormError, FormSuccess } from '../common/FormControls'
 import { QueryGate } from '../common/QueryGate'
-import { TransactionDetailsOverlay } from './TransactionDetailsOverlay'
-import { MobileTransactionRow, TransactionRow } from './TransactionRow'
+import { isApprovable, reviewActions } from './reviewActions'
+import { ReviewQueueItem, type ReviewQueueContext } from './ReviewQueueItem'
+import { TransactionDetailsOverlay, type DetailsView } from './TransactionDetailsOverlay'
+import { TransactionLookupDialog } from './TransactionLookupDialog'
 
 const PAGE_SIZE = 50
-
-function isApprovable(transaction: Transaction) {
-  return transaction.category.id !== UNCATEGORIZED_CATEGORY_ID
-}
 
 function groupIdsByCategory(transactions: Transaction[]) {
   return transactions.reduce<Map<string, string[]>>((groups, transaction) => {
@@ -27,8 +25,9 @@ function groupIdsByCategory(transactions: Transaction[]) {
 }
 
 export function UncategorizedQueue({ onReviewed }: { onReviewed?: () => void }) {
-  const { canRead } = usePermissions()
+  const { canRead, canWrite } = usePermissions()
   const canReadSettings = canRead('settings')
+  const canWriteTransactions = canWrite('transactions')
   const detailsTitleId = useId()
   const [{ data, error, fetching }, reexecuteQuery] = useQuery<{ transactions: TransactionConnection }, { input: TransactionsInput }>({
     query: TRANSACTIONS_QUERY,
@@ -45,12 +44,12 @@ export function UncategorizedQueue({ onReviewed }: { onReviewed?: () => void }) 
   const { categories, fetching: categoriesFetching } = useCategories()
   const transactions = data?.transactions.edges.map((e) => e.node) ?? []
   const totalCount = data?.transactions.totalCount ?? transactions.length
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<{ id: string; initialView: DetailsView } | null>(null)
   const [updatingIds, setUpdatingIds] = useState<Set<string>>(() => new Set())
   const [actionError, setActionError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
 
-  const selectedTransaction = transactions.find((t) => t.id === selectedId)
+  const { pending, remember, transaction: selectedTransaction } = useSelectedTransaction(selected?.id, transactions)
   const llmEnabled = configurationData?.configuration.llmCategorization.enabled ?? false
   const configurationLoaded = !configurationFetching && configurationData != null
   const feedbackError = actionError ?? configurationError?.message
@@ -136,27 +135,23 @@ export function UncategorizedQueue({ onReviewed }: { onReviewed?: () => void }) 
   const showFeedbackError = Boolean(feedbackError) && (transactions.length > 0 || stagedCount > 0)
   const showSuccess = Boolean(success) && (transactions.length === 0 || canReadSettings)
 
-  const rowProps = (transaction: Transaction) => ({
-    action: isApprovable(transaction) ? (
-      <Button
-        disabled={updatingIds.has(transaction.id)}
-        onClick={(event) => { event.stopPropagation(); void categorize(transaction.id, transaction.category.id) }}
-        size="sm"
-        variant="secondary"
-      >
-        Approve
-      </Button>
-    ) : undefined,
+  function openDetails(transaction: Transaction, view: DetailsView) {
+    remember(transaction)
+    setSelected({ id: transaction.id, initialView: view })
+  }
+
+  const queueContext: ReviewQueueContext = {
+    canWriteTransactions,
     categories,
-    hasActionColumn: approvable.length > 0,
-    isUpdatingCategory: updatingIds.has(transaction.id),
-    onCategoryChange: (target: Transaction, category: { id: string }) => void categorize(target.id, category.id),
-    onDetailsOpen: (target: Transaction) => setSelectedId(target.id),
-    showDate: true,
-    transaction,
-  })
+    hasActionColumn: transactions.some((transaction) => reviewActions(transaction, canWriteTransactions).length > 0),
+    onApprove: (transaction) => void categorize(transaction.id, transaction.category.id),
+    onCategorize: (transaction, categoryId) => void categorize(transaction.id, categoryId),
+    onOpen: openDetails,
+    updatingIds,
+  }
 
   return (
+    <>
     <QueryGate
       data={categoriesFetching ? undefined : data}
       empty={false}
@@ -189,25 +184,31 @@ export function UncategorizedQueue({ onReviewed }: { onReviewed?: () => void }) 
               ) : null}
             </div>
             <div className="hidden border-t border-border lg:block">
-              {transactions.map((transaction) => <TransactionRow key={transaction.id} {...rowProps(transaction)} />)}
+              {transactions.map((transaction) => <ReviewQueueItem ctx={queueContext} key={transaction.id} transaction={transaction} />)}
             </div>
             <div className="border-t border-border lg:hidden">
-              {transactions.map((transaction) => <MobileTransactionRow key={transaction.id} {...rowProps(transaction)} />)}
+              {transactions.map((transaction) => <ReviewQueueItem ctx={queueContext} key={transaction.id} mobile transaction={transaction} />)}
             </div>
           </Card>
         )}
-        {selectedTransaction ? (
-          <TransactionDetailsOverlay
-            categories={categories}
-            label={`Details for ${selectedTransaction.merchantName || selectedTransaction.originalName || 'transaction'}`}
-            onClose={() => setSelectedId(null)}
-            onDelete={() => { setSelectedId(null); refetch() }}
-            onUpdate={refetch}
-            titleId={detailsTitleId}
-            transaction={selectedTransaction}
-          />
-        ) : null}
       </div>
     </QueryGate>
+      {!selectedTransaction && pending ? <TransactionLookupDialog lookup={pending} onClose={() => setSelected(null)} title="Transaction details" /> : null}
+      {selectedTransaction ? (
+        <TransactionDetailsOverlay
+          categories={categories}
+          closeOnReviewed
+          initialView={selected?.initialView}
+          label={`Details for ${selectedTransaction.merchantName || selectedTransaction.originalName || 'transaction'}`}
+          onClose={() => setSelected(null)}
+          onDelete={() => { setSelected(null); refetch() }}
+          onOpenTransaction={(target) => openDetails(target, 'details')}
+          onSplitChange={refetch}
+          onUpdate={(updated) => { remember(updated); refetch() }}
+          titleId={detailsTitleId}
+          transaction={selectedTransaction}
+        />
+      ) : null}
+    </>
   )
 }

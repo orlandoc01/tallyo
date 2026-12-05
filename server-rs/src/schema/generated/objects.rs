@@ -77,6 +77,8 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Mutation", "createTransaction", "write:transactions"),
     ("Mutation", "updateTransaction", "write:transactions"),
     ("Mutation", "deleteTransaction", "write:transactions"),
+    ("Mutation", "splitTransaction", "write:transactions"),
+    ("Mutation", "unsplitTransaction", "write:transactions"),
     ("Mutation", "bulkUpdateTransactions", "write:transactions"),
     ("Mutation", "bulkDeleteTransactions", "write:transactions"),
     ("Mutation", "reprocessUncategorizedTransactions", "write:transactions"),
@@ -2067,6 +2069,10 @@ pub trait RuleResolvers {
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> impl std::future::Future<Output = async_graphql::Result<Option<Vec<Account>>>> + Send;
+    fn split(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<Option<Vec<RuleSplitLine>>>> + Send;
 }
 
 #[async_graphql::ComplexObject]
@@ -2087,6 +2093,12 @@ impl Rule {
     async fn accounts(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Option<Vec<Account>>> {
         nullable(ctx, async { RuleResolvers::accounts(self, ctx).await }).await
     }
+
+    /// The split template. Null unless the rule splits.
+    #[graphql(name = "split")]
+    async fn split(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Option<Vec<RuleSplitLine>>> {
+        nullable(ctx, async { RuleResolvers::split(self, ctx).await }).await
+    }
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -2094,6 +2106,29 @@ impl Rule {
 pub struct RuleList {
     #[graphql(name = "items")]
     pub items: Vec<Rule>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "RuleSplitLine")]
+pub struct RuleSplitLine {
+    #[graphql(name = "allocation")]
+    pub allocation: RuleSplitAllocation,
+    /// Set on a FIXED line only.
+    #[graphql(name = "amount")]
+    pub amount: Option<crate::money::Cents>,
+    /// Percent of the original's amount, 0–100. PERCENT lines only.
+    #[graphql(name = "percent")]
+    pub percent: Option<f64>,
+    #[graphql(name = "category")]
+    pub category: Category,
+    #[graphql(name = "merchantName")]
+    pub merchant_name: Option<String>,
+    #[graphql(name = "notes")]
+    pub notes: Option<String>,
+    #[graphql(name = "tags")]
+    pub tags: Vec<Tag>,
+    #[graphql(name = "isHidden")]
+    pub is_hidden: bool,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -2230,6 +2265,13 @@ pub struct SpendingByCategoryReport {
     pub periods: Vec<SpendingAggregatePeriod>,
     #[graphql(name = "categories")]
     pub categories: Vec<CategorySpendingAggregate>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "SplitTransactionPayload")]
+pub struct SplitTransactionPayload {
+    #[graphql(name = "transaction")]
+    pub transaction: Transaction,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
@@ -2715,6 +2757,9 @@ pub struct Transaction {
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[graphql(name = "updatedAt")]
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// True on the part the server adds when the bank changes a split original's amount.
+    #[graphql(name = "isSplitRemainder")]
+    pub is_split_remainder: bool,
 }
 
 pub trait TransactionResolvers {
@@ -2722,6 +2767,14 @@ pub trait TransactionResolvers {
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> impl std::future::Future<Output = async_graphql::Result<Vec<Tag>>> + Send;
+    fn split_parent(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<Option<Transaction>>> + Send;
+    fn split_parts(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<Vec<Transaction>>> + Send;
 }
 
 #[async_graphql::ComplexObject]
@@ -2736,6 +2789,18 @@ impl Transaction {
     #[graphql(name = "tags")]
     async fn tags(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Vec<Tag>> {
         TransactionResolvers::tags(self, ctx).await
+    }
+
+    /// The original this part belongs to. Null unless this is a part of a split.
+    #[graphql(name = "splitParent")]
+    async fn split_parent(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Option<Transaction>> {
+        nullable(ctx, async { TransactionResolvers::split_parent(self, ctx).await }).await
+    }
+
+    /// This original's parts. Empty unless this transaction is split.
+    #[graphql(name = "splitParts")]
+    async fn split_parts(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Vec<Transaction>> {
+        TransactionResolvers::split_parts(self, ctx).await
     }
 }
 

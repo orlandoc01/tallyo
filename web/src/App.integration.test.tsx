@@ -409,7 +409,7 @@ describe('App integration', () => {
 
     expect(screen.getAllByText(/Restaurants & Bars/)).not.toHaveLength(0)
     expect(screen.queryByText(/Groceries/)).not.toBeInTheDocument()
-  }, 10000)
+  })
 
   it('toggles all and grouped categories from the reports dropdown', async () => {
     const user = await renderReportsPage()
@@ -420,7 +420,7 @@ describe('App integration', () => {
 
     await user.click(screen.getByLabelText(/Food/i))
     expect(screen.getByRole('button', { name: /^filters, 7 active/i })).toBeInTheDocument()
-  }, 10000)
+  })
 
   it('filters categories inside the reports dropdown search without narrowing select-all', async () => {
     const user = await renderReportsPage()
@@ -493,7 +493,7 @@ describe('App integration', () => {
     await user.click(screen.getAllByRole('link', { name: /accounts/i })[0])
     expect(await screen.findByRole('button', { name: /link connection/i })).toBeInTheDocument()
     expect(await screen.findByText('American Express')).toBeInTheDocument()
-  }, 10000)
+  })
 
   it('toggles portfolio amount visibility without resetting filters and remembers it in sticky nav', async () => {
     const user = userEvent.setup()
@@ -519,7 +519,7 @@ describe('App integration', () => {
     await waitFor(() => {
       expect(window.location.pathname + window.location.search).toBe('/portfolio?view=sectors&owners=owner-1&hide_amounts=true')
     })
-  }, 10000)
+  })
 
   it('opens the mobile hamburger menu and signs out from it', async () => {
     const user = userEvent.setup()
@@ -702,7 +702,7 @@ describe('App integration', () => {
       expect(screen.getAllByText('Employer Direct Deposit')).not.toHaveLength(0)
       expect(screen.queryAllByText('Target')).toHaveLength(0)
       expect(screen.queryAllByText('Cloudflare')).toHaveLength(0)
-    }, { timeout: 3000 })
+    })
   })
 
   it('filters transactions immediately while pushing one global search session', async () => {

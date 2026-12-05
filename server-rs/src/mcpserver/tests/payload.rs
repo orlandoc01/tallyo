@@ -95,6 +95,7 @@ fn fixture_transaction_connection(n: i64, num_accounts: i64, num_categories: i64
                 plaid_category: None,
                 pending: false,
                 is_hidden: false,
+                is_split_remainder: false,
                 created_at: now(),
                 updated_at: now(),
             },
@@ -241,7 +242,7 @@ fn list_transactions_payload_stays_lean() -> Result<()> {
         connection.edges.len(),
         connection.total_count
     );
-    let dto = map_transaction_connection(connection);
+    let dto = map_transaction_connection(connection, &Default::default());
     let dto_json = serde_json::to_value(&dto)?;
     let result = tool_result(ToolOutput {
         value: dto_json.clone(),
@@ -374,6 +375,7 @@ fn lean_rule_omits_empty_relations() -> Result<()> {
         },
         tags: Vec::new(),
         accounts: Vec::new(),
+        split: Vec::new(),
     };
     let json = serde_json::to_value(map_rule(rule))?;
     assert_eq!(

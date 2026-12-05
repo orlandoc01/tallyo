@@ -5,9 +5,13 @@ use std::{
 
 use anyhow::Result;
 use chrono::{DateTime, TimeZone, Utc};
+use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
-use super::{DebankSyncAdapter, SimpleFinSyncAdapter};
+use super::{
+    DebankSyncAdapter, SimpleFinSyncAdapter,
+    debank_agreement::{MAX_FETCHES_PER_REQUEST, NO_AGREEMENT},
+};
 use crate::{
     accounts::{AccountType, SourceTable, UpsertAccount, store as accounts_store},
     clients::{debank::Debank, simplefin::SimpleFinClient},
@@ -106,10 +110,7 @@ async fn simplefin_connection_syncs_through_the_http_client() -> Result<()> {
     )
     .await?;
     let adapter = SimpleFinSyncAdapter::with_client(pool, SimpleFinClient::unrestricted()?);
-    let sink = RecordingSink {
-        now: Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
-        events: Mutex::new(Vec::new()),
-    };
+    let sink = recording_sink();
 
     adapter
         .sync_connection_into(
@@ -193,11 +194,8 @@ async fn simplefin_due_sync_continues_after_an_invalid_token_and_accepts_partial
         },
     )
     .await?;
-    let now = Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap();
-    let sink = Arc::new(RecordingSink {
-        now,
-        events: Mutex::new(Vec::new()),
-    });
+    let sink = Arc::new(recording_sink());
+    let now = sink.now;
     let adapter = SimpleFinSyncAdapter::with_client(pool.clone(), SimpleFinClient::unrestricted()?);
 
     adapter.sync_due(sink.clone()).await?;
@@ -212,26 +210,103 @@ async fn simplefin_due_sync_continues_after_an_invalid_token_and_accepts_partial
     Ok(())
 }
 
-#[tokio::test]
-async fn debank_wallet_syncs_selected_chain_balances_through_the_http_client() -> Result<()> {
+fn recording_sink() -> RecordingSink {
+    RecordingSink {
+        now: Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
+        events: Mutex::new(Vec::new()),
+    }
+}
+
+const DEBANK_WALLET_ADDRESS: &str = "0x1111111111111111111111111111111111111111";
+
+struct DebankWalletSync {
+    pool: SqlitePool,
+    result: Result<()>,
+}
+
+async fn sync_debank_wallet(
+    chain_ids: &[&str],
+    server: &wiremock::MockServer,
+    sink: &RecordingSink,
+) -> Result<DebankWalletSync> {
     let pool = crate::database::dbtest::open().await?;
     let owner = create_owner(&pool, "Owner").await?;
-    let (connection, _) = seed_evm_wallet(&pool, &owner, "0x1111111111111111111111111111111111111111").await?;
+    let chain_ids = chain_ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let (connection, _) =
+        accounts_store::create_evm_wallet(&pool, DEBANK_WALLET_ADDRESS, owner.id, "Wallet", &chain_ids).await?;
+    accounts_store::set_evm_wallet_balance_synced(
+        &pool,
+        connection.source_id,
+        Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap(),
+    )
+    .await?;
+    let mut adapter = DebankSyncAdapter::with_client(pool.clone(), Debank::with_base_url(server.uri())?);
+    adapter.fetch_retry_pause = Duration::ZERO;
+    let result = adapter
+        .sync_connection_into(
+            ConnectionRef {
+                connection_id: connection.connection.id,
+                source_table: SourceTable::EvmWallets,
+                source_id: connection.source_id,
+            },
+            sink,
+        )
+        .await;
+    Ok(DebankWalletSync { pool, result })
+}
+
+async fn debank_wallets_due(pool: &SqlitePool, sink: &RecordingSink) -> Result<usize> {
+    Ok(accounts_store::evm_wallets_due_for_balance_sync(pool, sink.now)
+        .await?
+        .len())
+}
+
+fn debank_token(id: &str, amount: f64) -> serde_json::Value {
+    serde_json::json!({"id":id,"symbol":"USDC","name":"USD Coin","amount":amount,"price":1.0,"usd_value":amount})
+}
+
+fn debank_project(pool_id: &str, net_usd_value: f64) -> serde_json::Value {
+    serde_json::json!({
+        "id":"project",
+        "name":"Project",
+        "portfolio_item_list":[{
+            "pool":{"id":pool_id,"chain":"eth"},
+            "detail":{"description":"USDC"},
+            "stats":{"net_usd_value":net_usd_value}
+        }]
+    })
+}
+
+fn assert_snapshot_holdings(sink: &RecordingSink, identifiers: &[&str], foreign_id: &str) {
+    let events = sink.events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    let PersistEvent::Snapshot(snapshot) = &events[0] else {
+        panic!("expected snapshot")
+    };
+    assert_eq!(
+        snapshot
+            .snapshot
+            .holdings
+            .iter()
+            .map(|holding| holding.identifier.as_str())
+            .collect::<Vec<_>>(),
+        identifiers
+    );
+    let raw_payload = snapshot.snapshot.raw_payload.as_deref().expect("raw payload");
+    for identifier in identifiers {
+        let (_, token_id) = identifier.split_once(':').expect("chain:token identifier");
+        assert!(raw_payload.contains(token_id), "{token_id}");
+    }
+    assert!(!raw_payload.contains(foreign_id));
+}
+
+#[tokio::test]
+async fn debank_wallet_syncs_selected_chain_balances_through_the_http_client() -> Result<()> {
     let server = wiremock::MockServer::start().await;
     debank_mock::mount_wallet(
         &server,
-        serde_json::json!([
-            {"id":"0xtoken","symbol":"USDC","name":"USD Coin","amount":2.0,"price":1.0,"usd_value":2.0}
-        ]),
-        serde_json::json!([{
-            "id":"project",
-            "name":"Project",
-            "portfolio_item_list":[{
-                "pool":{"id":"pool","chain":"eth"},
-                "detail":{"description":"USDC"},
-                "stats":{"net_usd_value":3.0}
-            }]
-        }]),
+        serde_json::json!([debank_token("0xtoken", 2.0)]),
+        serde_json::json!([debank_project("pool", 3.0)]),
     )
     .await;
     debank_mock::mount(
@@ -240,22 +315,12 @@ async fn debank_wallet_syncs_selected_chain_balances_through_the_http_client() -
         serde_json::json!({"id":"pool","chain":"eth","symbol":"USDC","name":"USD Coin","price":1.0}),
     )
     .await;
-    let adapter = DebankSyncAdapter::with_client(pool, Debank::with_base_url(server.uri())?);
-    let sink = RecordingSink {
-        now: Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
-        events: Mutex::new(Vec::new()),
-    };
+    let sink = recording_sink();
 
-    adapter
-        .sync_connection_into(
-            ConnectionRef {
-                connection_id: connection.connection.id,
-                source_table: SourceTable::EvmWallets,
-                source_id: connection.source_id,
-            },
-            &sink,
-        )
-        .await?;
+    let DebankWalletSync { pool, result } = sync_debank_wallet(&["eth"], &server, &sink).await?;
+
+    result?;
+    assert_eq!(debank_wallets_due(&pool, &sink).await?, 0);
     let events = sink.events.lock().unwrap();
     let PersistEvent::Snapshot(snapshot) = &events[0] else {
         panic!("expected snapshot")
@@ -303,15 +368,13 @@ async fn debank_due_sync_limits_in_flight_wallet_requests() -> Result<()> {
     .await;
     debank_mock::mount(&server, "/portfolio/project_list", serde_json::json!([])).await;
     let cancellation = CancellationToken::new();
-    let adapter = DebankSyncAdapter::with_client_and_cancellation(
+    let mut adapter = DebankSyncAdapter::with_client_and_cancellation(
         pool,
         Debank::with_base_url(server.uri())?,
         cancellation.clone(),
     );
-    let sink: Arc<dyn PersistSink> = Arc::new(RecordingSink {
-        now: Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap(),
-        events: Mutex::new(Vec::new()),
-    });
+    adapter.fetch_retry_pause = Duration::ZERO;
+    let sink: Arc<dyn PersistSink> = Arc::new(recording_sink());
     let sync = tokio::spawn(async move { adapter.sync_due(sink).await });
 
     tokio::time::sleep(Duration::from_millis(6500)).await;
@@ -324,5 +387,178 @@ async fn debank_due_sync_limits_in_flight_wallet_requests() -> Result<()> {
 
     cancellation.cancel();
     sync.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_discards_a_foreign_first_token_list() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    debank_mock::mount_once(
+        &server,
+        "/token/balance_list",
+        serde_json::json!([debank_token("0xforeign", 5.0)]),
+    )
+    .await;
+    debank_mock::mount_wallet(
+        &server,
+        serde_json::json!([debank_token("0xtoken", 2.0)]),
+        serde_json::json!([]),
+    )
+    .await;
+    let sink = recording_sink();
+
+    sync_debank_wallet(&["eth"], &server, &sink).await?.result?;
+
+    assert_snapshot_holdings(&sink, &["eth:0xtoken"], "0xforeign");
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_discards_a_foreign_first_project_list() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    debank_mock::mount_once(
+        &server,
+        "/portfolio/project_list",
+        serde_json::json!([debank_project("0xforeign", 3.0)]),
+    )
+    .await;
+    debank_mock::mount_wallet(
+        &server,
+        serde_json::json!([]),
+        serde_json::json!([debank_project("0xpool", 3.0)]),
+    )
+    .await;
+    let sink = recording_sink();
+
+    sync_debank_wallet(&["eth"], &server, &sink).await?.result?;
+
+    assert_snapshot_holdings(&sink, &["eth:0xpool"], "0xforeign");
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_is_not_emptied_by_two_contentless_token_lists() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    for contentless in [
+        serde_json::json!([]),
+        serde_json::json!([{"id":"0xforeign","symbol":"USDC","amount":1.0,"price":0.0}]),
+    ] {
+        debank_mock::mount_once(&server, "/token/balance_list", contentless).await;
+    }
+    debank_mock::mount_wallet(
+        &server,
+        serde_json::json!([debank_token("0xtoken", 2.0)]),
+        serde_json::json!([]),
+    )
+    .await;
+    let sink = recording_sink();
+
+    sync_debank_wallet(&["eth"], &server, &sink).await?.result?;
+
+    assert_snapshot_holdings(&sink, &["eth:0xtoken"], "0xforeign");
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_is_not_emptied_by_two_contentless_project_lists() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    for contentless in [
+        serde_json::json!([]),
+        serde_json::json!([debank_project("0xforeign", 0.01)]),
+    ] {
+        debank_mock::mount_once(&server, "/portfolio/project_list", contentless).await;
+    }
+    debank_mock::mount_wallet(
+        &server,
+        serde_json::json!([]),
+        serde_json::json!([debank_project("0xpool", 3.0)]),
+    )
+    .await;
+    let sink = recording_sink();
+
+    sync_debank_wallet(&["eth"], &server, &sink).await?.result?;
+
+    assert_snapshot_holdings(&sink, &["eth:0xpool"], "0xforeign");
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_agrees_on_each_selected_chain_separately() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    debank_mock::mount_chain_tokens_once(&server, "base", serde_json::json!([debank_token("0xforeign", 5.0)])).await;
+    debank_mock::mount_chain_tokens(&server, "eth", serde_json::json!([debank_token("0xtoken", 2.0)])).await;
+    debank_mock::mount_chain_tokens(&server, "base", serde_json::json!([debank_token("0xbasetoken", 4.0)])).await;
+    debank_mock::mount(&server, "/portfolio/project_list", serde_json::json!([])).await;
+    let sink = recording_sink();
+
+    sync_debank_wallet(&["eth", "base"], &server, &sink).await?.result?;
+
+    assert_snapshot_holdings(&sink, &["base:0xbasetoken", "eth:0xtoken"], "0xforeign");
+    let requests = server.received_requests().await.unwrap_or_default();
+    let token_list_fetches = |chain_id: &str| {
+        requests
+            .iter()
+            .filter(|request| {
+                request
+                    .url
+                    .query_pairs()
+                    .any(|(name, value)| name == "chain" && value == chain_id)
+            })
+            .count()
+    };
+    assert_eq!(token_list_fetches("eth"), 2);
+    assert_eq!(token_list_fetches("base"), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_sync_fails_without_a_snapshot_when_token_lists_never_agree() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    for index in 1..=MAX_FETCHES_PER_REQUEST {
+        debank_mock::mount_once(
+            &server,
+            "/token/balance_list",
+            serde_json::json!([debank_token(&format!("0xtoken{index}"), 2.0)]),
+        )
+        .await;
+    }
+    debank_mock::mount(&server, "/portfolio/project_list", serde_json::json!([])).await;
+    let sink = recording_sink();
+
+    let DebankWalletSync { pool, result } = sync_debank_wallet(&["eth"], &server, &sink).await?;
+
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        format!(
+            "{NO_AGREEMENT}: token list on chain eth for {DEBANK_WALLET_ADDRESS} after {MAX_FETCHES_PER_REQUEST} fetches"
+        )
+    );
+    assert!(sink.events.lock().unwrap().is_empty());
+    assert_eq!(debank_wallets_due(&pool, &sink).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_sync_fails_without_a_snapshot_when_project_lists_never_agree() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    debank_mock::mount(&server, "/token/balance_list", serde_json::json!([])).await;
+    for index in 1..=MAX_FETCHES_PER_REQUEST {
+        debank_mock::mount_once(
+            &server,
+            "/portfolio/project_list",
+            serde_json::json!([debank_project(&format!("0xpool{index}"), 3.0)]),
+        )
+        .await;
+    }
+    let sink = recording_sink();
+
+    let DebankWalletSync { pool, result } = sync_debank_wallet(&["eth"], &server, &sink).await?;
+
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        format!("{NO_AGREEMENT}: project list for {DEBANK_WALLET_ADDRESS} after {MAX_FETCHES_PER_REQUEST} fetches")
+    );
+    assert!(sink.events.lock().unwrap().is_empty());
+    assert_eq!(debank_wallets_due(&pool, &sink).await?, 1);
     Ok(())
 }

@@ -16,6 +16,16 @@ describe('ruleSummary', () => {
     expect(ruleMeta({ ...rule, category: null })).toBe('No category · Priority 10')
   })
 
+  it('summarizes a split template in the meta line, in template order', () => {
+    const [percentRule, fixedRule] = [rules[1], rules[2]]
+    expect(ruleMeta(percentRule)).toBe('Split: 60% 🍏 Groceries, rest 🛍️ Shopping · Priority 5')
+    expect(ruleMeta(fixedRule)).toBe('Split: -$2,400.00 🛰️ Interest, $650.00 💡 Utilities, rest ↔️ Transfer · Priority 0')
+    expect(ruleMeta({ ...percentRule, split: [{ ...percentRule.split![0], percent: 12.5 }, percentRule.split![1]] })).toContain('Split: 12.5% 🍏 Groceries, rest')
+    expect(ruleMeta({ ...rule, split: [] })).toBe('🍏 Groceries · 🍽️ Food · Priority 10')
+    expect(ruleChips(fixedRule).find((chip) => chip.label === 'Tags')?.value).toBe('None')
+    expect(ruleChips(fixedRule).find((chip) => chip.label === 'Amount')?.value).toBe('-$1,900.00 to -$1,700.00')
+  })
+
   it('derives one chip per rule field with Any/No/None defaults', () => {
     const chips = Object.fromEntries(ruleChips(rule).map((chip) => [chip.label, chip.value]))
     expect(chips.Created).toMatch(/^[A-Z][a-z]{2} \d{1,2}, 2026$/)

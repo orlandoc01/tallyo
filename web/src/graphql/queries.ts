@@ -146,6 +146,12 @@ export const TRANSACTION_FIELDS = gql`
     plaidCategory
     createdAt
     updatedAt
+    isSplitRemainder
+    splitParent {
+      __typename
+      id
+      amount
+    }
     category {
       ...CategoryFields
     }
@@ -766,12 +772,27 @@ export const TRANSACTIONS_STAGED_FOR_CATEGORIZATION_QUERY = gql`
   }
 `
 
+export const TRANSACTION_SPLIT_QUERY = gql`
+  ${TRANSACTION_FIELDS}
+  query TransactionSplit($id: ID!) {
+    transaction(id: $id) {
+      ...TransactionFields
+      splitParts {
+        ...TransactionFields
+      }
+    }
+  }
+`
+
 export const TRANSACTION_IDS_QUERY = gql`
   query TransactionIds($input: TransactionsInput) {
     transactions(input: $input) {
       edges {
         node {
           id
+          splitParent {
+            id
+          }
         }
       }
       pageInfo {
@@ -835,6 +856,9 @@ export const RECURRING_CHARGES_QUERY = gql`
         }
         transactions {
           ...TransactionFields
+          splitParts {
+            id
+          }
         }
       }
     }
@@ -914,33 +938,54 @@ export const USERS_QUERY = gql`
   }
 `
 
-export const RULES_QUERY = gql`
+export const RULE_FIELDS = gql`
   ${ACCOUNT_FIELDS}
   ${CATEGORY_FIELDS}
   ${TAG_FIELDS}
+  fragment RuleFields on Rule {
+    __typename
+    id
+    merchantPattern
+    originalPattern
+    merchantName
+    shouldHide
+    shouldBeRecurring
+    accounts {
+      ...AccountFields
+    }
+    amountMin
+    amountMax
+    priority
+    createdAt
+    category {
+      ...CategoryFields
+    }
+    tags {
+      ...TagFields
+    }
+    split {
+      allocation
+      amount
+      percent
+      merchantName
+      notes
+      isHidden
+      category {
+        ...CategoryFields
+      }
+      tags {
+        ...TagFields
+      }
+    }
+  }
+`
+
+export const RULES_QUERY = gql`
+  ${RULE_FIELDS}
   query Rules($input: RulesInput) {
     rules(input: $input) {
       items {
-        __typename
-        id
-        merchantPattern
-        originalPattern
-        merchantName
-        shouldHide
-        shouldBeRecurring
-        accounts {
-          ...AccountFields
-        }
-        amountMin
-        amountMax
-        priority
-        createdAt
-        category {
-          ...CategoryFields
-        }
-        tags {
-          ...TagFields
-        }
+        ...RuleFields
       }
     }
   }

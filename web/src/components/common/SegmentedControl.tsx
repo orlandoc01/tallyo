@@ -1,6 +1,8 @@
 import clsx from 'clsx'
 import type { ReactNode } from 'react'
 
+const SEGMENT_HEIGHT_CLASS = { sm: 'h-7 text-xs', md: 'h-9 text-[13px] lg:h-8', lg: 'h-10 text-[13px]' } as const
+
 interface SegmentedControlOption<T extends string> {
   ariaLabel?: string
   iconOnly?: boolean
@@ -22,7 +24,7 @@ export function SegmentedControl<T extends string>({
   fullWidth?: boolean | 'always'
   options: ReadonlyArray<SegmentedControlOption<T>>
   semantics?: 'radio' | 'tab'
-  size?: 'sm' | 'md'
+  size?: keyof typeof SEGMENT_HEIGHT_CLASS
   value: T
   onChange: (value: T) => void
 }) {
@@ -37,7 +39,7 @@ export function SegmentedControl<T extends string>({
           className={clsx(
             'inline-flex flex-1 items-center justify-center gap-2 border-l border-border-strong font-medium transition first:border-l-0',
             fullWidth !== 'always' && 'lg:flex-none',
-            size === 'sm' ? 'h-7 text-xs' : 'h-9 text-[13px] lg:h-8',
+            SEGMENT_HEIGHT_CLASS[size],
             option.iconOnly ? (size === 'sm' ? 'w-7 px-0' : 'w-10 px-0 lg:w-8') : size === 'sm' ? 'px-2.5' : 'px-3',
             value === option.value ? 'bg-border-strong text-text-1' : 'bg-raised text-text-muted hover:text-text-1',
           )}

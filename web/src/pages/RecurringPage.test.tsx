@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { normalizeTransactionForGraphql, recurringCharges } from '../mocks/fixtures'
+import { unsplitTransaction } from '../mocks/splitLedger'
 import { mockQuery } from '../test/msw'
 import { LocationDisplay, renderWithProviders } from '../test/renderWithProviders'
 import type { RecurringCharge } from '../types/graphql'
@@ -28,6 +29,21 @@ describe('RecurringPage', () => {
     expect(screen.getByText('1 item · $19.99 / cycle')).toBeInTheDocument()
     expect(screen.getByText('Early detection')).toBeInTheDocument()
     expect(screen.getByText('Sep 10, 2026')).toBeInTheDocument()
+  })
+
+  it('tags a charge as split only while its latest payment has parts', async () => {
+    const { unmount } = renderPage()
+
+    const row = (await screen.findAllByRole('button', { name: 'View transactions for Employer Direct Deposit' }))[0]
+    expect(within(row).getByText('Split')).toHaveAttribute('title', 'Split into 3 parts. Recurring tracks the full bank payment.')
+    expect(screen.getAllByText('Split')).toHaveLength(2)
+    expect(within(row).getByText('+$3,100.00')).toBeInTheDocument()
+    unmount()
+
+    unsplitTransaction('txn-07-income')
+    renderPage()
+    await screen.findAllByText('Employer Direct Deposit')
+    expect(screen.queryByText('Split')).not.toBeInTheDocument()
   })
 
   it('computes the monthly and next-7-days stats from the fixed clock', async () => {

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { categories, categoryGroups } from '../../mocks/fixtures'
 import { captureMutation, mockGraphqlError } from '../../test/msw'
 import { GraphqlTestProvider } from '../../test/renderWithProviders'
+import { UNCATEGORIZED_CATEGORY_ID } from '../../utils/categoryTint'
 import { CategoryModal } from './CategoryModal'
 
 vi.mock('../../hooks/useIsMobile', () => ({ useIsMobile: () => true }))
@@ -77,7 +78,7 @@ describe('CategorySheet', () => {
 
   it('keeps the delete action disabled for the uncategorized category and surfaces delete errors', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<CategoryModal category={{ ...categories[0], id: '0' }} groups={categoryGroups} onClose={vi.fn()} onDeleted={vi.fn()} onSaved={vi.fn()} />, { wrapper: GraphqlTestProvider })
+    const { unmount } = render(<CategoryModal category={{ ...categories[0], id: UNCATEGORIZED_CATEGORY_ID }} groups={categoryGroups} onClose={vi.fn()} onDeleted={vi.fn()} onSaved={vi.fn()} />, { wrapper: GraphqlTestProvider })
     expect(screen.getByRole('button', { name: 'Delete category' })).toBeDisabled()
     unmount()
 

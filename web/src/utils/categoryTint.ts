@@ -1,7 +1,8 @@
 import type { TagTint } from './tagTints'
 import type { Category } from '../types/graphql'
 
-export const UNCATEGORIZED_CATEGORY_ID = '0'
+// The server's global id for category 0.
+export const UNCATEGORIZED_CATEGORY_ID = 'djE6Q2F0ZWdvcnk6MA'
 
 const TINTS: readonly TagTint[] = ['blue', 'green', 'pink', 'violet', 'amber', 'teal', 'red']
 

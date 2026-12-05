@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categoryTint } from './categoryTint'
+import { UNCATEGORIZED_CATEGORY_ID, categoryTint } from './categoryTint'
 
 describe('categoryTint', () => {
   it('is deterministic per category id', () => {
@@ -7,7 +7,11 @@ describe('categoryTint', () => {
     expect(categoryTint({ id: '17' })).not.toBe('gray')
   })
 
+  it('uses the id the server sends for category 0', () => {
+    expect(UNCATEGORIZED_CATEGORY_ID).toBe(btoa('v1:Category:0').replace(/=+$/, ''))
+  })
+
   it('maps the uncategorized id to gray', () => {
-    expect(categoryTint({ id: '0' })).toBe('gray')
+    expect(categoryTint({ id: UNCATEGORIZED_CATEGORY_ID })).toBe('gray')
   })
 })

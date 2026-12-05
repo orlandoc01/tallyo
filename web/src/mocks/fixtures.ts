@@ -1,12 +1,13 @@
 import type { Account, AccountSnapshot, AnalysisHolding, AnalysisInput, AnalysisReport, AnalysisView, Asset, AssetSnapshot, BalanceSnapshotReview, BudgetReport, BudgetReportHistory, CashFlowPeriod, Category, CategoryGroup, Configuration, Holding, Rule, Connection, Owner, PlaidCredential, PlaidItem, RecurringCharge, RecurringStreamStatus, SimpleFinAccessToken, SimpleFinConnection, Tag, Transaction, TransactionsSummary } from '../types/graphql'
 import type { SpendingPeriod } from '../types/domain'
 import { buildDemoData } from './demo/data'
+import { UNCATEGORIZED_CATEGORY_ID } from '../utils/categoryTint'
 
 const demoData = import.meta.env.MODE === 'demo' ? buildDemoData() : null
 export const demoNetWorthReport = demoData?.netWorthReport ?? null
 export const demoHistoricalNetWorthReport = demoData?.historicalNetWorthReport ?? null
 
-export const uncategorizedCategory: Category = { __typename: 'Category', id: '0', name: 'uncategorized', emoji: '❓', groupName: 'Other', groupEmoji: '?', kind: 'EXPENSE', sortOrder: 2147483647, plaidPFC2Codes: [] }
+export const uncategorizedCategory: Category = { __typename: 'Category', id: UNCATEGORIZED_CATEGORY_ID, name: 'uncategorized', emoji: '❓', groupName: 'Other', groupEmoji: '?', kind: 'EXPENSE', sortOrder: 2147483647, plaidPFC2Codes: [] }
 
 export const categories: Category[] = [
   { __typename: 'Category', id: '1', name: 'Groceries', emoji: '🍏', groupName: 'Food', groupEmoji: '🍽️', kind: 'EXPENSE', sortOrder: 1, plaidPFC2Codes: ['FOOD_AND_DRINK_GROCERIES'] },
@@ -669,6 +670,9 @@ function transaction(fields: Pick<Transaction, 'id' | 'amount' | 'datetime' | 'm
   return {
     __typename: 'Transaction',
     tags: [],
+    splitParent: null,
+    splitParts: [],
+    isSplitRemainder: false,
     account: accounts[0],
     postedDatetime: fields.datetime,
     isRecurring: false,
@@ -703,7 +707,32 @@ const juneTransactions: Transaction[] = [
   transaction({ id: 'txn-06-groceries', amount: 70, datetime: '2026-06-08T12:00:00Z', merchantName: 'Whole Foods', originalName: 'WHOLE FOODS MKT #42', category: categories[0] }),
 ]
 
-export const allTransactions: Transaction[] = [...aprilTransactions, ...transactions, ...juneTransactions]
+// Split originals stay out of `allTransactions`; lists and totals see only their parts.
+export const splitOriginals: Transaction[] = [
+  transaction({ id: 'txn-07-split', amount: 96.4, datetime: '2026-07-06T12:00:00Z', merchantName: "Trader Joe's", originalName: "TRADER JOE'S #88", category: categories[0] }),
+  transaction({ id: 'txn-07-changed', amount: 57, datetime: '2026-07-09T12:00:00Z', merchantName: 'Shake Shack', originalName: 'SHAKE SHACK #567', category: categories[1] }),
+  transaction({ id: 'txn-07-income', amount: -3000, datetime: '2026-07-01T12:00:00Z', merchantName: 'Employer Direct Deposit', originalName: 'DIRECT DEP ACME CORP', category: categories[2], isRecurring: true }),
+]
+
+function splitPart(originalId: string, suffix: string, amount: number, category: Category, fields: Partial<Transaction> = {}): Transaction {
+  const original = splitOriginals.find((item) => item.id === originalId)!
+  return { ...original, id: `${originalId}-${suffix}`, amount, category, splitParent: original, ...fields }
+}
+
+const julyTransactions: Transaction[] = [
+  splitPart('txn-07-split', 'a', 61.15, categories[0]),
+  splitPart('txn-07-split', 'b', 35.25, categories[4], { notes: 'Party supplies' }),
+  splitPart('txn-07-changed', 'a', 30, categories[1]),
+  splitPart('txn-07-changed', 'b', 20, categories[0], { notes: 'Team lunch' }),
+  splitPart('txn-07-changed', 'remainder', 7, uncategorizedCategory, { isReviewed: false, isSplitRemainder: true }),
+  splitPart('txn-07-income', 'a', -4200, categories[2]),
+  splitPart('txn-07-income', 'b', 900, categories[5]),
+  splitPart('txn-07-income', 'c', 300, categories[3], { notes: 'Retirement' }),
+  transaction({ id: 'txn-07-pending', amount: 23.5, datetime: '2026-07-12T12:00:00Z', merchantName: 'Pizza Hut', originalName: 'PIZZA HUT #999', category: categories[1], pending: true }),
+  transaction({ id: 'txn-07-unreviewed', amount: 18.2, datetime: '2026-07-10T12:00:00Z', merchantName: 'Chipotle', originalName: 'CHIPOTLE #1234', category: categories[1], isReviewed: false }),
+]
+
+export const allTransactions: Transaction[] = [...aprilTransactions, ...transactions, ...juneTransactions, ...julyTransactions]
 
 export const spendingPeriod: SpendingPeriod = {
   periodLabel: '2026-05',
@@ -747,7 +776,7 @@ export const recurringCharges: RecurringCharge[] = [
     status: 'MATURE' as RecurringStreamStatus,
     isActive: true,
     category: categories[2],
-    transactions: [juneTransactions[0]],
+    transactions: [juneTransactions[0], splitOriginals[2]],
     firstDate: '2026-04-15',
     lastDate: '2026-09-10',
     lastAmount: -3100,
@@ -839,6 +868,48 @@ export const rules: Rule[] = [
     amountMax: null,
     priority: 10,
     createdAt: '2026-05-01T00:00:00Z',
+    split: null,
+  },
+  {
+    __typename: 'Rule',
+    id: '5',
+    merchantPattern: 'Whole Foods',
+    originalPattern: null,
+    merchantName: null,
+    category: null,
+    tags: [],
+    shouldHide: null,
+    shouldBeRecurring: null,
+    accounts: [],
+    amountMin: null,
+    amountMax: null,
+    priority: 5,
+    createdAt: '2026-05-02T00:00:00Z',
+    split: [
+      { __typename: 'RuleSplitLine', allocation: 'PERCENT', amount: null, percent: 60, category: categories[0], merchantName: null, notes: null, tags: [], isHidden: false },
+      { __typename: 'RuleSplitLine', allocation: 'REMAINDER', amount: null, percent: null, category: categories[4], merchantName: null, notes: null, tags: [], isHidden: false },
+    ],
+  },
+  {
+    __typename: 'Rule',
+    id: '6',
+    merchantPattern: 'Employer Direct Deposit',
+    originalPattern: null,
+    merchantName: null,
+    category: null,
+    tags: [],
+    shouldHide: null,
+    shouldBeRecurring: null,
+    accounts: [],
+    amountMin: -1900,
+    amountMax: -1700,
+    priority: 0,
+    createdAt: '2026-05-03T00:00:00Z',
+    split: [
+      { __typename: 'RuleSplitLine', allocation: 'FIXED', amount: -2400, percent: null, category: categories[2], merchantName: null, notes: null, tags: [], isHidden: false },
+      { __typename: 'RuleSplitLine', allocation: 'FIXED', amount: 650, percent: null, category: categories[5], merchantName: null, notes: null, tags: [], isHidden: false },
+      { __typename: 'RuleSplitLine', allocation: 'REMAINDER', amount: null, percent: null, category: categories[3], merchantName: null, notes: 'Savings', tags: [tags[0]], isHidden: true },
+    ],
   },
 ]
 
@@ -909,9 +980,10 @@ if (demoData) {
   balanceReviews.splice(0, balanceReviews.length)
   transactions.splice(0, transactions.length, ...demoData.allTransactions)
   allTransactions.splice(0, allTransactions.length, ...demoData.allTransactions)
+  splitOriginals.splice(0, splitOriginals.length, ...demoData.splitOriginals)
   recurringCharges.splice(0, recurringCharges.length, ...demoData.recurringCharges)
   rules.splice(0, rules.length, {
-    __typename: 'Rule', id: 'demo-rule-1', merchantPattern: 'Trader Joe\'s', originalPattern: 'TRADER JOE', merchantName: null, category: demoData.categories.find((category) => category.id === '1')!, tags: [], shouldHide: null, shouldBeRecurring: null, accounts: [demoData.accounts.find((account) => account.id === 'demo-visa')!], amountMin: null, amountMax: null, priority: 10, createdAt: demoData.allTransactions[0].datetime,
+    __typename: 'Rule', id: 'demo-rule-1', merchantPattern: 'Trader Joe\'s', originalPattern: 'TRADER JOE', merchantName: null, category: demoData.categories.find((category) => category.id === '1')!, tags: [], shouldHide: null, shouldBeRecurring: null, accounts: [demoData.accounts.find((account) => account.id === 'demo-visa')!], amountMin: null, amountMax: null, priority: 10, createdAt: demoData.allTransactions[0].datetime, split: null,
   })
   Object.assign(budgetReport, demoData.budgetReport)
   budgetReportHistory.items.splice(0, budgetReportHistory.items.length, ...demoData.budgetReportHistory.items)

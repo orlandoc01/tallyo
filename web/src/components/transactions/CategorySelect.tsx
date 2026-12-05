@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { ChevronDown } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
 import type { Category } from '../../types/graphql'
@@ -9,6 +10,7 @@ export function CategorySelect({
   label,
   onChange,
   placeholder,
+  tone = 'default',
   value,
 }: {
   categories: Category[]
@@ -16,6 +18,7 @@ export function CategorySelect({
   label: string
   onChange: (value: string) => void
   placeholder: string
+  tone?: 'default' | 'warning'
   value: string
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -31,7 +34,7 @@ export function CategorySelect({
         aria-expanded={isOpen}
         aria-haspopup="dialog"
         aria-labelledby={`${labelId} ${valueId}`}
-        className={`${hideLabel ? '' : 'mt-1 '}flex h-9 w-full items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-3 text-left text-[13px] outline-none transition focus:border-brand-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-bg lg:h-8`}
+        className={clsx('flex h-9 w-full items-center justify-between gap-3 rounded-md border bg-surface px-3 text-left text-[13px] outline-none transition focus:border-brand-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-bg lg:h-8', !hideLabel && 'mt-1', tone === 'warning' ? 'border-[var(--tint-amber-border)]' : 'border-border-strong')}
         disabled={categories.length === 0}
         onClick={() => setIsOpen((current) => !current)}
         ref={buttonRef}

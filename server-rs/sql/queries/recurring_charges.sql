@@ -43,7 +43,7 @@ SET is_recurring = EXISTS (
   SELECT 1 FROM recurring_charge_transactions rct
   JOIN recurring_charges rc ON rc.id = rct.charge_id
   WHERE rc.is_active = 1
-    AND rct.transaction_id = transactions.id
+    AND rct.transaction_id = COALESCE(transactions.parent_id, transactions.id)
     AND rc.account_id IN (
       SELECT a.id FROM accounts a JOIN connections c ON c.id = a.connection_id
       WHERE c.source_id = sqlc.arg(item_id) AND c.source_table = 'plaid_items'
@@ -57,7 +57,7 @@ WHERE account_id IN (
     SELECT 1 FROM recurring_charge_transactions rct
     JOIN recurring_charges rc ON rc.id = rct.charge_id
     WHERE rc.is_active = 1
-      AND rct.transaction_id = transactions.id
+      AND rct.transaction_id = COALESCE(transactions.parent_id, transactions.id)
       AND rc.account_id IN (
         SELECT a.id FROM accounts a JOIN connections c ON c.id = a.connection_id
         WHERE c.source_id = sqlc.arg(item_id) AND c.source_table = 'plaid_items'
@@ -96,6 +96,7 @@ WITH ranked AS (
   JOIN transactions t ON t.id = rct.transaction_id
   JOIN category_rows cr ON cr.cat_id = t.category_id
   WHERE rct.charge_id IN (sqlc.slice('charge_ids'))
+    AND t.is_split = 0
   GROUP BY rct.charge_id, cr.cat_id
 )
 SELECT ranked.charge_id, sqlc.embed(cr)
