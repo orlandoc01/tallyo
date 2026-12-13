@@ -36,13 +36,23 @@ pub async fn emit_with_price_check(
     snapshot: AccountBalanceSnapshot,
 ) -> Result<()> {
     let anchor = store::latest_unflagged_snapshot_with_holdings(pool, snapshot.account_id, &snapshot.date).await?;
-    let decision = holding_price_deviates(&anchor.holdings, &snapshot.holdings, HOLDING_PRICE_DEVIATION_RATIO);
-    let draft = match decision {
-        None => clean_snapshot(snapshot, &anchor),
+    let deviation = holding_price_deviates(&anchor.holdings, &snapshot.holdings, HOLDING_PRICE_DEVIATION_RATIO);
+    emit_with_deviation(pool, sink, snapshot, &anchor, deviation).await
+}
+
+pub(super) async fn emit_with_deviation(
+    pool: &SqlitePool,
+    sink: &dyn PersistSink,
+    snapshot: AccountBalanceSnapshot,
+    anchor: &LastUnflaggedSnapshotResult,
+    deviation: Option<String>,
+) -> Result<()> {
+    let draft = match deviation {
+        None => clean_snapshot(snapshot, anchor),
         Some(reason) if approved_review_matches(pool, snapshot.account_id, snapshot.balance_usd).await? => {
-            approved_carry_forward(snapshot, &anchor, reason)
+            approved_carry_forward(snapshot, anchor, reason)
         }
-        Some(reason) => flagged_snapshot(snapshot, &anchor, reason)?,
+        Some(reason) => flagged_snapshot(snapshot, anchor, reason)?,
     };
     sink.persist(PersistEvent::Snapshot(Box::new(draft))).await
 }
@@ -149,7 +159,7 @@ mod tests {
 
     use super::{
         PROVIDER_BALANCE_TOLERANCE, PROVIDER_ZERO_BALANCE_TOLERANCE, approved_carry_forward, clean_snapshot,
-        emit_with_price_check, flagged_snapshot, provider_balance_within_tolerance,
+        emit_with_deviation, emit_with_price_check, flagged_snapshot, provider_balance_within_tolerance,
     };
 
     #[test]
@@ -237,6 +247,47 @@ mod tests {
         emit_with_price_check(&pool, &clean, price_checked_snapshot(account.id, 100.0, 1.0)).await?;
         assert_eq!(clean.decision(), SnapshotDecision::Clean);
         assert!(!clean.snapshot().snapshot.flagged);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_caller_supplied_deviation_decides_the_snapshot_whatever_its_prices() -> Result<()> {
+        let pool = dbtest::open().await?;
+        let owner = create_owner(&pool, "Owner").await?;
+        let account = seed_manual_account(&pool, &owner, "Account").await?;
+        store::replace_account_balance_snapshot(
+            &pool,
+            AccountBalanceSnapshot {
+                account_id: account.id,
+                date: "2026-09-05".to_owned(),
+                synced_at: "2026-09-05T12:00:00Z".to_owned(),
+                balance_usd: Cents(5000),
+                holdings: vec![holding("USD", 1.0)],
+                ..snapshot()
+            },
+        )
+        .await?;
+        let now = Utc.with_ymd_and_hms(2026, 9, 6, 12, 0, 0).unwrap();
+        let anchor = store::latest_unflagged_snapshot_with_holdings(&pool, account.id, "2026-09-06").await?;
+        let steady_prices = || price_checked_snapshot(account.id, 104.0, 1.0);
+        let caller_reason = || Some("caller reason".to_owned());
+
+        let clean = RecordingSink::new(now);
+        emit_with_deviation(&pool, &clean, steady_prices(), &anchor, None).await?;
+        assert_eq!(clean.decision(), SnapshotDecision::Clean);
+
+        let persister = SnapshotPersister::new(pool.clone()).with_run("2026-09-06", now);
+        emit_with_deviation(&pool, &persister, steady_prices(), &anchor, caller_reason()).await?;
+        let review = store::in_review_balance_reviews(&pool).await?.pop().unwrap();
+        assert_eq!(review.flag_reason.as_deref(), Some("caller reason"));
+        assert_eq!(review.carry_forward_balance_usd, Cents(5000));
+
+        store::approve_balance_review(&pool, review.id).await?;
+        let approved = RecordingSink::new(now);
+        emit_with_deviation(&pool, &approved, steady_prices(), &anchor, caller_reason()).await?;
+        assert_eq!(approved.decision(), SnapshotDecision::ApprovedCarryForward);
+        assert_eq!(approved.snapshot().snapshot.flag_reason, "caller reason");
+        assert_eq!(approved.snapshot().snapshot.balance_usd, Cents(5000));
         Ok(())
     }
 

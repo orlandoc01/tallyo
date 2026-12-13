@@ -9,6 +9,7 @@ pub enum SyncerId {
     Plaid,
     Simplefin,
     Debank,
+    Coinbase,
     Manual,
     Realestate,
 }
@@ -19,6 +20,7 @@ impl SyncerId {
             Self::Plaid => Some(AssetSourceAdapter::Plaid),
             Self::Simplefin => Some(AssetSourceAdapter::Simplefin),
             Self::Debank => Some(AssetSourceAdapter::Debank),
+            Self::Coinbase => Some(AssetSourceAdapter::Coinbase),
             Self::Manual | Self::Realestate => None,
         }
     }
@@ -30,6 +32,7 @@ impl From<AssetSourceAdapter> for SyncerId {
             AssetSourceAdapter::Plaid => Self::Plaid,
             AssetSourceAdapter::Simplefin => Self::Simplefin,
             AssetSourceAdapter::Debank => Self::Debank,
+            AssetSourceAdapter::Coinbase => Self::Coinbase,
         }
     }
 }
@@ -45,6 +48,7 @@ mod tests {
             (SyncerId::Plaid, AssetSourceAdapter::Plaid),
             (SyncerId::Simplefin, AssetSourceAdapter::Simplefin),
             (SyncerId::Debank, AssetSourceAdapter::Debank),
+            (SyncerId::Coinbase, AssetSourceAdapter::Coinbase),
         ] {
             assert_eq!(syncer.asset_source_adapter(), Some(adapter));
             assert_eq!(SyncerId::from(adapter), syncer);

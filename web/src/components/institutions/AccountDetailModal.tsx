@@ -118,11 +118,11 @@ export function AccountDetailModal({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {currentTab === 'info' && loadingEVMProvider ? (
-          <p className="mt-4 text-sm text-text-3" role="status">Loading wallet chains…</p>
+          <p className="mt-4 text-sm text-text-3" role="status">Loading account details…</p>
         ) : null}
 
         {currentTab === 'info' && evmProviderError ? (
-          <FormError className="mt-5 font-semibold">Could not load wallet chains.</FormError>
+          <FormError className="mt-5 font-semibold">Could not load account details.</FormError>
         ) : null}
 
         {currentTab === 'info' && !loadingEVMProvider && !evmProviderError ? (

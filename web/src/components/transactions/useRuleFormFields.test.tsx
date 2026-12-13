@@ -2,9 +2,11 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { rules } from '../../mocks/fixtures'
 import type { Rule } from '../../types/graphql'
-import { canSubmitRule, ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
+import { canSubmitRule, ruleFormIssue, ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
 
 const [categoryRule, percentRule, fixedRule] = rules
+
+const BLANK_RULE: Rule = { ...categoryRule, merchantPattern: null, originalPattern: null, category: null }
 
 function renderFields(rule: Rule) {
   return renderHook(() => useRuleFormFields({
@@ -16,10 +18,15 @@ function renderFields(rule: Rule) {
     categoryId: rule.category?.id ?? '',
     merchantName: rule.merchantName ?? '',
     tagIds: [],
-    shouldHide: false,
+    shouldHide: rule.shouldHide ?? false,
+    shouldBeRecurring: rule.shouldBeRecurring,
     priority: String(rule.priority),
     split: rule.split,
   }))
+}
+
+function shownRows(fields: { shownRows: ReadonlySet<string> }) {
+  return [...fields.shownRows].sort()
 }
 
 describe('useRuleFormFields', () => {
@@ -111,5 +118,98 @@ describe('useRuleFormFields', () => {
       changes: {},
       split: [{ allocation: 'PERCENT', percent: 33.34, categoryId: '1' }, { allocation: 'REMAINDER', categoryId: '5' }],
     })
+  })
+
+  it('reports the first reason a rule cannot be saved, and canSubmitRule agrees', () => {
+    const { result } = renderFields(BLANK_RULE)
+    expect(ruleFormIssue(result.current)).toBe('Add a merchant or original name pattern.')
+    expect(canSubmitRule(result.current)).toBe(false)
+
+    act(() => result.current.setMode('split'))
+    expect(ruleFormIssue(result.current)).toBe('Add a merchant or original name pattern.')
+    act(() => result.current.setOriginalPattern(' TARGET '))
+    expect(ruleFormIssue(result.current)).toBe('A split needs at least two parts. Add one above the rest.')
+    expect(canSubmitRule(result.current)).toBe(false)
+
+    act(() => result.current.setMode('category'))
+    expect(ruleFormIssue(result.current)).toBe('Choose at least one change.')
+    expect(canSubmitRule(result.current)).toBe(false)
+
+    act(() => result.current.setCategoryId('1'))
+    expect(ruleFormIssue(result.current)).toBeNull()
+    expect(canSubmitRule(result.current)).toBe(true)
+  })
+
+  it('opens a blank rule with the Merchant row only', () => {
+    const { result } = renderFields(BLANK_RULE)
+    expect(shownRows(result.current)).toEqual(['merchant'])
+  })
+
+  it('opens a rule with the rows it has values for and no others', () => {
+    expect(shownRows(renderFields(categoryRule).result.current)).toEqual(['merchant', 'original'])
+    expect(shownRows(renderFields(fixedRule).result.current)).toEqual(['amount', 'merchant'])
+    expect(shownRows(renderFields({ ...BLANK_RULE, originalPattern: 'TARGET', merchantName: 'Target', shouldHide: true, shouldBeRecurring: false }).result.current))
+      .toEqual(['hide', 'original', 'recurring', 'rename'])
+  })
+
+  it('shows the row of a value set after open, for as long as it has the value', () => {
+    const { result } = renderFields(categoryRule)
+    act(() => result.current.setAmountMin('5'))
+    act(() => result.current.setTagIds(['tag-1']))
+    expect(shownRows(result.current)).toEqual(['amount', 'merchant', 'original', 'tags'])
+
+    act(() => result.current.removeRow('amount'))
+    expect(shownRows(result.current)).toEqual(['merchant', 'original', 'tags'])
+    expect(result.current.amountMin).toBe('')
+  })
+
+  it('keeps a row whose field is emptied, and clears the field when the row is removed', () => {
+    const { result } = renderFields(fixedRule)
+    act(() => result.current.setMerchantPattern(''))
+    act(() => result.current.setAmountMin(''))
+    act(() => result.current.setAmountMax(''))
+    expect(shownRows(result.current)).toEqual(['amount', 'merchant'])
+
+    act(() => result.current.setAmountMax('-1700'))
+    act(() => result.current.removeRow('amount'))
+    expect(shownRows(result.current)).toEqual(['merchant'])
+    expect([result.current.amountMin, result.current.amountMax]).toEqual(['', ''])
+
+    act(() => result.current.removeRow('merchant'))
+    expect(shownRows(result.current)).toEqual([])
+    expect(ruleFormIssue(result.current)).toBe('Add a merchant or original name pattern.')
+  })
+
+  it('shows an added row, turns Hide on when it is added and off when it is removed', () => {
+    const { result } = renderFields(categoryRule)
+    act(() => result.current.addRow('tags'))
+    act(() => result.current.addRow('hide'))
+    expect(shownRows(result.current)).toEqual(['hide', 'merchant', 'original', 'tags'])
+    expect(result.current.shouldHide).toBe(true)
+    expect(ruleInputFromFields(result.current).changes).toEqual({ categoryId: '1', isHidden: true })
+
+    act(() => result.current.setTagIds(['tag-1']))
+    act(() => result.current.removeRow('tags'))
+    act(() => result.current.removeRow('hide'))
+    expect(result.current.tagIds).toEqual([])
+    expect(result.current.shouldHide).toBe(false)
+    expect(ruleInputFromFields(result.current).changes).toEqual({ categoryId: '1' })
+  })
+
+  it('maps Recurring to changes.isRecurring and counts it as a change', () => {
+    const { result } = renderFields({ ...categoryRule, category: null })
+    expect(result.current.recurring).toBe('unchanged')
+    expect(canSubmitRule(result.current)).toBe(false)
+    expect(ruleInputFromFields(result.current).changes).toEqual({})
+
+    act(() => result.current.setRecurring('no'))
+    expect(canSubmitRule(result.current)).toBe(true)
+    expect(ruleInputFromFields(result.current).changes).toEqual({ isRecurring: false })
+    act(() => result.current.setRecurring('yes'))
+    expect(ruleInputFromFields(result.current).changes).toEqual({ isRecurring: true })
+
+    act(() => result.current.removeRow('recurring'))
+    expect(ruleInputFromFields(result.current).changes).toEqual({})
+    expect(renderFields({ ...categoryRule, shouldBeRecurring: true }).result.current.recurring).toBe('yes')
   })
 })

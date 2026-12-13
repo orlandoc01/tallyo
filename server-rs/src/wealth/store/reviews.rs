@@ -42,6 +42,18 @@ pub async fn approved_balance_review_by_account(
     }))
 }
 
+pub async fn in_review_balance_review_exists(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    account_id: i64,
+) -> Result<bool> {
+    Ok(
+        queries::in_review_balance_review_exists(executor, queries::InReviewBalanceReviewExistsParams { account_id })
+            .await
+            .context("check pending balance review")?
+            .found,
+    )
+}
+
 pub async fn get_balance_review_by_id(pool: &SqlitePool, id: i64) -> Result<Option<BalanceSnapshotReview>> {
     queries::list_in_review_balance_reviews(
         pool,

@@ -5,13 +5,16 @@ import { useDismiss } from '../../hooks/useDismiss'
 import { Button } from './Button'
 import { checkboxClass, radioClass, TextField } from './FormControls'
 
-function FilterChip({ ariaLabel, autoFocus, fullWidth = false, label, leading, ref, summary, open, active, onClick }: {
+const CHIP_HEIGHT_CLASS = { chip: 'h-[30px]', field: 'h-9 lg:h-8' } as const
+
+function FilterChip({ ariaLabel, autoFocus, fullWidth = false, label, leading, ref, size, summary, open, active, onClick }: {
   ariaLabel?: string
   autoFocus?: boolean
   fullWidth?: boolean
   ref?: Ref<HTMLButtonElement>
   label: ReactNode
   leading?: ReactNode
+  size: keyof typeof CHIP_HEIGHT_CLASS
   summary?: ReactNode
   open: boolean
   active: boolean
@@ -24,7 +27,8 @@ function FilterChip({ ariaLabel, autoFocus, fullWidth = false, label, leading, r
       aria-label={ariaLabel}
       autoFocus={autoFocus}
       className={clsx(
-        'h-[30px] items-center gap-1.5 rounded-md border pl-3 pr-2.5 text-[13px] font-medium text-text-1 transition',
+        'items-center gap-1.5 rounded-md border pl-3 pr-2.5 text-[13px] font-medium text-text-1 transition',
+        CHIP_HEIGHT_CLASS[size],
         fullWidth ? 'flex w-full justify-between' : 'inline-flex',
         active ? 'border-brand-600 bg-border-strong' : 'border-border-strong bg-raised hover:bg-border-strong',
       )}
@@ -40,7 +44,7 @@ function FilterChip({ ariaLabel, autoFocus, fullWidth = false, label, leading, r
   )
 }
 
-export function FilterDropdown({ align = 'left', ariaLabel, autoFocus, fullWidth = false, label, leading, summary, active, width = 220, children, open: controlledOpen, onOpenChange }: {
+export function FilterDropdown({ align = 'left', ariaLabel, autoFocus, fullWidth = false, label, leading, size = 'chip', summary, active, width = 220, children, open: controlledOpen, onOpenChange }: {
   align?: 'left' | 'right'
   ariaLabel?: string
   autoFocus?: boolean
@@ -48,6 +52,8 @@ export function FilterDropdown({ align = 'left', ariaLabel, autoFocus, fullWidth
   fullWidth?: boolean
   label: ReactNode
   leading?: ReactNode
+  /** `field` matches the height of a form input beside it. */
+  size?: keyof typeof CHIP_HEIGHT_CLASS
   summary?: ReactNode
   active: boolean
   width?: 200 | 220 | 240 | 300 | 320
@@ -69,7 +75,7 @@ export function FilterDropdown({ align = 'left', ariaLabel, autoFocus, fullWidth
 
   return (
     <div className="relative" ref={wrapperRef}>
-      <FilterChip active={active} ariaLabel={ariaLabel} autoFocus={autoFocus} fullWidth={fullWidth} label={label} leading={leading} onClick={() => setOpen(!open)} open={open} ref={triggerRef} summary={summary} />
+      <FilterChip active={active} ariaLabel={ariaLabel} autoFocus={autoFocus} fullWidth={fullWidth} label={label} leading={leading} onClick={() => setOpen(!open)} open={open} ref={triggerRef} size={size} summary={summary} />
       {open ? (
         <div className={clsx('absolute top-9 z-30 rounded-lg border border-border-strong bg-raised p-2 shadow-dropdown', fullWidth ? 'inset-x-0' : align === 'left' ? 'left-0' : 'right-0')} style={fullWidth ? undefined : { width }}>
           {typeof children === 'function' ? children(close) : children}

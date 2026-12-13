@@ -33,6 +33,7 @@ const accountSpecs: Array<[string, string, Account['type'], string, number]> = [
   ['demo-401k', 'Taylor 401(k)', 'INVESTMENT', '7742', 1],
   ['demo-mortgage', 'Home Mortgage', 'LOAN', '6609', 0],
   ['demo-wallet', 'Family Crypto Wallet', 'CRYPTO_WALLET', '', 1],
+  ['demo-coinbase', 'Coinbase', 'CRYPTO_WALLET', '', 0],
   ['demo-home', '42 Maple Street', 'PROPERTY', '', 0],
 ]
 
@@ -41,8 +42,8 @@ export function buildDemoData(today = new Date()): DemoData {
   const syncedAt = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString()
   const credentials: PlaidCredential[] = [{ __typename: 'PlaidCredential', id: 101, clientId: 'demo-household', environment: 'DEVELOPMENT', label: 'Household connections', itemCount: 3, createdAt: new Date(now.getTime() - 400 * DAY).toISOString() }]
   const connectedAt = new Date(now.getTime() - 400 * DAY).toISOString()
-  const connectionNames: Record<string, string> = { 'conn-chase': 'Chase', 'conn-fidelity': 'Fidelity', 'conn-simplefin': 'Capital One', 'conn-evm': 'Family Wallet' }
-  const connectionIdFor = (id: string, type: Account['type']) => id === 'demo-amex' ? 'conn-simplefin' : id === 'demo-wallet' ? 'conn-evm' : type === 'INVESTMENT' ? 'conn-fidelity' : 'conn-chase'
+  const connectionNames: Record<string, string> = { 'conn-chase': 'Chase', 'conn-fidelity': 'Fidelity', 'conn-simplefin': 'Capital One', 'conn-evm': 'Family Wallet', 'conn-coinbase': 'Coinbase' }
+  const connectionIdFor = (id: string, type: Account['type']) => id === 'demo-amex' ? 'conn-simplefin' : id === 'demo-wallet' ? 'conn-evm' : id === 'demo-coinbase' ? 'conn-coinbase' : type === 'INVESTMENT' ? 'conn-fidelity' : 'conn-chase'
   const accountConnection = (id: string, owner: Owner): Connection => ({ __typename: 'Connection', id, name: connectionNames[id], owner, isActive: true, provider: null })
   const accounts: Account[] = accountSpecs.map(([id, name, type, mask, ownerIndex]) => ({
     __typename: 'Account' as const, id, name, type, subtype: type === 'CREDIT' ? 'credit card' : type === 'LOAN' ? 'mortgage' : type === 'INVESTMENT' ? (id === 'demo-401k' ? '401k' : 'brokerage') : type === 'CRYPTO_WALLET' ? null : type === 'PROPERTY' ? 'single family' : type === 'DEPOSITORY' && name.includes('Savings') ? 'savings' : 'checking', mask: mask || null, owner: owners[ownerIndex], connection: type === 'PROPERTY' ? null : accountConnection(connectionIdFor(id, type), owners[ownerIndex]), notes: null, closed: false, hidden: false, needsReview: false, manual: type === 'PROPERTY', typeLocked: type === 'CRYPTO_WALLET', accountWealthProperty: null, details: null, openedAt: null, closedAt: null, latestSnapshot: null, lastSyncedAt: syncedAt, createdAt: connectedAt, updatedAt: syncedAt,
@@ -61,6 +62,7 @@ export function buildDemoData(today = new Date()): DemoData {
     { __typename: 'Connection', id: 'conn-fidelity', name: 'Fidelity', owner: owners[0], isActive: true, provider: { ...plaidItem, id: 'plaid-fidelity', accounts: accounts.filter((account) => account.connection?.id === 'conn-fidelity') } },
     { __typename: 'Connection', id: 'conn-simplefin', name: 'Capital One', owner: owners[1], isActive: true, provider: simpleFin.connections[0] },
     { __typename: 'Connection', id: 'conn-evm', name: 'Family Wallet', owner: owners[1], isActive: true, provider: { __typename: 'EVMWallet', address: '0x8f3a92c41b7e5d60a1f4e2b9c7d3a5e6f1b2c3d4', chainIds: ['eth', 'base', 'arb'] } },
+    { __typename: 'Connection', id: 'conn-coinbase', name: 'Coinbase', owner: owners[0], isActive: true, provider: { __typename: 'CoinbaseConnection', keyName: 'organizations/demo-org/apiKeys/demo-key', lastSyncedAt: syncedAt, syncError: null } },
   ]
   return { accounts, accountSnapshots: snapshots, allTransactions: transactions, analysisReportForInput: analysisReportFor(accounts), assets, budgetReport: reports[0], budgetReportHistory: { items: reports }, categories, categoryGroups, connections, historicalNetWorthReport: netWorthReports.history, netWorthReport: netWorthReports.current, owners, plaidCredentials: credentials, plaidItems: [plaidItem], recurringCharges: recurringChargesFor(transactions, now), simpleFinAccessTokens: [simpleFin], splitOriginals, tags: updatedTags }
 }
@@ -73,7 +75,7 @@ function snapshotFor(account: Account, today: Date, offset: number): AccountSnap
   const date = offset === 0 ? dateString(today) : dateString(monthDate(today, offset, 28))
   const progress = 23 - offset
   const market = 1 + progress * 0.012 - (progress >= 10 && progress <= 12 ? 0.13 : 0)
-  const balance = account.id === 'demo-checking' ? 4_100 + progress * 85 : account.id === 'demo-savings' ? 15_000 + progress * 410 : account.id === 'demo-visa' ? -(900 + ((progress * 313) % 1_600)) : account.id === 'demo-amex' ? -(700 + ((progress * 227) % 1_300)) : account.id === 'demo-mortgage' ? -(438_000 - progress * 1_250) : account.id === 'demo-wallet' ? money(0.09 * assets[6].currentPrice! * market + 1.8 * assets[7].currentPrice! * market) : account.id === 'demo-home' ? money(640_000 * (1 + progress * 0.004)) : account.id === 'demo-brokerage' ? money(52_000 * market) : money(83_000 * market)
+  const balance = account.id === 'demo-checking' ? 4_100 + progress * 85 : account.id === 'demo-savings' ? 15_000 + progress * 410 : account.id === 'demo-visa' ? -(900 + ((progress * 313) % 1_600)) : account.id === 'demo-amex' ? -(700 + ((progress * 227) % 1_300)) : account.id === 'demo-mortgage' ? -(438_000 - progress * 1_250) : account.id === 'demo-wallet' ? money(0.09 * assets[6].currentPrice! * market + 1.8 * assets[7].currentPrice! * market) : account.id === 'demo-coinbase' ? money(0.03 * assets[6].currentPrice! * market) : account.id === 'demo-home' ? money(640_000 * (1 + progress * 0.004)) : account.id === 'demo-brokerage' ? money(52_000 * market) : money(83_000 * market)
   const holdings = holdingsFor(account, balance)
   return { __typename: 'AccountSnapshot', id: `snapshot-${account.id}-${date}`, accountId: account.id, date, balanceUSD: balance, netContributionUSD: balance, flagged: false, holdings }
 }
@@ -83,6 +85,7 @@ function holdingsFor(account: Account, balance: number): Holding[] {
   if (account.id === 'demo-brokerage') return [row(assets[1], balance / assets[1].currentPrice! * 0.6, balance * 0.6), row(assets[2], balance / assets[2].currentPrice! * 0.15, balance * 0.15), row(assets[3], balance / assets[3].currentPrice! * 0.15, balance * 0.15), row(assets[4], balance / assets[4].currentPrice! * 0.1, balance * 0.1)]
   if (account.id === 'demo-401k') return [row(assets[1], balance / assets[1].currentPrice! * 0.55, balance * 0.55), row(assets[3], balance / assets[3].currentPrice! * 0.3, balance * 0.3), row(assets[5], balance / assets[5].currentPrice! * 0.15, balance * 0.15)]
   if (account.id === 'demo-wallet') return [row(assets[6], 0.09, 0.09 * assets[6].currentPrice!), row(assets[7], 1.8, 1.8 * assets[7].currentPrice!)]
+  if (account.id === 'demo-coinbase') return [row(assets[6], 0.03, 0.03 * assets[6].currentPrice!)]
   if (account.id === 'demo-home') return [row(assets[8], 1, balance)]
   return account.type === 'DEPOSITORY' ? [row(assets[0], balance, balance)] : []
 }

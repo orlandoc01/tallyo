@@ -552,6 +552,47 @@ export const LINK_EVM_WALLET_MUTATION = gql`
   }
 `
 
+export const LINK_COINBASE_MUTATION = gql`
+  ${ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS}
+  ${CONNECTION_PROVIDER_FIELDS}
+  mutation LinkCoinbase($input: LinkCoinbaseInput!) {
+    linkCoinbase(input: $input) {
+      connection {
+        __typename
+        id
+        name
+        owner { ...OwnerFields }
+        isActive
+        provider {
+          ...ConnectionProviderFields
+        }
+      }
+      account {
+        ...AccountWithSnapshotSummaryFields
+      }
+    }
+  }
+`
+
+export const UPDATE_COINBASE_KEY_MUTATION = gql`
+  ${OWNER_FIELDS}
+  ${CONNECTION_PROVIDER_FIELDS}
+  mutation UpdateCoinbaseKey($input: UpdateCoinbaseKeyInput!) {
+    updateCoinbaseKey(input: $input) {
+      connection {
+        __typename
+        id
+        name
+        owner { ...OwnerFields }
+        isActive
+        provider {
+          ...ConnectionProviderFields
+        }
+      }
+    }
+  }
+`
+
 export const RESOLVE_BALANCE_REVIEW_MUTATION = gql`
   mutation ResolveBalanceReview($input: ResolveBalanceReviewInput!) {
     resolveBalanceReview(input: $input) {

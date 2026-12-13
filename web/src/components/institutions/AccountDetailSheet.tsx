@@ -66,8 +66,8 @@ export function AccountDetailSheet({ account, basePath, canReadValuation, curren
             : [{ to: `${basePath}/info${tabSearch}`, children: 'Info' }]}
         />
         {error ? <FormError className="mt-3">{error}</FormError> : null}
-        {currentTab === 'info' && loadingEVMProvider ? <p className="mt-4 text-sm text-text-3" role="status">Loading wallet chains…</p> : null}
-        {currentTab === 'info' && evmProviderError ? <FormError className="mt-3">Could not load wallet chains.</FormError> : null}
+        {currentTab === 'info' && loadingEVMProvider ? <p className="mt-4 text-sm text-text-3" role="status">Loading account details…</p> : null}
+        {currentTab === 'info' && evmProviderError ? <FormError className="mt-3">Could not load account details.</FormError> : null}
         {showInfo ? (
           <div className="mt-2">
             <AccountInfoSheetRows account={account} form={form} />

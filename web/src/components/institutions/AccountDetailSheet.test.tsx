@@ -1,3 +1,4 @@
+import { EXPERIMENTAL_ALL_OFF } from '../../auth/authContextValue'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
@@ -223,7 +224,7 @@ describe('AccountDetailSheet', () => {
   it('hides card rows and meta while the card details experiment is off', () => {
     const card = accounts.find((item) => item.id === 'acct-4')!
     render(
-      <TestProviders auth={{ experimental: { taxes: true, creditCardsExtended: false } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+      <TestProviders auth={{ experimental: { ...EXPERIMENTAL_ALL_OFF, taxes: true } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
         <AccountDetailModal account={card} onClose={vi.fn()} />
       </TestProviders>,
     )

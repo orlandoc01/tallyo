@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { useModalLayer } from '../../hooks/useModalLayer'
 import { Button } from './Button'
 
-const MODAL_SIZE_CLASS = { sm: 'max-w-[420px]', md: 'max-w-[520px]', lg: 'max-w-lg', xl: 'max-w-[600px]' } as const
+const MODAL_SIZE_CLASS = { sm: 'max-w-[420px]', md: 'max-w-[520px]', lg: 'max-w-lg', xl: 'max-w-[600px]', '2xl': 'max-w-[860px]' } as const
 
 /**
  * Centered modal scaffold: the dimmed backdrop plus the white dialog panel.

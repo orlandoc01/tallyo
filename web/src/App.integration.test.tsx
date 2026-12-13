@@ -4,6 +4,7 @@ import { graphql, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthContext'
+import { EXPERIMENTAL_ALL_OFF } from './auth/authContextValue'
 import { useAuth } from './auth/useAuth'
 import { clearTokens, setMasterPassword, setTokens } from './auth/tokenStore'
 import { configuration, llmCategorizationStatus } from './mocks/handlers'
@@ -244,7 +245,7 @@ describe('App integration', () => {
   it('redirects /taxes away and hides its nav entry when the taxes experiment is off', async () => {
     server.use(graphql.link('/query').query('GeneralConfiguration', () => HttpResponse.json({ data: {
       generalConfiguration: configuration.general,
-      experimentalConfiguration: { __typename: 'ExperimentalConfiguration', taxes: false, creditCardsExtended: true },
+      experimentalConfiguration: { __typename: 'ExperimentalConfiguration', ...EXPERIMENTAL_ALL_OFF, creditCardsExtended: true },
     } })))
     setTokens(writerToken, 'test-refresh-token')
     window.history.pushState({}, '', '/taxes/summary')
@@ -269,7 +270,7 @@ describe('App integration', () => {
 
   it('drops the Taxes link without a reload after the taxes experiment is saved off', async () => {
     const user = userEvent.setup()
-    let experimental = { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true }
+    let experimental = { __typename: 'ExperimentalConfiguration', ...EXPERIMENTAL_ALL_OFF, taxes: true, creditCardsExtended: true }
     const current = () => ({ ...configuration, experimental })
     const api = graphql.link('/query')
     server.use(
@@ -956,7 +957,7 @@ function FlagsProbe() {
 }
 
 describe('AuthProvider experimental flags', () => {
-  const flagsOn = { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true }
+  const flagsOn = { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true, coinbase: true, openaiCompatible: true }
   const flagsData = { data: { generalConfiguration: configuration.general, experimentalConfiguration: flagsOn } }
   const flagsError = { errors: [{ message: 'unavailable' }] }
 
@@ -996,7 +997,7 @@ describe('AuthProvider experimental flags', () => {
     const user = renderProbe()
 
     expect(flags()).toBe('null')
-    await waitFor(() => expect(JSON.parse(flags() ?? 'null')).toMatchObject({ taxes: true, creditCardsExtended: true }))
+    await waitFor(() => expect(JSON.parse(flags() ?? 'null')).toMatchObject({ taxes: true, creditCardsExtended: true, coinbase: true, openaiCompatible: true }))
 
     await user.click(screen.getByRole('button', { name: 'probe sign out' }))
     await waitFor(() => expect(flags()).toBe('null'))

@@ -1,11 +1,13 @@
 import type { Connection, EVMWallet } from '../../types/graphql'
 import { Card } from '../common/FormControls'
 import type { InstitutionEntry } from './accountCards'
+import { CoinbaseRow } from './CoinbaseRow'
 import { EVMWalletRow } from './EVMWalletRow'
 import { InstitutionRow, type InstitutionRowActions } from './InstitutionRow'
 
 export type InstitutionCardsActions = Omit<InstitutionRowActions, 'onDelete'> & {
   onDeleteConnection?: (connection: Connection) => void
+  onCoinbaseKeyReplaced?: () => void
 }
 
 export function InstitutionCards({
@@ -18,6 +20,7 @@ export function InstitutionCards({
   onDisconnect,
   onReconnect,
   onDeleteConnection,
+  onCoinbaseKeyReplaced,
 }: {
   items: InstitutionEntry[]
   amountsHidden?: boolean
@@ -40,6 +43,25 @@ export function InstitutionCards({
                 onDisconnect={onDisconnect ? () => onDisconnect(connection) : undefined}
                 onReconnect={onReconnect ? () => onReconnect(connection) : undefined}
                 onDelete={onDeleteConnection ? () => onDeleteConnection(connection) : undefined}
+              />
+            </Card>
+          )
+        }
+
+        if (provider.__typename === 'CoinbaseConnection') {
+          return (
+            <Card as="section" key={connection.id} overflow="visible">
+              <CoinbaseRow
+                account={accounts[0]}
+                amountsHidden={amountsHidden}
+                coinbase={provider}
+                connectionId={connection.id}
+                isActive={connection.isActive}
+                onAccountClick={onAccountClick}
+                onDisconnect={onDisconnect ? () => onDisconnect(connection) : undefined}
+                onKeyReplaced={onCoinbaseKeyReplaced}
+                onReconnect={onReconnect ? () => onReconnect(connection) : undefined}
+                onUnlink={onDeleteConnection ? () => onDeleteConnection(connection) : undefined}
               />
             </Card>
           )

@@ -32,6 +32,8 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Mutation", "deleteConnection", "write:accounts"),
     ("Mutation", "linkEVMWallet", "write:accounts"),
     ("Mutation", "unlinkEVMWallet", "write:accounts"),
+    ("Mutation", "linkCoinbase", "write:accounts"),
+    ("Mutation", "updateCoinbaseKey", "write:accounts"),
     ("Mutation", "createLinkToken", "write:accounts"),
     ("Mutation", "exchangePublicToken", "write:accounts"),
     ("Mutation", "createUpdateLinkToken", "write:accounts"),
@@ -104,6 +106,7 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Query", "instanceTimezone", "read:owners"),
     ("Query", "experimentalConfiguration", "read:owners"),
     ("Query", "ollamaModels", "write:settings"),
+    ("Query", "llmModels", "write:settings"),
     ("Query", "llmCategorizationStatus", "read:settings"),
     ("Query", "budgetReportHistory", "read:budgets"),
     ("Query", "budgetReport", "read:budgets"),
@@ -122,6 +125,7 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Query", "plaidPFC2Codes", "read:categories"),
     ("Query", "tags", "read:tags"),
     ("Query", "rules", "read:rules"),
+    ("Query", "ruleMatchPreview", "read:transactions"),
     ("Query", "spendingByCategory", "read:spending"),
     ("Query", "cashFlow", "read:cashflow"),
     ("Query", "netWorth", "read:wealth"),
@@ -189,6 +193,7 @@ pub enum ConnectionProvider {
     PlaidItem(PlaidItem),
     EvmWallet(EvmWallet),
     SimpleFinConnection(SimpleFinConnection),
+    CoinbaseConnection(CoinbaseConnection),
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
@@ -981,6 +986,21 @@ pub struct ClassifierHistoryPoint {
     pub value_usd: crate::money::Cents,
 }
 
+/// A linked Coinbase account. Every Coinbase balance syncs into one tallyo account. The key is write-only.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "CoinbaseConnection")]
+pub struct CoinbaseConnection {
+    /// API key name: organizations/{org}/apiKeys/{id}, or the bare key ID (a UUID).
+    #[graphql(name = "keyName")]
+    pub key_name: String,
+    /// Time of the last successful balance sync.
+    #[graphql(name = "lastSyncedAt")]
+    pub last_synced_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Message from the last failed balance sync; null when the last sync succeeded.
+    #[graphql(name = "syncError")]
+    pub sync_error: Option<String>,
+}
+
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "CompleteLinkUpdatePayload")]
 pub struct CompleteLinkUpdatePayload {
@@ -1376,6 +1396,12 @@ pub struct ExperimentalConfiguration {
     /// Credit card details on accounts (limit, annual fee, business flag) and card statistics.
     #[graphql(name = "creditCardsExtended")]
     pub credit_cards_extended: bool,
+    /// Coinbase account linking.
+    #[graphql(name = "coinbase")]
+    pub coinbase: bool,
+    /// OpenAI-compatible backends for LLM categorization (llama.cpp, vLLM, LM Studio, hosted providers).
+    #[graphql(name = "openaiCompatible")]
+    pub openai_compatible: bool,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
@@ -1622,6 +1648,15 @@ pub struct LiabilityHistoryPoint {
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "LinkCoinbasePayload")]
+pub struct LinkCoinbasePayload {
+    #[graphql(name = "connection")]
+    pub connection: Connection,
+    #[graphql(name = "account")]
+    pub account: Account,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "LinkEVMWalletPayload")]
 pub struct LinkEvmWalletPayload {
     #[graphql(name = "connection")]
@@ -1648,11 +1683,13 @@ pub struct LlmCategorizationConfiguration {
     pub enabled: bool,
     #[graphql(name = "provider")]
     pub provider: LlmProvider,
-    /// Providers selectable in this deployment.
+    /// Providers selectable in this deployment. OPENAI_COMPATIBLE is listed only while the `openaiCompatible` experimental flag is on.
     #[graphql(name = "allowedProviders")]
     pub allowed_providers: Vec<LlmProvider>,
     #[graphql(name = "ollama")]
     pub ollama: OllamaProviderConfiguration,
+    #[graphql(name = "openaiCompatible")]
+    pub openai_compatible: OpenaiCompatibleProviderConfiguration,
 }
 
 /// Health of the background LLM categorization worker.
@@ -1741,6 +1778,31 @@ pub struct OllamaProviderConfiguration {
     #[graphql(name = "temperature")]
     pub temperature: f64,
     /// Output token budget per call (Ollama num_predict). 64 to 65535.
+    #[graphql(name = "maxOutputTokens")]
+    pub max_output_tokens: i32,
+    /// HTTP timeout per call. 10 to 3600.
+    #[graphql(name = "requestTimeoutSeconds")]
+    pub request_timeout_seconds: i32,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "OpenaiCompatibleProviderConfiguration")]
+pub struct OpenaiCompatibleProviderConfiguration {
+    /// API base URL including the version prefix, for example http://llama:8080/v1.
+    #[graphql(name = "url")]
+    pub url: Option<String>,
+    #[graphql(name = "model")]
+    pub model: String,
+    /// Bearer token. Obfuscated when set.
+    #[graphql(name = "apiKey")]
+    pub api_key: Option<String>,
+    /// Transactions per /chat/completions call. 1 to 200.
+    #[graphql(name = "batchSize")]
+    pub batch_size: i32,
+    /// Sampling temperature. 0.0 to 2.0.
+    #[graphql(name = "temperature")]
+    pub temperature: f64,
+    /// Output token budget per call (max_tokens). 64 to 65535.
     #[graphql(name = "maxOutputTokens")]
     pub max_output_tokens: i32,
     /// HTTP timeout per call. 10 to 3600.
@@ -2106,6 +2168,17 @@ impl Rule {
 pub struct RuleList {
     #[graphql(name = "items")]
     pub items: Vec<Rule>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "RuleMatchPreview")]
+pub struct RuleMatchPreview {
+    /// Matching transactions in the window, not only the ones returned.
+    #[graphql(name = "totalCount")]
+    pub total_count: i32,
+    /// Newest first, at most 4.
+    #[graphql(name = "transactions")]
+    pub transactions: Vec<Transaction>,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
@@ -2877,6 +2950,13 @@ pub struct UpdateCategoryGroupPayload {
 pub struct UpdateCategoryPayload {
     #[graphql(name = "category")]
     pub category: Category,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "UpdateCoinbaseKeyPayload")]
+pub struct UpdateCoinbaseKeyPayload {
+    #[graphql(name = "connection")]
+    pub connection: Connection,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]

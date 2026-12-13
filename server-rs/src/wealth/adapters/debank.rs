@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use sqlx::SqlitePool;
-use tokio::task::JoinSet;
+use tokio::{task::JoinSet, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -37,6 +37,7 @@ pub struct DebankSyncAdapter {
     client: Debank,
     cancellation: CancellationToken,
     pub(super) fetch_retry_pause: Duration,
+    pub(super) flag_retry_window: Duration,
 }
 
 struct WalletTokens {
@@ -60,6 +61,7 @@ impl DebankSyncAdapter {
             client,
             cancellation,
             fetch_retry_pause: FETCH_RETRY_PAUSE,
+            flag_retry_window: FLAG_RETRY_WINDOW,
         }
     }
 
@@ -68,51 +70,69 @@ impl DebankSyncAdapter {
             .await?
             .ok_or_else(|| anyhow!("lookup account {}: not found", wallet.address))?;
         let mut retry_count = 0;
-        let mut pending_since = None;
+        let mut maybe_retries_started_at = None;
         loop {
             ensure!(!self.cancellation.is_cancelled(), WALLET_SYNC_CANCELED);
-            let WalletTokens {
-                tokens,
-                projects,
-                raw_payload,
-            } = self.wallet_tokens(wallet).await?;
-            let snapshot = self
-                .build_snapshot(account_id, wallet, tokens, projects, raw_payload, sink)
-                .await?;
+            let snapshot = self.fetch_snapshot(account_id, wallet, sink).await?;
             let anchor = store::latest_unflagged_snapshot_with_holdings(&self.pool, account_id, &snapshot.date).await?;
             let deviation = sanity::holding_price_deviates(
                 &anchor.holdings,
                 &snapshot.holdings,
                 sanity::HOLDING_PRICE_DEVIATION_RATIO,
             );
-            if deviation.is_none()
-                || flagging::approved_review_matches(&self.pool, account_id, snapshot.balance_usd).await?
-            {
-                flagging::emit_with_price_check(&self.pool, sink, snapshot).await?;
+            let maybe_retry_delay = match deviation {
+                Some(_) if self.deviation_unreviewed(account_id, snapshot.balance_usd).await? => {
+                    let remaining = self
+                        .flag_retry_window
+                        .saturating_sub(maybe_retries_started_at.get_or_insert_with(Instant::now).elapsed());
+                    (!remaining.is_zero()).then(|| next_flag_retry_delay(retry_count).min(remaining))
+                }
+                _ => None,
+            };
+            let Some(retry_delay) = maybe_retry_delay else {
+                flagging::emit_with_deviation(&self.pool, sink, snapshot, &anchor, deviation).await?;
                 break;
-            }
-            let now = sink.now();
-            let deadline = *pending_since.get_or_insert(now) + chrono::Duration::from_std(FLAG_RETRY_WINDOW)?;
-            if now >= deadline {
-                flagging::emit_with_price_check(&self.pool, sink, snapshot).await?;
-                break;
-            }
-            let remaining = (deadline - now).to_std().unwrap_or_default();
-            let delay = next_flag_retry_delay(retry_count).min(remaining);
-            tracing::warn!(
-                address = wallet.address,
-                retry_count,
-                next_retry_at = ?(now + chrono::Duration::from_std(delay).unwrap_or_default()),
-                ?deadline,
-                "evmchain: snapshot deviation detected, retrying after backoff"
-            );
-            tokio::select! {
-                _ = self.cancellation.cancelled() => bail!(WALLET_SYNC_CANCELED),
-                _ = tokio::time::sleep(delay) => retry_count += 1,
-            }
+            };
+            self.wait_before_retry(wallet, retry_count, retry_delay).await?;
+            retry_count += 1;
         }
         accounts_store::set_evm_wallet_balance_synced(&self.pool, wallet.id, next_balance_sync_after(cron, sink.now())?)
             .await
+    }
+
+    async fn fetch_snapshot(
+        &self,
+        account_id: i64,
+        wallet: &EvmWallet,
+        sink: &dyn PersistSink,
+    ) -> Result<AccountBalanceSnapshot> {
+        let WalletTokens {
+            tokens,
+            projects,
+            raw_payload,
+        } = self.wallet_tokens(wallet).await?;
+        self.build_snapshot(account_id, wallet, tokens, projects, raw_payload, sink)
+            .await
+    }
+
+    async fn deviation_unreviewed(&self, account_id: i64, provider_balance_usd: Cents) -> Result<bool> {
+        Ok(
+            !flagging::approved_review_matches(&self.pool, account_id, provider_balance_usd).await?
+                && !store::in_review_balance_review_exists(&self.pool, account_id).await?,
+        )
+    }
+
+    async fn wait_before_retry(&self, wallet: &EvmWallet, retry_count: u32, retry_delay: Duration) -> Result<()> {
+        tracing::warn!(
+            address = wallet.address,
+            retry_count,
+            ?retry_delay,
+            "evmchain: snapshot deviation detected, retrying after backoff"
+        );
+        tokio::select! {
+            _ = self.cancellation.cancelled() => bail!(WALLET_SYNC_CANCELED),
+            _ = tokio::time::sleep(retry_delay) => Ok(()),
+        }
     }
 
     async fn wallet_tokens(&self, wallet: &EvmWallet) -> Result<WalletTokens> {
@@ -271,9 +291,7 @@ impl SyncAdapter for DebankSyncAdapter {
     fn sync_due<'a>(&'a self, sink: Arc<dyn PersistSink>) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let wallets = accounts_store::evm_wallets_due_for_balance_sync(&self.pool, sink.now()).await?;
-            let cron = store::balance_sync_schedule_cron(&self.pool, self.source())
-                .await?
-                .ok_or_else(|| anyhow!("balance sync schedule {} not found", self.source()))?;
+            let cron = store::required_balance_sync_schedule_cron(&self.pool, self.source()).await?;
             let semaphore = Arc::new(tokio::sync::Semaphore::new(WALLET_SYNC_MAX_CONCURRENT));
             let mut tasks = JoinSet::new();
             let wallet_count = wallets.len();
@@ -316,9 +334,7 @@ impl SyncAdapter for DebankSyncAdapter {
             let wallet = accounts_store::evm_wallet_by_connection_id(&self.pool, connection.connection_id)
                 .await?
                 .ok_or_else(|| anyhow!("evm wallet for connection {} not found", connection.connection_id))?;
-            let cron = store::balance_sync_schedule_cron(&self.pool, self.source())
-                .await?
-                .ok_or_else(|| anyhow!("balance sync schedule {} not found", self.source()))?;
+            let cron = store::required_balance_sync_schedule_cron(&self.pool, self.source()).await?;
             self.sync_wallet(&wallet, &cron, sink).await
         })
     }
@@ -537,7 +553,7 @@ fn price_from_holding(holding: &AssetDailyHolding) -> Option<f64> {
         .filter(|price| price.is_finite() && *price > 0.0)
 }
 
-fn stable_symbol(symbol: Option<&str>) -> bool {
+pub(super) fn stable_symbol(symbol: Option<&str>) -> bool {
     symbol.is_some_and(|symbol| {
         !symbol.is_empty()
             && symbol.split(['-', '/', '_']).all(|part| {

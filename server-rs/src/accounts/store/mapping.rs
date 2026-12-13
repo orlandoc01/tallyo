@@ -1,9 +1,10 @@
 use crate::{
     accounts::{
-        Account, AccountRecord, ConnectionRecord, EvmWallet, Owner, PlaidItemRecord, SimpleFinAccessToken,
-        SimpleFinConnection, SimpleFinConnectionRecord,
+        Account, AccountRecord, CoinbaseConnection, CoinbaseLink, ConnectionRecord, EvmWallet, Owner, PlaidItemRecord,
+        SimpleFinAccessToken, SimpleFinConnection, SimpleFinConnectionRecord,
         types::{account_type_from_db, plaid_item_health_state_from_db},
     },
+    clients::coinbase::CoinbaseKey,
     database::queries,
     schema::CreditCardDetails,
 };
@@ -141,6 +142,25 @@ impl From<queries::EvmWalletsRow> for EvmWallet {
             label: row.label,
             created_at: row.created_at.into(),
             next_balance_sync_at: row.next_balance_sync_at.map(Into::into),
+        }
+    }
+}
+
+impl From<queries::CoinbaseConnectionsRow> for CoinbaseConnection {
+    fn from(row: queries::CoinbaseConnectionsRow) -> Self {
+        Self {
+            key_name: row.key_name,
+            last_synced_at: row.last_synced_at.map(Into::into),
+            sync_error: row.sync_error,
+        }
+    }
+}
+
+impl From<queries::CoinbaseKeySecretsRow> for CoinbaseLink {
+    fn from(row: queries::CoinbaseKeySecretsRow) -> Self {
+        Self {
+            id: row.id,
+            key: CoinbaseKey::parse(row.key_name, row.private_key),
         }
     }
 }

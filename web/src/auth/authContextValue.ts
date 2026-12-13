@@ -5,7 +5,7 @@ export type MasterPasswordStatus = 'DISABLED' | 'ENABLED' | 'ENV_VAR_OVERRIDE'
 
 export type ExperimentalFlags = ExperimentalConfigurationInput
 
-export const EXPERIMENTAL_ALL_OFF: ExperimentalFlags = { taxes: false, creditCardsExtended: false }
+export const EXPERIMENTAL_ALL_OFF: ExperimentalFlags = { taxes: false, creditCardsExtended: false, coinbase: false, openaiCompatible: false }
 
 export interface AuthContextValue {
   isAuthenticated: boolean

@@ -12,12 +12,12 @@ use crate::{
     },
     config::MasterPassword,
     middleware::client_ip::ClientIpResolver,
-    transactions::{LlmSettings, Syncer},
+    transactions::Syncer,
     utils::future::BoxFuture,
     wealth::balancesync,
 };
 
-use super::{EmailConfig, GoogleConfig, Manager, McpConfig, Section, SectionId, Sections, WebAuthnConfig};
+use super::{EmailConfig, GoogleConfig, LlmConfig, Manager, McpConfig, Section, SectionId, Sections, WebAuthnConfig};
 
 type RuntimeCommit<'a> = Box<dyn FnOnce() -> BoxFuture<'a, ()> + Send + 'a>;
 
@@ -114,19 +114,14 @@ impl Manager {
 
     async fn prepare_syncer_llm<'a>(
         &self,
-        config: &Section<super::LlmConfig>,
+        config: &Section<LlmConfig>,
         syncer: Option<&'a Arc<Syncer>>,
     ) -> Result<Option<RuntimeCommit<'a>>> {
-        config.fields.validate(config.enabled)?;
+        let settings = config.enabled.then(|| config.fields.settings()).transpose()?;
         let Some(syncer) = syncer else {
             return Ok(None);
         };
-        if config.enabled {
-            let settings = LlmSettings {
-                url: config.fields.ollama.url.clone().unwrap_or_default(),
-                model: config.fields.ollama.model.clone(),
-                generation: config.fields.ollama.generation.clone(),
-            };
+        if let Some(settings) = settings {
             let commit = syncer.prepare_llm(settings).await?;
             return Ok(Some(Box::new(move || commit())));
         }
@@ -271,14 +266,23 @@ fn dcr_settings(section: &Section<McpConfig>) -> DcrSettings {
 mod tests {
     use std::sync::Arc;
 
+    use serde_json::{Value, json};
+    use tokio_util::sync::CancellationToken;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
     use super::{auth_settings, dcr_settings, email_settings, google_settings, webauthn_settings};
     use crate::{
         admin::{
             AuthConfig, EmailConfig, GoogleConfig, LlmConfig, LocaleConfig, Manager, McpConfig, OllamaConfig, Section,
-            Sections,
+            Sections, llm_url_required,
         },
-        database::dbtest,
+        database::{dbtest, queries},
         middleware::client_ip::ClientIpResolver,
+        schema::LlmProvider,
+        testutil::wait_for,
         transactions::Syncer,
     };
 
@@ -386,8 +390,106 @@ mod tests {
                 model: "llama3".to_owned(),
                 ..Default::default()
             },
+            ..Default::default()
         });
         manager.configure_syncer_llm(&syncer).await.unwrap();
+        assert!(syncer.reprocess_uncategorized().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn stored_ollama_think_reaches_the_generate_request() {
+        let pool = dbtest::open().await.unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/generate"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"response": "{\"ok\":true}"})))
+            .mount(&server)
+            .await;
+        let manager = Manager::new(pool.clone());
+        let syncer = Arc::new(Syncer::new(pool, Vec::new()));
+        let cancel = CancellationToken::new();
+        let worker = tokio::spawn({
+            let syncer = Arc::clone(&syncer);
+            let cancel = cancel.clone();
+            async move { syncer.run_llm_worker(cancel).await }
+        });
+
+        for think in [true, false] {
+            manager.cache_mut().sections.llm = stored(LlmConfig {
+                ollama: OllamaConfig {
+                    url: Some(format!(" {}/ ", server.uri())),
+                    model: "llama3".to_owned(),
+                    think,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            manager.configure_syncer_llm(&syncer).await.unwrap();
+            let sent = usize::from(!think) + 1;
+            wait_for("the llm connection check to be sent", async || {
+                Ok(server
+                    .received_requests()
+                    .await
+                    .is_some_and(|requests| requests.len() == sent))
+            })
+            .await
+            .unwrap();
+        }
+        cancel.cancel();
+        worker.await.unwrap();
+
+        let sent_think = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.body_json::<Value>().unwrap()["think"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(sent_think, [json!(true), json!(false)]);
+    }
+
+    #[tokio::test]
+    async fn configure_syncer_llm_validates_the_stored_provider_only() {
+        let pool = dbtest::open().await.unwrap();
+        let manager = Manager::new(pool.clone());
+        let syncer = Arc::new(Syncer::new(pool.clone(), Vec::new()));
+        let ollama_only = r#""ollama":{"url":"http://localhost:11434","model":"llama3"}"#;
+        let openai_only =
+            r#""ollama":{"batch_size":0},"openai_compatible":{"url":"http://localhost:8080/v1","model":"llama3"}"#;
+        for (provider, blocks, error) in [
+            (
+                "future-provider",
+                ollama_only,
+                Some("unknown llm provider \"future-provider\"".to_owned()),
+            ),
+            (
+                "openai_compatible",
+                ollama_only,
+                Some(llm_url_required(LlmProvider::OpenaiCompatible)),
+            ),
+            ("openai_compatible", openai_only, None),
+        ] {
+            queries::upsert_configuration_section(
+                &pool,
+                queries::UpsertConfigurationSectionParams {
+                    section: "LLM",
+                    enabled: true,
+                    fields: &format!(r#"{{"provider":"{provider}",{blocks}}}"#),
+                },
+            )
+            .await
+            .unwrap();
+            manager.load(true, false).await.unwrap();
+
+            assert_eq!(
+                manager
+                    .configure_syncer_llm(&syncer)
+                    .await
+                    .err()
+                    .map(|error| error.to_string()),
+                error
+            );
+        }
         assert!(syncer.reprocess_uncategorized().await.is_ok());
     }
 }

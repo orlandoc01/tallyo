@@ -9,6 +9,10 @@ const inputHeightClass = 'h-9 px-3 lg:h-8'
 const fieldVariantClass = { default: 'bg-surface dark:bg-bg', sheet: 'bg-bg', inline: 'bg-raised' } as const
 const inputVariantHeightClass = { default: inputHeightClass, sheet: 'h-10 px-3', inline: 'h-7 px-2' } as const
 
+export function RequiredMark() {
+  return <span aria-hidden="true" className="text-negative"> *</span>
+}
+
 export type FieldVariant = keyof typeof fieldVariantClass
 
 type FieldProps = {

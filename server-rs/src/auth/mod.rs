@@ -16,7 +16,7 @@ pub use config::{
     AuthSettings, Config, DcrSettings, EmailSettings, FRONTEND_CLIENT_ID, GoogleEndpoints, GoogleSettings,
     LOGIN_SESSION_LIFETIME, MasterPasswordStatus, SmtpConfig, SmtpCredentials, WebAuthnRpConfig, WebAuthnSettings,
 };
-pub use crypto::{AccessTokenClaims, SigningKey, code_challenge, random_token, token_signature};
+pub use crypto::{AccessTokenClaims, SigningKey, code_challenge, es256_encoding_key, random_token, token_signature};
 pub use email::{EmailMagicLink, EmailSend, EmailSender, EmailVerify, SmtpSender, generate_otp};
 pub use google::GOOGLE_CALLBACK_TIMEOUT;
 pub use google::GoogleClient;

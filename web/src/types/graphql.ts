@@ -152,8 +152,19 @@ export interface SimpleFinAccessTokenList {
   items: Array<SimpleFinAccessToken>;
 }
 
+/** A linked Coinbase account. Every Coinbase balance syncs into one tallyo account. The key is write-only. */
+export interface CoinbaseConnection {
+  __typename?: 'CoinbaseConnection';
+  /** API key name: organizations/{org}/apiKeys/{id}, or the bare key ID (a UUID). */
+  keyName: Scalars['String']['output'];
+  /** Time of the last successful balance sync. */
+  lastSyncedAt?: Maybe<Scalars['DateTime']['output']>;
+  /** Message from the last failed balance sync; null when the last sync succeeded. */
+  syncError?: Maybe<Scalars['String']['output']>;
+}
+
 /** A Plaid item or other data provider. */
-export type ConnectionProvider = PlaidItem | EVMWallet | SimpleFinConnection;
+export type ConnectionProvider = PlaidItem | EVMWallet | SimpleFinConnection | CoinbaseConnection;
 
 /**
  * A generic connection abstraction over any data provider (Plaid, Debank, etc.).
@@ -332,6 +343,32 @@ export interface LinkEVMWalletPayload {
   account: Account;
 }
 
+export interface LinkCoinbaseInput {
+  keyName: Scalars['String']['input'];
+  /** ECDSA P-256 private key in PEM form, or the base64 Ed25519 key. Stored server-side, never returned. */
+  privateKey: Scalars['String']['input'];
+  ownerId: Scalars['ID']['input'];
+  /** Human-readable label; defaults to "Coinbase". */
+  label?: InputMaybe<Scalars['String']['input']>;
+}
+
+export interface LinkCoinbasePayload {
+  __typename?: 'LinkCoinbasePayload';
+  connection: Connection;
+  account: Account;
+}
+
+export interface UpdateCoinbaseKeyInput {
+  connectionId: Scalars['ID']['input'];
+  keyName: Scalars['String']['input'];
+  privateKey: Scalars['String']['input'];
+}
+
+export interface UpdateCoinbaseKeyPayload {
+  __typename?: 'UpdateCoinbaseKeyPayload';
+  connection: Connection;
+}
+
 export interface CreateLinkTokenInput {
   credentialId: Scalars['Int']['input'];
   ownerId: Scalars['ID']['input'];
@@ -423,6 +460,10 @@ export interface ExperimentalConfiguration {
   taxes: Scalars['Boolean']['output'];
   /** Credit card details on accounts (limit, annual fee, business flag) and card statistics. */
   creditCardsExtended: Scalars['Boolean']['output'];
+  /** Coinbase account linking. */
+  coinbase: Scalars['Boolean']['output'];
+  /** OpenAI-compatible backends for LLM categorization (llama.cpp, vLLM, LM Studio, hosted providers). */
+  openaiCompatible: Scalars['Boolean']['output'];
 }
 
 export interface AuthorizationConfiguration {
@@ -438,15 +479,17 @@ export interface AuthorizationConfiguration {
 
 /** LLM transaction-categorization backend. */
 export type LlmProvider =
-  | 'OLLAMA';
+  | 'OLLAMA'
+  | 'OPENAI_COMPATIBLE';
 
 export interface LlmCategorizationConfiguration {
   __typename?: 'LlmCategorizationConfiguration';
   enabled: Scalars['Boolean']['output'];
   provider: LlmProvider;
-  /** Providers selectable in this deployment. */
+  /** Providers selectable in this deployment. OPENAI_COMPATIBLE is listed only while the `openaiCompatible` experimental flag is on. */
   allowedProviders: Array<LlmProvider>;
   ollama: OllamaProviderConfiguration;
+  openaiCompatible: OpenaiCompatibleProviderConfiguration;
 }
 
 /** Health of the background LLM categorization worker. */
@@ -470,6 +513,23 @@ export interface OllamaProviderConfiguration {
   /** Sampling temperature. 0.0 to 2.0. Ignored by backends without sampling controls. */
   temperature: Scalars['Float']['output'];
   /** Output token budget per call (Ollama num_predict). 64 to 65535. */
+  maxOutputTokens: Scalars['Int']['output'];
+  /** HTTP timeout per call. 10 to 3600. */
+  requestTimeoutSeconds: Scalars['Int']['output'];
+}
+
+export interface OpenaiCompatibleProviderConfiguration {
+  __typename?: 'OpenaiCompatibleProviderConfiguration';
+  /** API base URL including the version prefix, for example http://llama:8080/v1. */
+  url?: Maybe<Scalars['String']['output']>;
+  model: Scalars['String']['output'];
+  /** Bearer token. Obfuscated when set. */
+  apiKey?: Maybe<Scalars['String']['output']>;
+  /** Transactions per /chat/completions call. 1 to 200. */
+  batchSize: Scalars['Int']['output'];
+  /** Sampling temperature. 0.0 to 2.0. */
+  temperature: Scalars['Float']['output'];
+  /** Output token budget per call (max_tokens). 64 to 65535. */
   maxOutputTokens: Scalars['Int']['output'];
   /** HTTP timeout per call. 10 to 3600. */
   requestTimeoutSeconds: Scalars['Int']['output'];
@@ -613,6 +673,8 @@ export interface LlmCategorizationConfigurationInput {
   enabled: Scalars['Boolean']['input'];
   provider: LlmProvider;
   ollama: OllamaProviderConfigurationInput;
+  /** Omit to keep the stored OpenAI-compatible settings. */
+  openaiCompatible?: InputMaybe<OpenaiCompatibleProviderConfigurationInput>;
 }
 
 export interface OllamaProviderConfigurationInput {
@@ -621,6 +683,21 @@ export interface OllamaProviderConfigurationInput {
   /** Omit to keep the server default. */
   batchSize?: InputMaybe<Scalars['Int']['input']>;
   think?: InputMaybe<Scalars['Boolean']['input']>;
+  temperature?: InputMaybe<Scalars['Float']['input']>;
+  maxOutputTokens?: InputMaybe<Scalars['Int']['input']>;
+  requestTimeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
+}
+
+export interface OpenaiCompatibleProviderConfigurationInput {
+  url?: InputMaybe<Scalars['String']['input']>;
+  model: Scalars['String']['input'];
+  /**
+   * Send the obfuscated value to keep the stored key; null clears it. Keeping the stored key is refused when `url`
+   * has a different origin (scheme, host and port) than the stored URL: send the key itself to use a different server.
+   */
+  apiKey?: InputMaybe<Scalars['String']['input']>;
+  /** Omit to keep the server default. */
+  batchSize?: InputMaybe<Scalars['Int']['input']>;
   temperature?: InputMaybe<Scalars['Float']['input']>;
   maxOutputTokens?: InputMaybe<Scalars['Int']['input']>;
   requestTimeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
@@ -681,6 +758,8 @@ export interface GeneralConfigurationInput {
 export interface ExperimentalConfigurationInput {
   taxes: Scalars['Boolean']['input'];
   creditCardsExtended: Scalars['Boolean']['input'];
+  coinbase: Scalars['Boolean']['input'];
+  openaiCompatible: Scalars['Boolean']['input'];
 }
 
 export interface UpdateConfigurationInput {
@@ -758,6 +837,12 @@ export interface Query {
   experimentalConfiguration: ExperimentalConfiguration;
   /** Model names reported by the Ollama-compatible server at `url` (GET /api/tags). Admin only. */
   ollamaModels: Array<Scalars['String']['output']>;
+  /**
+   * Model names reported by the backend at `url`: Ollama GET /api/tags, OpenAI-compatible GET {url}/models.
+   * Send the obfuscated `apiKey` to use the stored key; it is sent only when `url` has the same origin (scheme, host
+   * and port) as the stored OpenAI-compatible URL, and the query is refused otherwise. Admin only.
+   */
+  llmModels: Array<Scalars['String']['output']>;
   /** Background LLM categorization health. Admin only. */
   llmCategorizationStatus: LlmCategorizationStatus;
   node?: Maybe<Node>;
@@ -799,6 +884,8 @@ export interface Query {
   tags: TagList;
   /** All rules, ordered by priority desc. */
   rules: RuleList;
+  /** Posted transactions from the last 90 days that a rule with these conditions would match. Does not save anything. */
+  ruleMatchPreview: RuleMatchPreview;
   /** Combined spending report grouped by category for a date range. */
   spendingByCategory: SpendingByCategoryReport;
   /**
@@ -841,6 +928,13 @@ export interface QueryconnectionsArgs {
 
 export interface QueryollamaModelsArgs {
   url: Scalars['String']['input'];
+}
+
+
+export interface QueryllmModelsArgs {
+  provider: LlmProvider;
+  url: Scalars['String']['input'];
+  apiKey?: InputMaybe<Scalars['String']['input']>;
 }
 
 
@@ -909,6 +1003,11 @@ export interface QueryrulesArgs {
 }
 
 
+export interface QueryruleMatchPreviewArgs {
+  input: RuleMatchInput;
+}
+
+
 export interface QueryspendingByCategoryArgs {
   filter: SpendingFilter;
 }
@@ -964,6 +1063,10 @@ export interface Mutation {
    */
   linkEVMWallet: LinkEVMWalletPayload;
   unlinkEVMWallet: Scalars['Boolean']['output'];
+  /** Link a Coinbase account with a view-only CDP API key. */
+  linkCoinbase: LinkCoinbasePayload;
+  /** Replace the API key of a linked Coinbase account, keeping the account and its snapshot history. */
+  updateCoinbaseKey: UpdateCoinbaseKeyPayload;
   /** Step 1 of Plaid Link: create a link_token for the frontend to initialize the Plaid Link UI. */
   createLinkToken: CreateLinkTokenPayload;
   /** Step 2 of Plaid Link: exchange the public_token returned by Plaid Link for an access_token. */
@@ -1099,6 +1202,16 @@ export interface MutationlinkEVMWalletArgs {
 
 export interface MutationunlinkEVMWalletArgs {
   id: Scalars['ID']['input'];
+}
+
+
+export interface MutationlinkCoinbaseArgs {
+  input: LinkCoinbaseInput;
+}
+
+
+export interface MutationupdateCoinbaseKeyArgs {
+  input: UpdateCoinbaseKeyInput;
 }
 
 
@@ -2398,6 +2511,14 @@ export interface RuleList {
   items: Array<Rule>;
 }
 
+export interface RuleMatchPreview {
+  __typename?: 'RuleMatchPreview';
+  /** Matching transactions in the window, not only the ones returned. */
+  totalCount: Scalars['Int']['output'];
+  /** Newest first, at most 4. */
+  transactions: Array<Transaction>;
+}
+
 export interface TransactionsFilter {
   datetimeRange?: InputMaybe<DateTimeRange>;
   categoryIds?: InputMaybe<Array<Scalars['ID']['input']>>;
@@ -2442,6 +2563,15 @@ export interface RulesInput {
   amountMax?: InputMaybe<Scalars['Money']['input']>;
   /** Full-text query matched against merchant name, merchant pattern, and original pattern. */
   search?: InputMaybe<Scalars['String']['input']>;
+}
+
+/** Conditions of a rule, as the rule form holds them. Nothing is saved. */
+export interface RuleMatchInput {
+  merchantPattern?: InputMaybe<Scalars['String']['input']>;
+  originalPattern?: InputMaybe<Scalars['String']['input']>;
+  accountIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  amountMin?: InputMaybe<Scalars['Money']['input']>;
+  amountMax?: InputMaybe<Scalars['Money']['input']>;
 }
 
 export interface SpendingFilter {
@@ -2715,7 +2845,8 @@ export type AssetType =
 export type AssetSourceAdapter =
   | 'PLAID'
   | 'SIMPLEFIN'
-  | 'DEBANK';
+  | 'DEBANK'
+  | 'COINBASE';
 
 export type NetWorthRange =
   | 'ONE_MONTH'

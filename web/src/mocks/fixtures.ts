@@ -90,7 +90,7 @@ export const configurationFixture: Configuration = {
     disableWealthTracking: false,
     hideOwners: false,
   },
-  experimental: { taxes: false, creditCardsExtended: false },
+  experimental: { taxes: false, creditCardsExtended: false, coinbase: false, openaiCompatible: false },
   authorization: {
     masterPassword: '********',
     disableAllAuth: false,
@@ -105,6 +105,7 @@ export const configurationFixture: Configuration = {
     provider: 'OLLAMA',
     allowedProviders: ['OLLAMA'],
     ollama: { url: 'http://ollama:11434', model: 'llama3', batchSize: 5, think: false, temperature: 0.1, maxOutputTokens: 2048, requestTimeoutSeconds: 300 },
+    openaiCompatible: { url: null, model: '', apiKey: null, batchSize: 5, temperature: 0.1, maxOutputTokens: 2048, requestTimeoutSeconds: 300 },
   },
   googleAuthn: {
     enabled: true,
@@ -327,6 +328,13 @@ const evmWallet = {
 
 const evmWalletConnection = connection('conn-evm', 'Main Wallet', owners[0], evmWallet)
 
+export const coinbaseConnection = connection('conn-coinbase', 'Coinbase', owners[0], {
+  __typename: 'CoinbaseConnection',
+  keyName: 'organizations/org-stub/apiKeys/key-stub',
+  lastSyncedAt: '2026-05-21T10:00:00Z',
+  syncError: null,
+})
+
 const realEstateAccountConnection = {
   __typename: 'Connection' as const,
   id: 'conn-real-estate',
@@ -342,6 +350,7 @@ export const connections: Connection[] = [
   })),
   simpleFinConnectionSummary,
   evmWalletConnection,
+  coinbaseConnection,
 ]
 
 const accountConnection = connections[0]
@@ -399,6 +408,18 @@ const linkedAssetAccounts: Account[] = [
     mask: null,
     notes: 'Stub EVM wallet account for account detail screenshots.',
     latestSnapshot: accountSnapshots.find((snapshot) => snapshot.accountId === 'acct-evm') ?? null,
+    lastSyncedAt: '2026-05-21T10:00:00Z',
+    typeLocked: true,
+    updatedAt: '2026-05-21T10:00:00Z',
+  }),
+  stubAccount({
+    id: 'acct-coinbase',
+    connection: coinbaseConnection,
+    owner: owners[0],
+    name: 'Coinbase',
+    type: 'CRYPTO_WALLET',
+    subtype: null,
+    mask: null,
     lastSyncedAt: '2026-05-21T10:00:00Z',
     typeLocked: true,
     updatedAt: '2026-05-21T10:00:00Z',

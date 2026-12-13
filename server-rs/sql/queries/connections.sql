@@ -4,7 +4,7 @@ SELECT c.id, c.source_table, c.source_id, c.name, c.owner_id, o.name AS owner_na
 FROM connections c
 JOIN owners o ON o.id = c.owner_id
 WHERE
-  c.source_table IN ('plaid_items', 'evm_wallets', 'simplefin_connections') -- :flag @supported_providers_only
+  c.source_table IN ('plaid_items', 'evm_wallets', 'simplefin_connections', 'coinbase_connections') -- :flag @supported_providers_only
   AND c.is_active = 1 -- :flag @active_only
   AND c.id IN (sqlc.slice('ids')) -- :if @ids
   AND c.source_table = @source_table -- :flag @source_lookup

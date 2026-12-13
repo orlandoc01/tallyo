@@ -30,11 +30,11 @@ use tower::ServiceExt;
 
 use super::{Server, router};
 use crate::{
-    accounts::{EventBus, LinkService, Owner, PlaidClientFactory, SimpleFinService},
+    accounts::{CoinbaseService, EventBus, LinkService, Owner, PlaidClientFactory, SimpleFinService},
     admin::{ExperimentalConfig, Manager, Patch, SectionPatch, Service as AdminService, store as admin_store},
     apierror::ApiError,
     auth::{ALL_SCOPES, Identity, Scope},
-    clients::simplefin::SimpleFinClient,
+    clients::{coinbase::Coinbase, simplefin::SimpleFinClient},
     config::{Authorization, Config},
     database::dbtest,
     graph::Resolver,
@@ -57,6 +57,8 @@ pub(super) async fn server() -> Result<(SqlitePool, Server)> {
 const ALL_EXPERIMENTAL: ExperimentalConfig = ExperimentalConfig {
     taxes: true,
     credit_cards_extended: true,
+    coinbase: true,
+    openai_compatible: true,
 };
 
 pub(super) async fn experimental_server() -> Result<(SqlitePool, Server)> {
@@ -106,6 +108,11 @@ fn resolver(pool: SqlitePool) -> Resolver {
         simplefin: Arc::new(SimpleFinService {
             pool: pool.clone(),
             client: SimpleFinClient::unrestricted().unwrap(),
+            events: events.clone(),
+        }),
+        coinbase: Arc::new(CoinbaseService {
+            pool: pool.clone(),
+            client: Coinbase::new().unwrap(),
             events,
         }),
         admin: Arc::new(AdminService::new(pool.clone(), manager)),

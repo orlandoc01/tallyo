@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import type { ExperimentalFlags } from '../../auth/authContextValue'
+import { EXPERIMENTAL_ALL_OFF, type ExperimentalFlags } from '../../auth/authContextValue'
 import { NavLayoutProvider } from '../../hooks/NavLayoutProvider'
 import { SectionHistoryProvider } from '../../hooks/SectionHistoryProvider'
 import { renderWithProviders } from '../../test/renderWithProviders'
@@ -27,19 +27,19 @@ function renderShell(experimental: ExperimentalFlags | null, layout: { navbar: s
 const taxesInNavbar = { navbar: ['taxes', 'accounts'], sidemenu: ['net-worth'] }
 const taxesInSidemenu = { navbar: ['accounts'], sidemenu: ['taxes', 'net-worth'] }
 const hidden: [string, ExperimentalFlags | null][] = [
-  ['off', { taxes: false, creditCardsExtended: true }],
+  ['off', { ...EXPERIMENTAL_ALL_OFF, creditCardsExtended: true }],
   ['not loaded', null],
 ]
 
 describe('AppShell mobile navigation', () => {
   it('shows Taxes in the bottom nav when its experiment is on', () => {
-    renderShell({ taxes: true, creditCardsExtended: false }, taxesInNavbar)
+    renderShell({ ...EXPERIMENTAL_ALL_OFF, taxes: true }, taxesInNavbar)
     expect(within(screen.getByRole('navigation', { name: 'Mobile navigation' })).getByRole('link', { name: 'Taxes' })).toBeInTheDocument()
   })
 
   it('shows Taxes in the menu when its experiment is on', async () => {
     const user = userEvent.setup()
-    renderShell({ taxes: true, creditCardsExtended: false }, taxesInSidemenu)
+    renderShell({ ...EXPERIMENTAL_ALL_OFF, taxes: true }, taxesInSidemenu)
     await user.click(screen.getByRole('button', { name: 'Open menu' }))
     expect(within(screen.getByRole('navigation', { name: 'Menu navigation' })).getByRole('link', { name: 'Taxes' })).toBeInTheDocument()
   })

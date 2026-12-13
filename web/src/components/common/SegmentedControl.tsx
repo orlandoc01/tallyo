@@ -13,6 +13,7 @@ interface SegmentedControlOption<T extends string> {
 
 export function SegmentedControl<T extends string>({
   ariaLabel,
+  disabled = false,
   fullWidth = false,
   options,
   semantics = 'radio',
@@ -21,6 +22,7 @@ export function SegmentedControl<T extends string>({
   onChange,
 }: {
   ariaLabel: string
+  disabled?: boolean
   fullWidth?: boolean | 'always'
   options: ReadonlyArray<SegmentedControlOption<T>>
   semantics?: 'radio' | 'tab'
@@ -37,12 +39,13 @@ export function SegmentedControl<T extends string>({
           aria-label={option.ariaLabel}
           aria-selected={tabs ? value === option.value : undefined}
           className={clsx(
-            'inline-flex flex-1 items-center justify-center gap-2 border-l border-border-strong font-medium transition first:border-l-0',
+            'inline-flex flex-1 items-center justify-center gap-2 border-l border-border-strong font-medium transition first:border-l-0 disabled:cursor-not-allowed disabled:opacity-50',
             fullWidth !== 'always' && 'lg:flex-none',
             SEGMENT_HEIGHT_CLASS[size],
             option.iconOnly ? (size === 'sm' ? 'w-7 px-0' : 'w-10 px-0 lg:w-8') : size === 'sm' ? 'px-2.5' : 'px-3',
             value === option.value ? 'bg-border-strong text-text-1' : 'bg-raised text-text-muted hover:text-text-1',
           )}
+          disabled={disabled}
           key={option.value}
           onClick={() => onChange(option.value)}
           role={tabs ? 'tab' : 'radio'}

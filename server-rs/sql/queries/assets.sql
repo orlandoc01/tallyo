@@ -90,6 +90,28 @@ FROM asset_adapter_sources
 WHERE source_adapter = @source_adapter
   AND source_id = @source_id;
 
+-- Used by the Coinbase balance sync to unify a currency code with a crypto asset already held through another provider.
+-- An identifier match counts only for crypto assets, because a security can share the ticker; an asset already
+-- standing for another Coinbase code is never a candidate.
+-- name: CryptoAssetCandidates :many
+SELECT a.id
+FROM assets a
+WHERE (
+    (
+      lower(a.identifier) = @code
+      AND (
+        a.asset_type = 'CRYPTO'
+        OR a.classifier IN ('CRYPTOCURRENCY', 'STABLECOIN')
+        OR json_extract(a.additional, '$.plaid_security_type') = 'cryptocurrency'
+      )
+    )
+    OR (lower(a.tracking_ticker) = @code_usd AND a.tracking_multiplier = 1)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM asset_adapter_sources s WHERE s.asset_id = a.id AND s.source_adapter = 'coinbase'
+  )
+ORDER BY a.id;
+
 -- Used by wealth/db.Store.UpsertAsset to associate an externally-discovered provider ID (Plaid, SimpleFIN, DeBank) with an internal asset row.
 -- name: InsertAssetAdapterSource :exec
 INSERT INTO asset_adapter_sources (asset_id, source_adapter, source_id)

@@ -4,12 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { accounts, categories, categoryGroups, normalizeAccountForGraphql, owners, tags } from '../../mocks/fixtures'
 import { captureMutation } from '../../test/msw'
 import { GraphqlTestProvider } from '../../test/renderWithProviders'
+import { addRuleRow } from '../../test/ruleForm'
 import type { TransactionsFilter, TransactionSort } from '../../types/graphql'
 import { localDateRangeToUtcDateTimeRange } from '../../utils/dates'
 import { TransactionFilterPanel } from './TransactionFilterPanel'
 import { TransactionsMobileFilters } from './TransactionsMobileFilters'
 
-const mockAuth = vi.hoisted(() => ({ hideOwners: false }))
+const mockAuth = vi.hoisted(() => ({ hideOwners: false, scopes: [] as string[] }))
 
 vi.mock('../../auth/useAuth', () => ({
   useAuth: () => mockAuth,
@@ -186,9 +187,11 @@ describe('TransactionFilterPanel', () => {
     expect(within(dialog).getByLabelText(/amount min/i)).toHaveValue(62.3)
     expect(within(dialog).getByLabelText(/amount max/i)).toHaveValue(62.3)
 
-    await user.click(within(dialog).getByRole('button', { name: /category/i }))
+    await user.click(within(dialog).getByRole('button', { name: /^category/i }))
     await user.click(screen.getByRole('button', { name: new RegExp(categories[0].name, 'i') }))
-    await user.click(within(dialog).getByRole('checkbox', { name: /work/i }))
+    await addRuleRow(user, dialog, 'Add change', 'Add tags')
+    await user.click(within(dialog).getByRole('button', { name: 'Tags' }))
+    await user.click(await within(dialog).findByRole('checkbox', { name: /work/i }))
     await user.click(within(dialog).getByRole('checkbox', { name: /travel/i }))
     await user.click(within(dialog).getByLabelText(/apply retroactively/i))
     await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
@@ -237,9 +240,10 @@ describe('TransactionFilterPanel', () => {
     await user.click(screen.getByRole('button', { name: /create rule/i }))
     const dialog = screen.getByRole('dialog')
 
-    await user.click(within(dialog).getByRole('button', { name: /category/i }))
+    await user.click(within(dialog).getByRole('button', { name: /^category/i }))
     await user.click(screen.getByRole('button', { name: new RegExp(categories[1].name, 'i') }))
     expect(within(dialog).getByRole('button', { name: /submit rule/i })).toBeDisabled()
+    await addRuleRow(user, dialog, 'Add condition', 'Original name')
     await user.type(within(dialog).getByLabelText(/original name pattern/i), 'TARGET')
     await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
 

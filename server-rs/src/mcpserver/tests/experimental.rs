@@ -115,7 +115,7 @@ async fn each_flag_gates_only_its_own_tools() -> Result<()> {
         &server,
         ExperimentalConfig {
             taxes: true,
-            credit_cards_extended: false,
+            ..Default::default()
         },
     )
     .await?;
@@ -128,8 +128,8 @@ async fn each_flag_gates_only_its_own_tools() -> Result<()> {
         &pool,
         &server,
         ExperimentalConfig {
-            taxes: false,
             credit_cards_extended: true,
+            ..Default::default()
         },
     )
     .await?;
@@ -259,8 +259,8 @@ async fn card_details_are_hidden_and_rejected_while_disabled() -> Result<()> {
         &pool,
         &server,
         ExperimentalConfig {
-            taxes: false,
             credit_cards_extended: true,
+            ..Default::default()
         },
     )
     .await?;

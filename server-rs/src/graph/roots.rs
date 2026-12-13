@@ -26,24 +26,25 @@ use crate::{
         DeleteTaxPayStubInput, DeleteTaxPayStubPayload, DeleteTaxProfileInput, DeleteTaxProfilePayload,
         DeleteTransactionPayload, EvmChainList, ExchangePublicTokenInput, ExchangePublicTokenPayload,
         ExperimentalConfiguration, GeneralConfiguration, HistoricalNetWorthInput, HistoricalNetWorthReport,
-        LinkEvmWalletInput, LinkEvmWalletPayload, LinkRealEstateInput, LinkRealEstatePayload, LlmCategorizationStatus,
-        MergeAssetInput, MergeAssetPayload, Mutation, MutationResolvers, NetWorthInput, NetWorthReport, Node, Owner,
-        OwnerList, PlaidCredentialList, PlaidItemList, PlaidItemsInput, Query, QueryResolvers, RecurringChargeList,
-        RemoveManualAccountInput, RemoveManualAccountPayload, RemoveUserInput, RemoveUserPayload,
-        ReorderCategoriesInput, ReorderCategoriesPayload, ReprocessUncategorizedTransactionsPayload,
-        ResolveBalanceReviewInput, ResolveBalanceReviewPayload, RuleList, RulesInput, SetBudgetInput, SetBudgetPayload,
-        SetTaxProfileInput, SetTaxProfilePayload, SimpleFinAccessToken, SimpleFinAccessTokenList,
+        LinkCoinbaseInput, LinkCoinbasePayload, LinkEvmWalletInput, LinkEvmWalletPayload, LinkRealEstateInput,
+        LinkRealEstatePayload, LlmCategorizationStatus, LlmProvider, MergeAssetInput, MergeAssetPayload, Mutation,
+        MutationResolvers, NetWorthInput, NetWorthReport, Node, Owner, OwnerList, PlaidCredentialList, PlaidItemList,
+        PlaidItemsInput, Query, QueryResolvers, RecurringChargeList, RemoveManualAccountInput,
+        RemoveManualAccountPayload, RemoveUserInput, RemoveUserPayload, ReorderCategoriesInput,
+        ReorderCategoriesPayload, ReprocessUncategorizedTransactionsPayload, ResolveBalanceReviewInput,
+        ResolveBalanceReviewPayload, RuleList, RuleMatchInput, RuleMatchPreview, RulesInput, SetBudgetInput,
+        SetBudgetPayload, SetTaxProfileInput, SetTaxProfilePayload, SimpleFinAccessToken, SimpleFinAccessTokenList,
         SpendingByCategoryReport, SpendingFilter, SplitTransactionInput, SplitTransactionPayload, TagList, TaxEstimate,
         TaxEstimateInput, TaxProfileList, TaxProfilesInput, TaxRates, TaxRatesInput, Transaction,
         TransactionConnection, TransactionsFilter, TransactionsInput, TransactionsStagedForCategorization,
         TransactionsSummary, UpdateAccountInput, UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload,
         UpdateCategoryGroupInput, UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload,
-        UpdateConfigurationInput, UpdateConfigurationPayload, UpdateConnectionInput, UpdateConnectionPayload,
-        UpdatePlaidCredentialInput, UpdatePlaidCredentialPayload, UpdateRealEstateInput, UpdateRealEstatePayload,
-        UpdateRuleInput, UpdateRulePayload, UpdateTagInput, UpdateTagPayload, UpdateTaxDividendInput,
-        UpdateTaxDividendPayload, UpdateTaxItemInput, UpdateTaxItemPayload, UpdateTaxPayStubInput,
-        UpdateTaxPayStubPayload, UpdateTransactionInput, UpdateTransactionPayload, UpdateUserInput, UpdateUserPayload,
-        UserList,
+        UpdateCoinbaseKeyInput, UpdateCoinbaseKeyPayload, UpdateConfigurationInput, UpdateConfigurationPayload,
+        UpdateConnectionInput, UpdateConnectionPayload, UpdatePlaidCredentialInput, UpdatePlaidCredentialPayload,
+        UpdateRealEstateInput, UpdateRealEstatePayload, UpdateRuleInput, UpdateRulePayload, UpdateTagInput,
+        UpdateTagPayload, UpdateTaxDividendInput, UpdateTaxDividendPayload, UpdateTaxItemInput, UpdateTaxItemPayload,
+        UpdateTaxPayStubInput, UpdateTaxPayStubPayload, UpdateTransactionInput, UpdateTransactionPayload,
+        UpdateUserInput, UpdateUserPayload, UserList,
     },
 };
 
@@ -86,6 +87,7 @@ delegate!(QueryResolvers for Query {
     experimental_configuration() -> ExperimentalConfiguration => |resolver| async { Ok(resolver.experimental_configuration()) };
     instance_timezone() -> String => |resolver| async { Ok(resolver.instance_timezone()) };
     ollama_models(url: String) -> Vec<String> => |resolver| resolver.ollama_models(&url);
+    llm_models(provider: LlmProvider, url: String, api_key: Option<String>) -> Vec<String> => |resolver| resolver.llm_models(provider, &url, api_key);
     llm_categorization_status() -> LlmCategorizationStatus => |resolver| async { Ok(resolver.llm_categorization_status().await) };
     node(id: ID) -> Option<Node> => |resolver, identity| resolver.node(&identity, &id);
     nodes(ids: Vec<ID>) -> Option<Vec<Option<Node>>> => |resolver, identity| async { resolver.nodes(&identity, &ids).await.map(Some) };
@@ -102,6 +104,7 @@ delegate!(QueryResolvers for Query {
     plaid_pfc2_codes() -> Vec<String> => |resolver| async { Ok(resolver.plaid_pfc2_codes()) };
     tags() -> TagList => |resolver| resolver.tags();
     rules(input: Option<RulesInput>) -> RuleList => |resolver| resolver.rules(input);
+    rule_match_preview(input: RuleMatchInput) -> RuleMatchPreview => |resolver| resolver.rule_match_preview(input);
     spending_by_category(filter: SpendingFilter) -> SpendingByCategoryReport => |resolver, identity| resolver.spending_by_category(&identity, filter);
     cash_flow(filter: SpendingFilter) -> CashFlowReport => |resolver, identity| resolver.cash_flow(&identity, filter);
     net_worth(input: NetWorthInput) -> NetWorthReport => |resolver| resolver.net_worth(input);
@@ -126,6 +129,8 @@ delegate!(MutationResolvers for Mutation {
     delete_connection(input: DeleteConnectionInput) -> DeleteConnectionPayload => |resolver| resolver.delete_connection(input);
     link_evm_wallet(input: LinkEvmWalletInput) -> LinkEvmWalletPayload => |resolver| resolver.link_evm_wallet(input);
     unlink_evm_wallet(id: ID) -> bool => |resolver| resolver.unlink_evm_wallet(&id);
+    link_coinbase(input: LinkCoinbaseInput) -> LinkCoinbasePayload => |resolver| resolver.link_coinbase(input);
+    update_coinbase_key(input: UpdateCoinbaseKeyInput) -> UpdateCoinbaseKeyPayload => |resolver| resolver.update_coinbase_key(input);
     create_link_token(input: CreateLinkTokenInput) -> CreateLinkTokenPayload => |resolver| resolver.create_link_token(input);
     exchange_public_token(input: ExchangePublicTokenInput) -> ExchangePublicTokenPayload => |resolver| resolver.exchange_public_token(input);
     create_update_link_token(item_id: ID) -> CreateLinkTokenPayload => |resolver| resolver.create_update_link_token(&item_id);

@@ -24,7 +24,7 @@ enum AssetType {
   OTHER
 }
 
-enum AssetSourceAdapter { PLAID SIMPLEFIN DEBANK }
+enum AssetSourceAdapter { PLAID SIMPLEFIN DEBANK COINBASE }
 
 enum NetWorthRange {
   ONE_MONTH

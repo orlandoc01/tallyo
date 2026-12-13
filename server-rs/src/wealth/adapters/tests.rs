@@ -15,12 +15,16 @@ use super::{
 use crate::{
     accounts::{AccountType, SourceTable, UpsertAccount, store as accounts_store},
     clients::{debank::Debank, simplefin::SimpleFinClient},
+    money::Cents,
     testutil::{
         debank_mock, simplefin_mock,
-        store::{create_owner, seed_evm_wallet},
+        store::{create_owner, seed_evm_wallet, seed_manual_account},
     },
     utils::future::BoxFuture,
-    wealth::{ConnectionRef, PersistEvent, PersistSink, SyncAdapter},
+    wealth::{
+        BalanceReviewUpsert, ConnectionRef, PersistEvent, PersistSink, SnapshotDecision, SnapshotDraft,
+        SnapshotPersister, SnapshotRow, SyncAdapter, store,
+    },
 };
 
 struct RecordingSink {
@@ -38,6 +42,16 @@ impl PersistSink for RecordingSink {
     fn persist<'a>(&'a self, event: PersistEvent) -> BoxFuture<'a, Result<()>> {
         self.events.lock().unwrap().push(event);
         Box::pin(async { Ok(()) })
+    }
+}
+
+impl RecordingSink {
+    fn only_snapshot(&self) -> SnapshotDraft {
+        let events = self.events.lock().unwrap();
+        let [PersistEvent::Snapshot(draft)] = events.as_slice() else {
+            panic!("expected exactly one snapshot")
+        };
+        (**draft).clone()
     }
 }
 
@@ -218,10 +232,81 @@ fn recording_sink() -> RecordingSink {
 }
 
 const DEBANK_WALLET_ADDRESS: &str = "0x1111111111111111111111111111111111111111";
+const SHORT_FLAG_RETRY_WINDOW: Duration = Duration::from_millis(50);
+const WALLET_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct DebankWalletSync {
     pool: SqlitePool,
     result: Result<()>,
+}
+
+struct DebankWallet {
+    pool: SqlitePool,
+    adapter: DebankSyncAdapter,
+    connection: ConnectionRef,
+    account_id: i64,
+}
+
+impl DebankWallet {
+    async fn seed(chain_ids: &[&str], server: &wiremock::MockServer) -> Result<Self> {
+        let pool = crate::database::dbtest::open().await?;
+        let owner = create_owner(&pool, "Owner").await?;
+        let chain_ids = chain_ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let (connection, account) =
+            accounts_store::create_evm_wallet(&pool, DEBANK_WALLET_ADDRESS, owner.id, "Wallet", &chain_ids).await?;
+        accounts_store::set_evm_wallet_balance_synced(
+            &pool,
+            connection.source_id,
+            Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap(),
+        )
+        .await?;
+        let mut adapter = DebankSyncAdapter::with_client(pool.clone(), Debank::with_base_url(server.uri())?);
+        adapter.fetch_retry_pause = Duration::ZERO;
+        Ok(Self {
+            pool,
+            adapter,
+            connection: ConnectionRef {
+                connection_id: connection.connection.id,
+                source_table: SourceTable::EvmWallets,
+                source_id: connection.source_id,
+            },
+            account_id: account.id,
+        })
+    }
+
+    async fn sync(&self, sink: &dyn PersistSink) -> Result<()> {
+        tokio::time::timeout(
+            WALLET_SYNC_TIMEOUT,
+            self.adapter.sync_connection_into(self.connection.clone(), sink),
+        )
+        .await?
+    }
+
+    async fn seed_with_prior_snapshot(server: &wiremock::MockServer) -> Result<Self> {
+        debank_mock::mount_wallet(
+            server,
+            serde_json::json!([debank_token("0xstaked", 1000.0), debank_token("0xnative", 10.0)]),
+            serde_json::json!([]),
+        )
+        .await;
+        let mut wallet = Self::seed(&["eth"], server).await?;
+        wallet.adapter.flag_retry_window = SHORT_FLAG_RETRY_WINDOW;
+        wallet.sync_on_day(5).await?;
+        server.reset().await;
+        Ok(wallet)
+    }
+
+    async fn sync_on_day(&self, day: u32) -> Result<()> {
+        let now = Utc.with_ymd_and_hms(2026, 9, day, 12, 0, 0).unwrap();
+        self.sync(&SnapshotPersister::new(self.pool.clone()).with_run(now.format("%F").to_string(), now))
+            .await
+    }
+
+    async fn stored_snapshot(&self) -> Result<SnapshotRow> {
+        Ok(store::latest_snapshot_for_account(&self.pool, self.account_id)
+            .await?
+            .expect("stored snapshot"))
+    }
 }
 
 async fn sync_debank_wallet(
@@ -229,30 +314,29 @@ async fn sync_debank_wallet(
     server: &wiremock::MockServer,
     sink: &RecordingSink,
 ) -> Result<DebankWalletSync> {
-    let pool = crate::database::dbtest::open().await?;
-    let owner = create_owner(&pool, "Owner").await?;
-    let chain_ids = chain_ids.iter().map(ToString::to_string).collect::<Vec<_>>();
-    let (connection, _) =
-        accounts_store::create_evm_wallet(&pool, DEBANK_WALLET_ADDRESS, owner.id, "Wallet", &chain_ids).await?;
-    accounts_store::set_evm_wallet_balance_synced(
-        &pool,
-        connection.source_id,
-        Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap(),
-    )
-    .await?;
-    let mut adapter = DebankSyncAdapter::with_client(pool.clone(), Debank::with_base_url(server.uri())?);
-    adapter.fetch_retry_pause = Duration::ZERO;
-    let result = adapter
-        .sync_connection_into(
-            ConnectionRef {
-                connection_id: connection.connection.id,
-                source_table: SourceTable::EvmWallets,
-                source_id: connection.source_id,
-            },
-            sink,
-        )
-        .await;
-    Ok(DebankWalletSync { pool, result })
+    let wallet = DebankWallet::seed(chain_ids, server).await?;
+    let result = wallet.sync(sink).await;
+    Ok(DebankWalletSync {
+        pool: wallet.pool,
+        result,
+    })
+}
+
+fn price_jump_debank_tokens() -> serde_json::Value {
+    serde_json::json!([
+        {"id":"0xstaked","symbol":"USDC","name":"USD Coin","amount":1000.0,"price":100.0,"usd_value":100000.0},
+        debank_token("0xnative", 10.0)
+    ])
+}
+
+async fn balance_list_fetches(server: &wiremock::MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.url.path() == "/token/balance_list")
+        .count()
 }
 
 async fn debank_wallets_due(pool: &SqlitePool, sink: &RecordingSink) -> Result<usize> {
@@ -560,5 +644,161 @@ async fn debank_wallet_sync_fails_without_a_snapshot_when_project_lists_never_ag
     );
     assert!(sink.events.lock().unwrap().is_empty());
     assert_eq!(debank_wallets_due(&pool, &sink).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_comes_out_clean_when_a_re_fetch_returns_the_prior_price() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let wallet = DebankWallet::seed_with_prior_snapshot(&server).await?;
+    for _ in 0..2 {
+        debank_mock::mount_once(&server, "/token/balance_list", price_jump_debank_tokens()).await;
+    }
+    debank_mock::mount_wallet(
+        &server,
+        serde_json::json!([debank_token("0xstaked", 900.0), debank_token("0xnative", 10.0)]),
+        serde_json::json!([]),
+    )
+    .await;
+    let sink = recording_sink();
+
+    wallet.sync(&sink).await?;
+
+    assert_eq!(balance_list_fetches(&server).await, 4);
+    let draft = sink.only_snapshot();
+    assert_eq!(draft.decision, SnapshotDecision::Clean);
+    assert!(!draft.snapshot.flagged);
+    assert_eq!(draft.snapshot.balance_usd, Cents(91_000));
+    assert!(draft.review.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_in_review_flags_again_without_retrying_until_the_prior_price_returns() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let wallet = DebankWallet::seed_with_prior_snapshot(&server).await?;
+    debank_mock::mount_wallet(&server, price_jump_debank_tokens(), serde_json::json!([])).await;
+
+    wallet.sync_on_day(6).await?;
+
+    let flagged = wallet.stored_snapshot().await?;
+    assert_eq!(flagged.date, "2026-09-06");
+    assert!(flagged.flagged);
+    assert_eq!(flagged.balance_usd, Cents(101_000));
+    let reviews = store::in_review_balance_reviews(&wallet.pool).await?;
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].account.id, wallet.account_id);
+    assert_eq!(reviews[0].flagged_snapshot_count, 1);
+    assert_eq!(reviews[0].provider_balance_usd, Cents(10_001_000));
+    assert_eq!(balance_list_fetches(&server).await, 4);
+
+    wallet.sync_on_day(7).await?;
+
+    let flagged_again = wallet.stored_snapshot().await?;
+    assert_eq!(flagged_again.date, "2026-09-07");
+    assert!(flagged_again.flagged);
+    assert_eq!(flagged_again.balance_usd, Cents(101_000));
+    let reviews = store::in_review_balance_reviews(&wallet.pool).await?;
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].flagged_snapshot_count, 2);
+    assert_eq!(balance_list_fetches(&server).await, 6);
+
+    server.reset().await;
+    debank_mock::mount_wallet(
+        &server,
+        serde_json::json!([debank_token("0xstaked", 900.0), debank_token("0xnative", 10.0)]),
+        serde_json::json!([]),
+    )
+    .await;
+    wallet.sync_on_day(8).await?;
+
+    let clean = wallet.stored_snapshot().await?;
+    assert_eq!(clean.date, "2026-09-08");
+    assert!(!clean.flagged);
+    assert_eq!(clean.balance_usd, Cents(91_000));
+    assert!(store::in_review_balance_reviews(&wallet.pool).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_carries_forward_a_price_jump_an_approved_review_covers() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let wallet = DebankWallet::seed_with_prior_snapshot(&server).await?;
+    debank_mock::mount_wallet(&server, price_jump_debank_tokens(), serde_json::json!([])).await;
+    wallet.sync_on_day(6).await?;
+    let review = store::in_review_balance_reviews(&wallet.pool).await?.pop().unwrap();
+    store::approve_balance_review(&wallet.pool, review.id).await?;
+    server.reset().await;
+    debank_mock::mount_wallet(&server, price_jump_debank_tokens(), serde_json::json!([])).await;
+    let sink = recording_sink();
+
+    wallet.sync(&sink).await?;
+
+    assert_eq!(balance_list_fetches(&server).await, 2);
+    let draft = sink.only_snapshot();
+    assert_eq!(draft.decision, SnapshotDecision::ApprovedCarryForward);
+    assert!(draft.snapshot.flagged);
+    assert!(draft.review.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_retries_despite_another_account_being_in_review() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let wallet = DebankWallet::seed_with_prior_snapshot(&server).await?;
+    let other_owner = create_owner(&wallet.pool, "Other").await?;
+    let other_account = seed_manual_account(&wallet.pool, &other_owner, "Account").await?;
+    store::upsert_balance_review(
+        &wallet.pool,
+        BalanceReviewUpsert {
+            account_id: other_account.id,
+            first_flagged_date: "2026-09-05".to_owned(),
+            latest_flagged_date: "2026-09-05".to_owned(),
+            flagged_snapshot_count: 1,
+            provider_balance_usd: Cents(200),
+            carry_forward_balance_usd: Cents(100),
+            flag_reason: "other".to_owned(),
+        },
+    )
+    .await?;
+    debank_mock::mount_wallet(&server, price_jump_debank_tokens(), serde_json::json!([])).await;
+    let sink = recording_sink();
+
+    wallet.sync(&sink).await?;
+
+    assert_eq!(balance_list_fetches(&server).await, 4);
+    assert_eq!(sink.only_snapshot().decision, SnapshotDecision::Flagged);
+    Ok(())
+}
+
+#[tokio::test]
+async fn debank_wallet_flags_a_price_jump_that_persists_through_the_retry_window() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let wallet = DebankWallet::seed_with_prior_snapshot(&server).await?;
+    debank_mock::mount_wallet(&server, price_jump_debank_tokens(), serde_json::json!([])).await;
+    let sink = recording_sink();
+
+    wallet.sync(&sink).await?;
+
+    assert_eq!(balance_list_fetches(&server).await, 4);
+    let draft = sink.only_snapshot();
+    assert_eq!(draft.decision, SnapshotDecision::Flagged);
+    assert_eq!(draft.snapshot.balance_usd, Cents(101_000));
+    assert_eq!(
+        draft.snapshot.flag_reason,
+        "price eth:0xstaked 1.00→100.00 exceeds 100.0x deviation threshold"
+    );
+    let mut carried = draft
+        .snapshot
+        .holdings
+        .iter()
+        .map(|holding| (holding.identifier.as_str(), holding.price))
+        .collect::<Vec<_>>();
+    carried.sort_unstable_by_key(|(identifier, _)| *identifier);
+    assert_eq!(carried, [("eth:0xnative", Some(1.0)), ("eth:0xstaked", Some(1.0))]);
+    let review = draft.review.as_ref().expect("balance review");
+    assert_eq!(review.provider_balance_usd, Cents(10_001_000));
+    assert_eq!(review.carry_forward_balance_usd, Cents(101_000));
+    assert_eq!(debank_wallets_due(&wallet.pool, &sink).await?, 0);
     Ok(())
 }

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { DottedBar } from './DottedBar'
+import { TextAreaField, TextField } from './FormControls'
 import { PillTabs } from './PillTabs'
 
 describe('DottedBar', () => {
@@ -39,5 +40,24 @@ describe('PillTabs', () => {
     expect(beta).toHaveAttribute('href', '/x/b')
     expect(beta).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tablist')).toHaveClass('bg-surface-2')
+  })
+})
+
+describe('TextField and TextAreaField', () => {
+  it('add no read-only styling to disabled or read-only controls and no mark to required ones', () => {
+    render(
+      <>
+        <TextField disabled label="Disabled" onChange={vi.fn()} value="" />
+        <TextField label="Locked" onChange={vi.fn()} readOnly value="" />
+        <TextField label="Email" onChange={vi.fn()} required value="" />
+        <TextAreaField label="Token" onChange={vi.fn()} required value="" />
+      </>,
+    )
+
+    expect(screen.getByLabelText('Disabled').className).not.toMatch(/read-?only/)
+    expect(screen.getByLabelText('Locked').className).not.toMatch(/read-?only/)
+    expect(screen.getByLabelText('Email')).toBeRequired()
+    expect(screen.getByLabelText('Email').closest('label')).toHaveTextContent(/^Email$/)
+    expect(screen.getByLabelText('Token').closest('label')).toHaveTextContent(/^Token$/)
   })
 })

@@ -10,6 +10,8 @@ const restUnavailable = (feature: string) => () => new HttpResponse(unavailable(
 export const demoHandlers = [
   api.mutation('CreateLinkToken', graphqlUnavailable('Plaid Link')),
   api.mutation('CreateUpdateLinkToken', graphqlUnavailable('Plaid Link')),
+  api.mutation('LinkCoinbase', graphqlUnavailable('Coinbase linking')),
+  api.mutation('UpdateCoinbaseKey', graphqlUnavailable('Coinbase linking')),
   http.post(`${base}auth/webauthn/register/begin`, restUnavailable('Passkey registration')),
   http.post(`${base}auth/email/send`, restUnavailable('Email sign-in')),
 ]

@@ -30,6 +30,9 @@ export const wealthMutationUpdaters = {
   linkEVMWallet(result, _args, cache) {
     applyLinkedConnectionPayload(cache, (result as { linkEVMWallet?: { account?: Account; connection?: Connection } }).linkEVMWallet)
   },
+  linkCoinbase(result, _args, cache) {
+    applyLinkedConnectionPayload(cache, (result as { linkCoinbase?: { account?: Account; connection?: Connection } }).linkCoinbase)
+  },
   linkRealEstate(result, _args, cache) {
     applyLinkedConnectionPayload(cache, (result as { linkRealEstate?: { account?: Account; connection?: Connection } }).linkRealEstate)
   },

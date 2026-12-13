@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use chrono::{TimeDelta, Utc};
 
 use super::{
     Resolver,
@@ -8,11 +9,13 @@ use crate::{
     accounts::{Account, store as accounts},
     ids::GlobalIdType,
     schema::{
-        CreateRuleInput, CreateRulePayload, DeleteRulePayload, RuleList, RuleSplitLine, RuleSplitLineInput, RulesInput,
-        TransactionUpdates, UpdateRuleInput, UpdateRulePayload,
+        CreateRuleInput, CreateRulePayload, DeleteRulePayload, RuleList, RuleMatchInput, RuleMatchPreview,
+        RuleSplitLine, RuleSplitLineInput, RulesInput, TransactionUpdates, UpdateRuleInput, UpdateRulePayload,
     },
     transactions::{Rule, Tag, store as transactions},
 };
+
+const RULE_MATCH_PREVIEW_WINDOW: TimeDelta = TimeDelta::days(90);
 
 /// Go's hydrated rule shape for callers that bypass the GraphQL loaders (MCP).
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +34,11 @@ impl Resolver {
         Ok(RuleList {
             items: transactions::rules(&self.pool, input.as_ref()).await?,
         })
+    }
+
+    pub async fn rule_match_preview(&self, input: RuleMatchInput) -> Result<RuleMatchPreview> {
+        validate_ids(input.account_ids.as_deref(), GlobalIdType::Account)?;
+        transactions::rule_match_preview(&self.pool, &input, Utc::now() - RULE_MATCH_PREVIEW_WINDOW).await
     }
 
     pub async fn hydrate_rules(&self, rules: Vec<Rule>) -> Result<Vec<HydratedRule>> {

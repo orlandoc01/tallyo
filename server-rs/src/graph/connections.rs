@@ -5,10 +5,12 @@ use super::{Resolver, ids::local_id};
 use crate::{
     accounts::{ConnectionUpdate, store},
     apierror::ApiError,
+    clients::coinbase::CoinbaseKey,
     ids::GlobalIdType,
     schema::{
-        ConnectionList, ConnectionsInput, DeleteConnectionInput, DeleteConnectionPayload, LinkEvmWalletInput,
-        LinkEvmWalletPayload, UpdateConnectionInput, UpdateConnectionPayload,
+        ConnectionList, ConnectionsInput, DeleteConnectionInput, DeleteConnectionPayload, LinkCoinbaseInput,
+        LinkCoinbasePayload, LinkEvmWalletInput, LinkEvmWalletPayload, UpdateCoinbaseKeyInput,
+        UpdateCoinbaseKeyPayload, UpdateConnectionInput, UpdateConnectionPayload,
     },
     utils::cron::{next_after, validate_min_interval},
 };
@@ -74,6 +76,20 @@ impl Resolver {
             .await
             .context("unlink evm wallet")?;
         Ok(true)
+    }
+
+    pub async fn link_coinbase(&self, input: LinkCoinbaseInput) -> Result<LinkCoinbasePayload> {
+        let owner_id = local_id(&input.owner_id, GlobalIdType::Owner)?;
+        let key = CoinbaseKey::parse(input.key_name, input.private_key)?;
+        self.coinbase
+            .link(key, owner_id, input.label.as_deref().unwrap_or_default())
+            .await
+    }
+
+    pub async fn update_coinbase_key(&self, input: UpdateCoinbaseKeyInput) -> Result<UpdateCoinbaseKeyPayload> {
+        let connection_id = local_id(&input.connection_id, GlobalIdType::Connection)?;
+        let key = CoinbaseKey::parse(input.key_name, input.private_key)?;
+        self.coinbase.update_key(connection_id, key).await
     }
 }
 

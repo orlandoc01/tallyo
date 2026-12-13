@@ -3389,6 +3389,47 @@ pub async fn asset_adapter_source_asset_id_opt<'e>(
     let q = q.bind(params.source_id);
     q.fetch_optional(executor).await
 }
+pub const CRYPTO_ASSET_CANDIDATES: &str = r"SELECT a.id
+FROM assets a
+WHERE (
+    (
+      lower(a.identifier) = ?1
+      AND (
+        a.asset_type = 'CRYPTO'
+        OR a.classifier IN ('CRYPTOCURRENCY', 'STABLECOIN')
+        OR json_extract(a.additional, '$.plaid_security_type') = 'cryptocurrency'
+      )
+    )
+    OR (lower(a.tracking_ticker) = ?2 AND a.tracking_multiplier = 1)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM asset_adapter_sources s WHERE s.asset_id = a.id AND s.source_adapter = 'coinbase'
+  )
+ORDER BY a.id";
+#[derive(Debug, Clone, Default)]
+pub struct CryptoAssetCandidatesParams<'a> {
+    pub code: &'a str,
+    pub code_usd: Option<&'a str>,
+}
+pub struct CryptoAssetCandidatesRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CryptoAssetCandidatesRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn crypto_asset_candidates<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CryptoAssetCandidatesParams<'_>,
+) -> Result<Vec<CryptoAssetCandidatesRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, CryptoAssetCandidatesRow>(CRYPTO_ASSET_CANDIDATES);
+    let q = q.bind(params.code);
+    let q = q.bind(params.code_usd);
+    q.fetch_all(executor).await
+}
 pub const INSERT_ASSET_ADAPTER_SOURCE: &str = r"INSERT INTO asset_adapter_sources (asset_id, source_adapter, source_id)
 VALUES (?1, ?2, ?3)
 ON CONFLICT(source_adapter, source_id) DO NOTHING";
@@ -11036,6 +11077,345 @@ pub async fn plaid_category_id_by_detailed_opt<'e>(
     let q = q.bind(params.plaid_detailed);
     q.fetch_optional(executor).await
 }
+pub const INSERT_COINBASE_CONNECTION: &str = r"INSERT INTO coinbase_connections (key_name, org_id, private_key)
+VALUES (?1, ?2, ?3)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct InsertCoinbaseConnectionParams<'a> {
+    pub key_name: &'a str,
+    pub org_id: &'a str,
+    pub private_key: &'a str,
+}
+pub struct InsertCoinbaseConnectionRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for InsertCoinbaseConnectionRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn insert_coinbase_connection<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertCoinbaseConnectionParams<'_>,
+) -> Result<InsertCoinbaseConnectionRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, InsertCoinbaseConnectionRow>(INSERT_COINBASE_CONNECTION);
+    let q = q.bind(params.key_name);
+    let q = q.bind(params.org_id);
+    let q = q.bind(params.private_key);
+    q.fetch_one(executor).await
+}
+pub async fn insert_coinbase_connection_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: InsertCoinbaseConnectionParams<'_>,
+) -> Result<Option<InsertCoinbaseConnectionRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, InsertCoinbaseConnectionRow>(INSERT_COINBASE_CONNECTION);
+    let q = q.bind(params.key_name);
+    let q = q.bind(params.org_id);
+    let q = q.bind(params.private_key);
+    q.fetch_optional(executor).await
+}
+pub const COINBASE_CONNECTIONS: &str = r"SELECT c.id AS connection_id, cb.key_name, cb.last_synced_at, cb.sync_error
+FROM coinbase_connections cb
+JOIN connections c ON c.source_table = 'coinbase_connections' AND c.source_id = cb.id
+WHERE c.id IN (/*SLICE:connection_ids*/?1)
+ORDER BY c.id";
+static COINBASE_CONNECTIONS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        COINBASE_CONNECTIONS,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize],
+        &[],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct CoinbaseConnectionsParams<'a> {
+    pub connection_ids: &'a [i64],
+}
+pub struct CoinbaseConnectionsRow {
+    pub connection_id: i64,
+    pub key_name: String,
+    pub last_synced_at: Option<crate::database::Timestamp>,
+    pub sync_error: Option<String>,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CoinbaseConnectionsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            connection_id: sqlx::Row::try_get(row, 0)?,
+            key_name: sqlx::Row::try_get(row, 1)?,
+            last_synced_at: sqlx::Row::try_get(row, 2)?,
+            sync_error: sqlx::Row::try_get(row, 3)?,
+        })
+    }
+}
+pub async fn coinbase_connections<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CoinbaseConnectionsParams<'_>,
+) -> Result<Vec<CoinbaseConnectionsRow>, sqlx::Error> {
+    let args = [dynfilter::Arg::Slice(Some(params.connection_ids.len()))];
+    let (sql, binds) = COINBASE_CONNECTIONS_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, CoinbaseConnectionsRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Elem(0usize, element) => {
+                let elem = &params.connection_ids[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const COINBASE_KEY_SECRETS: &str = r"SELECT cb.id, cb.key_name, cb.private_key
+FROM coinbase_connections cb
+JOIN connections c ON c.source_table = 'coinbase_connections' AND c.source_id = cb.id
+WHERE
+  c.id = ?1 -- :if $1
+  AND c.is_active = 1 -- :if $3
+  AND (cb.next_balance_sync_at IS NULL OR cb.next_balance_sync_at <= ?2) -- :if $3
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.connection_id = c.id AND a.manual = 0 AND a.type = 'CRYPTO_WALLET' AND a.is_closed = 0) -- :if $3
+ORDER BY cb.created_at, c.id";
+pub const COINBASE_KEY_SECRETS_VARIANTS: &[&str] = &[
+    r"SELECT cb.id, cb.key_name, cb.private_key
+FROM coinbase_connections cb
+JOIN connections c ON c.source_table = 'coinbase_connections' AND c.source_id = cb.id
+ORDER BY cb.created_at, c.id",
+    r"SELECT cb.id, cb.key_name, cb.private_key
+FROM coinbase_connections cb
+JOIN connections c ON c.source_table = 'coinbase_connections' AND c.source_id = cb.id
+WHERE
+  c.is_active = 1
+  AND (cb.next_balance_sync_at IS NULL OR cb.next_balance_sync_at <= $1)
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.connection_id = c.id AND a.manual = 0 AND a.type = 'CRYPTO_WALLET' AND a.is_closed = 0)
+ORDER BY cb.created_at, c.id",
+    r"SELECT cb.id, cb.key_name, cb.private_key
+FROM coinbase_connections cb
+JOIN connections c ON c.source_table = 'coinbase_connections' AND c.source_id = cb.id
+WHERE
+  c.id = $1
+ORDER BY cb.created_at, c.id",
+    r"SELECT cb.id, cb.key_name, cb.private_key
+FROM coinbase_connections cb
+JOIN connections c ON c.source_table = 'coinbase_connections' AND c.source_id = cb.id
+WHERE
+  c.id = $1
+  AND c.is_active = 1
+  AND (cb.next_balance_sync_at IS NULL OR cb.next_balance_sync_at <= $2)
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.connection_id = c.id AND a.manual = 0 AND a.type = 'CRYPTO_WALLET' AND a.is_closed = 0)
+ORDER BY cb.created_at, c.id",
+];
+pub const COINBASE_KEY_SECRETS_STATES: &[dynfilter::State] = &[
+    dynfilter::State {
+        gates: 0,
+        sql: COINBASE_KEY_SECRETS_VARIANTS[0],
+        binds: &[],
+    },
+    dynfilter::State {
+        gates: 1,
+        sql: COINBASE_KEY_SECRETS_VARIANTS[2],
+        binds: &[dynfilter::Bind::Arg(0usize)],
+    },
+    dynfilter::State {
+        gates: 2,
+        sql: COINBASE_KEY_SECRETS_VARIANTS[1],
+        binds: &[dynfilter::Bind::Arg(1usize)],
+    },
+    dynfilter::State {
+        gates: 3,
+        sql: COINBASE_KEY_SECRETS_VARIANTS[3],
+        binds: &[dynfilter::Bind::Arg(0usize), dynfilter::Bind::Arg(1usize)],
+    },
+];
+static COINBASE_KEY_SECRETS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        COINBASE_KEY_SECRETS,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize, 2usize],
+        &[dynfilter::Clause {
+            header: 3usize,
+            connector: dynfilter::Connector::And,
+            items: &[4usize, 5usize, 6usize, 7usize],
+        }],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct CoinbaseKeySecretsParams {
+    pub connection_id: Option<i64>,
+    pub now: Option<crate::database::Timestamp>,
+    pub due_only: bool,
+}
+pub struct CoinbaseKeySecretsRow {
+    pub id: i64,
+    pub key_name: String,
+    pub private_key: String,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CoinbaseKeySecretsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+            key_name: sqlx::Row::try_get(row, 1)?,
+            private_key: sqlx::Row::try_get(row, 2)?,
+        })
+    }
+}
+pub async fn coinbase_key_secrets<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CoinbaseKeySecretsParams,
+) -> Result<Vec<CoinbaseKeySecretsRow>, sqlx::Error> {
+    let args = [
+        dynfilter::Arg::from_option(&params.connection_id),
+        dynfilter::Arg::Active,
+        dynfilter::Arg::Flag(params.due_only),
+    ];
+    let state = COINBASE_KEY_SECRETS_DYN
+        .state(COINBASE_KEY_SECRETS_STATES, &args)
+        .expect("every control state of a prepared dynamic query is enumerated");
+    let (sql, binds) = (state.sql, state.binds);
+    let mut q = sqlx::query_as::<_, CoinbaseKeySecretsRow>(sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Arg(0usize) => q.bind(params.connection_id.unwrap()),
+            dynfilter::Bind::Arg(1usize) => q.bind(params.now),
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    q.fetch_all(executor).await
+}
+pub async fn prepare_coinbase_key_secrets(conn: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
+    for sql in COINBASE_KEY_SECRETS_VARIANTS {
+        sqlx::Executor::prepare(&mut *conn, sql).await?;
+    }
+    Ok(())
+}
+pub const UPDATE_COINBASE_KEY: &str = r"UPDATE coinbase_connections
+SET key_name = ?1,
+    org_id = ?2,
+    private_key = ?3,
+    sync_error = NULL,
+    next_balance_sync_at = NULL,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = (
+    SELECT source_id
+    FROM connections
+    WHERE connections.id = ?4
+      AND connections.source_table = 'coinbase_connections'
+  )";
+#[derive(Debug, Clone, Default)]
+pub struct UpdateCoinbaseKeyParams<'a> {
+    pub key_name: &'a str,
+    pub org_id: &'a str,
+    pub private_key: &'a str,
+    pub connection_id: i64,
+}
+pub async fn update_coinbase_key<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpdateCoinbaseKeyParams<'_>,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(UPDATE_COINBASE_KEY);
+    let q = q.bind(params.key_name);
+    let q = q.bind(params.org_id);
+    let q = q.bind(params.private_key);
+    let q = q.bind(params.connection_id);
+    q.execute(executor).await.map(|result| result.rows_affected())
+}
+pub const SET_COINBASE_BALANCE_SYNCED: &str = r"UPDATE coinbase_connections
+SET last_synced_at = ?1,
+    next_balance_sync_at = ?2,
+    sync_error = NULL,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?3";
+#[derive(Debug, Clone, Default)]
+pub struct SetCoinbaseBalanceSyncedParams {
+    pub last_synced_at: Option<crate::database::Timestamp>,
+    pub next_balance_sync_at: Option<crate::database::Timestamp>,
+    pub id: i64,
+}
+pub async fn set_coinbase_balance_synced<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SetCoinbaseBalanceSyncedParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(SET_COINBASE_BALANCE_SYNCED);
+    let q = q.bind(params.last_synced_at);
+    let q = q.bind(params.next_balance_sync_at);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const SET_COINBASE_SYNC_ERROR: &str = r"UPDATE coinbase_connections
+SET sync_error = ?1,
+    next_balance_sync_at = COALESCE(?2, next_balance_sync_at),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?3";
+#[derive(Debug, Clone, Default)]
+pub struct SetCoinbaseSyncErrorParams<'a> {
+    pub sync_error: Option<&'a str>,
+    pub next_balance_sync_at: Option<crate::database::Timestamp>,
+    pub id: i64,
+}
+pub async fn set_coinbase_sync_error<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SetCoinbaseSyncErrorParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(SET_COINBASE_SYNC_ERROR);
+    let q = q.bind(params.sync_error);
+    let q = q.bind(params.next_balance_sync_at);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const COINBASE_ACCOUNT_ID: &str = r"SELECT a.id
+FROM accounts a
+JOIN connections c ON c.id = a.connection_id
+WHERE c.source_table = 'coinbase_connections'
+  AND c.source_id = ?1
+  AND a.manual = 0
+  AND a.type = 'CRYPTO_WALLET'";
+#[derive(Debug, Clone, Default)]
+pub struct CoinbaseAccountIdParams {
+    pub coinbase_id: i64,
+}
+pub struct CoinbaseAccountIdRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CoinbaseAccountIdRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn coinbase_account_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CoinbaseAccountIdParams,
+) -> Result<CoinbaseAccountIdRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, CoinbaseAccountIdRow>(COINBASE_ACCOUNT_ID);
+    let q = q.bind(params.coinbase_id);
+    q.fetch_one(executor).await
+}
+pub async fn coinbase_account_id_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CoinbaseAccountIdParams,
+) -> Result<Option<CoinbaseAccountIdRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, CoinbaseAccountIdRow>(COINBASE_ACCOUNT_ID);
+    let q = q.bind(params.coinbase_id);
+    q.fetch_optional(executor).await
+}
+pub const DELETE_COINBASE_CONNECTION: &str = r"DELETE FROM coinbase_connections
+WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteCoinbaseConnectionParams {
+    pub id: i64,
+}
+pub async fn delete_coinbase_connection<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteCoinbaseConnectionParams,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(DELETE_COINBASE_CONNECTION);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
 pub const LIST_CONFIGURATION_SECTIONS: &str = r"SELECT section, enabled, fields
 FROM configurations
 ORDER BY section";
@@ -11085,7 +11465,7 @@ pub const CONNECTIONS: &str = r"SELECT c.id, c.source_table, c.source_id, c.name
 FROM connections c
 JOIN owners o ON o.id = c.owner_id
 WHERE
-  c.source_table IN ('plaid_items', 'evm_wallets', 'simplefin_connections') -- :if $4
+  c.source_table IN ('plaid_items', 'evm_wallets', 'simplefin_connections', 'coinbase_connections') -- :if $4
   AND c.is_active = 1 -- :if $5
   AND c.id IN (/*SLICE:ids*/?1) -- :if $1
   AND c.source_table = ?2 -- :if $6
@@ -14148,6 +14528,99 @@ pub async fn retroactive_rule_transaction_ids<'e>(
             dynfilter::Bind::Arg(2usize) => q.bind(params.amount_min.unwrap()),
             dynfilter::Bind::Arg(3usize) => q.bind(params.amount_max.unwrap()),
             dynfilter::Bind::Elem(4usize, element) => {
+                let elem = &params.account_ids.unwrap()[element];
+                q.bind(elem)
+            }
+            _ => unreachable!("dynfilter bind plan referenced an unknown argument"),
+        };
+    }
+    let q = q.persistent(false);
+    q.fetch_all(executor).await
+}
+pub const RULE_MATCH_PREVIEW_TRANSACTIONS: &str = r"SELECT t.id, COUNT(*) OVER () AS total_count
+FROM transactions t
+WHERE
+  t.is_split = 0
+  AND t.parent_id IS NULL
+  AND (
+
+    FALSE
+    OR instr(lower(coalesce(t.merchant_name, t.original_name, '')), ?1) > 0 -- :if $1
+    OR instr(lower(coalesce(t.original_name, '')), ?2) > 0 -- :if $2
+  )
+  AND t.amount_cents >= ?3 -- :if $3
+  AND t.amount_cents <= ?4 -- :if $4
+  AND t.pending = 0
+  AND t.staged_for_llm = 0
+  AND t.datetime >= ?5
+  AND t.account_id IN (/*SLICE:account_ids*/?6) -- :if $6
+ORDER BY t.datetime DESC, t.id DESC
+LIMIT 4";
+static RULE_MATCH_PREVIEW_TRANSACTIONS_DYN: std::sync::LazyLock<dynfilter::Compiled> = std::sync::LazyLock::new(|| {
+    dynfilter::compile_with_arg_order(
+        RULE_MATCH_PREVIEW_TRANSACTIONS,
+        dynfilter::Placeholders::NumberedSqlite,
+        dynfilter::Dialect::Sqlite,
+        &[1usize, 2usize, 3usize, 4usize, 5usize, 6usize],
+        &[
+            dynfilter::Clause {
+                header: 2usize,
+                connector: dynfilter::Connector::And,
+                items: &[
+                    3usize, 4usize, 5usize, 11usize, 12usize, 13usize, 14usize, 15usize, 16usize,
+                ],
+            },
+            dynfilter::Clause {
+                header: 6usize,
+                connector: dynfilter::Connector::Or,
+                items: &[7usize, 8usize, 9usize],
+            },
+        ],
+    )
+});
+#[derive(Debug, Clone, Default)]
+pub struct RuleMatchPreviewTransactionsParams<'a> {
+    pub merchant_pattern: Option<&'a str>,
+    pub original_pattern: Option<&'a str>,
+    pub amount_min: Option<i64>,
+    pub amount_max: Option<i64>,
+    pub cutoff: crate::database::Timestamp,
+    pub account_ids: Option<&'a [i64]>,
+}
+pub struct RuleMatchPreviewTransactionsRow {
+    pub id: i64,
+    pub total_count: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for RuleMatchPreviewTransactionsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+            total_count: sqlx::Row::try_get(row, 1)?,
+        })
+    }
+}
+pub async fn rule_match_preview_transactions<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: RuleMatchPreviewTransactionsParams<'_>,
+) -> Result<Vec<RuleMatchPreviewTransactionsRow>, sqlx::Error> {
+    let args = [
+        dynfilter::Arg::from_option(&params.merchant_pattern),
+        dynfilter::Arg::from_option(&params.original_pattern),
+        dynfilter::Arg::from_option(&params.amount_min),
+        dynfilter::Arg::from_option(&params.amount_max),
+        dynfilter::Arg::Active,
+        dynfilter::Arg::Slice(params.account_ids.map(<[_]>::len)),
+    ];
+    let (sql, binds) = RULE_MATCH_PREVIEW_TRANSACTIONS_DYN.build(&args);
+    let mut q = sqlx::query_as::<_, RuleMatchPreviewTransactionsRow>(&sql);
+    for bind in binds.iter().copied() {
+        q = match bind {
+            dynfilter::Bind::Arg(0usize) => q.bind(params.merchant_pattern.unwrap()),
+            dynfilter::Bind::Arg(1usize) => q.bind(params.original_pattern.unwrap()),
+            dynfilter::Bind::Arg(2usize) => q.bind(params.amount_min.unwrap()),
+            dynfilter::Bind::Arg(3usize) => q.bind(params.amount_max.unwrap()),
+            dynfilter::Bind::Arg(4usize) => q.bind(params.cutoff),
+            dynfilter::Bind::Elem(5usize, element) => {
                 let elem = &params.account_ids.unwrap()[element];
                 q.bind(elem)
             }
@@ -18447,6 +18920,7 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("UpdateAssetPrice", UPDATE_ASSET_PRICE),
     ("UpdateAssetTrackingMultiplier", UPDATE_ASSET_TRACKING_MULTIPLIER),
     ("AssetAdapterSourceAssetID", ASSET_ADAPTER_SOURCE_ASSET_ID),
+    ("CryptoAssetCandidates", CRYPTO_ASSET_CANDIDATES),
     ("InsertAssetAdapterSource", INSERT_ASSET_ADAPTER_SOURCE),
     ("AssetAdapterSourcesByAssetIDs", ASSET_ADAPTER_SOURCES_BY_ASSET_IDS),
     ("AssetMergeCollisionExists", ASSET_MERGE_COLLISION_EXISTS),
@@ -18567,6 +19041,14 @@ pub const QUERIES: &[(&str, &str)] = &[
     ),
     ("AutoRuleResult", AUTO_RULE_RESULT),
     ("PlaidCategoryIDByDetailed", PLAID_CATEGORY_ID_BY_DETAILED),
+    ("InsertCoinbaseConnection", INSERT_COINBASE_CONNECTION),
+    ("CoinbaseConnections", COINBASE_CONNECTIONS),
+    ("CoinbaseKeySecrets", COINBASE_KEY_SECRETS),
+    ("UpdateCoinbaseKey", UPDATE_COINBASE_KEY),
+    ("SetCoinbaseBalanceSynced", SET_COINBASE_BALANCE_SYNCED),
+    ("SetCoinbaseSyncError", SET_COINBASE_SYNC_ERROR),
+    ("CoinbaseAccountID", COINBASE_ACCOUNT_ID),
+    ("DeleteCoinbaseConnection", DELETE_COINBASE_CONNECTION),
     ("ListConfigurationSections", LIST_CONFIGURATION_SECTIONS),
     ("UpsertConfigurationSection", UPSERT_CONFIGURATION_SECTION),
     ("Connections", CONNECTIONS),
@@ -18655,6 +19137,7 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("TagsByRuleIDs", TAGS_BY_RULE_IDS),
     ("AccountsByRuleIDs", ACCOUNTS_BY_RULE_IDS),
     ("RetroactiveRuleTransactionIDs", RETROACTIVE_RULE_TRANSACTION_IDS),
+    ("RuleMatchPreviewTransactions", RULE_MATCH_PREVIEW_TRANSACTIONS),
     ("DeleteRuleSplitLines", DELETE_RULE_SPLIT_LINES),
     ("InsertRuleSplitLine", INSERT_RULE_SPLIT_LINE),
     ("InsertRuleSplitLineTag", INSERT_RULE_SPLIT_LINE_TAG),
@@ -18761,6 +19244,7 @@ pub async fn prepare_dynfilter_variants(conn: &mut sqlx::SqliteConnection) -> Re
     self::prepare_delete_balance_reviews_by_account_id(conn).await?;
     self::prepare_balance_sync_schedule_due(conn).await?;
     self::prepare_budgets_in_range(conn).await?;
+    self::prepare_coinbase_key_secrets(conn).await?;
     self::prepare_owners(conn).await?;
     self::prepare_plaid_items_due(conn).await?;
     self::prepare_active_real_estate(conn).await?;
@@ -18769,4 +19253,4 @@ pub async fn prepare_dynfilter_variants(conn: &mut sqlx::SqliteConnection) -> Re
     self::prepare_list_tags(conn).await?;
     Ok(())
 }
-pub const DYNFILTER_VARIANT_COUNT: usize = 186;
+pub const DYNFILTER_VARIANT_COUNT: usize = 190;

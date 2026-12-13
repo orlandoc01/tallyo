@@ -21,6 +21,13 @@ function CategoryField() {
   )
 }
 
+describe('Modal size', () => {
+  it('caps the 2xl panel at 860px', () => {
+    render(<Modal label="Wide" onClose={vi.fn()} size="2xl">wide</Modal>)
+    expect(screen.getByRole('dialog', { name: 'Wide' })).toHaveClass('max-w-[860px]')
+  })
+})
+
 describe('Modal Escape', () => {
   it('closes only the topmost of two modals, also after the outer one re-renders with a new onClose', async () => {
     const user = userEvent.setup()

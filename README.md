@@ -262,7 +262,7 @@ The API is schema-first GraphQL served at `POST /query` (an authenticated playgr
 |------|--------|
 | `base.graphql` | Scalars (`Date`, `DateTime`), directives, shared primitives |
 | `transactions.graphql` | Transactions, categories, rules, spending, cash flow, recurring |
-| `accounts.graphql` | Accounts, connections (Plaid / SimpleFIN / EVM wallets), owners, link flow |
+| `accounts.graphql` | Accounts, connections (Plaid / SimpleFIN / EVM wallets / Coinbase), owners, link flow |
 | `wealth.graphql` | Assets, holdings, snapshots, net worth, manual holdings/liabilities, wealth-owned Account extensions |
 | `budgets.graphql` | Budgets and budget reports |
 | `credit_cards.graphql` | Per-owner credit card statistics (open cards per institution, limits, upcoming annual fees) |
@@ -275,7 +275,7 @@ Schema conventions worth knowing:
 - Every query/mutation takes at most one argument — a scalar or a single `{Op}Input` object.
 - List queries return envelope types (`{ items: [...] }`) rather than bare arrays.
 - `transactions` uses Relay-style cursor pagination.
-- Connections are polymorphic: `union ConnectionProvider = PlaidItem | EVMWallet | SimpleFinConnection`.
+- Connections are polymorphic: `union ConnectionProvider = PlaidItem | EVMWallet | SimpleFinConnection | CoinbaseConnection`.
 - Wealth-owned account extensions use explicit names, e.g. `accountWealthProperty`, even when attached to `Account`.
 - Every root field carries `@requiresScope(scope: "...")`.
 

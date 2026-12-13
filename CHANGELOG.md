@@ -4,11 +4,21 @@ All notable changes to Tallyo. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
-### Changed
-- **Replaced wallet holdings are flagged for review** (e871125d). A DeBank wallet snapshot that keeps less than 10% of the previous snapshot's value in the same assets is retried and then flagged. A real full swap or withdrawal flags too: choose "Use provider balance" in the review.
+## [0.6.0] - 2026-12-13
+
+### Added
+- **Desktop rule editor with match preview.** The desktop rule dialog is one two-column form: "When a transaction matches" on the left, "Then make these changes" on the right. A rule shows only the fields it uses; "+ Add condition" and "+ Add change" offer the rest. A Recurring row (No change / Yes / No) is available on new rules too. A matches line shows how many posted transactions from the last 90 days the conditions match, and the newest four with what each becomes. The footer says why Save is disabled. API: `Query.ruleMatchPreview` (`read:transactions`). Mobile is unchanged.
+- **Coinbase account linking (experimental, server side).** `linkCoinbase` takes a view-only Coinbase CDP API key (key name, either `organizations/{org}/apiKeys/{id}` or a bare key ID, plus the private key: ECDSA P-256 in PEM form, SEC1 or PKCS#8, or Ed25519 as the base64 value from the key file; Coinbase documents only ECDSA keys for this API and may refuse an Ed25519 one, in which case the rejection message says so and nothing is stored), checks it against Coinbase, and creates one `CRYPTO_WALLET` account. One connection is allowed per Coinbase organization, or per key when the key name is a bare ID and so carries no organization. A daily balance sync sums every `wallet`, `vault` and `fiat` balance per currency into one snapshot, priced from Coinbase's public USD exchange rates; no transactions are created. A currency Coinbase gives no rate for is valued at the matched asset's forced or last price, or at 0 when it has none, and a new asset worth under $0.05 is dropped. Each currency reuses the DeBank native coin for ETH, POL, BNB and AVAX, or the one crypto asset whose identifier matches the currency code or whose tracking ticker is `<CODE>-USD` at multiplier 1; an existing `CRYPTO/<CODE>` asset wins over other candidates, a security that merely shares the ticker is never reused, and a currency left with no match or several becomes a new crypto asset. `updateCoinbaseKey` replaces a rotated or expired key without losing snapshot history and syncs right away; a replacement naming a different organization than the linked key is refused, which cannot be checked when either key name is a bare ID, and `deleteConnection` unlinks. The private key is stored in the database like other provider credentials and is never returned; `CoinbaseConnection.syncError` carries a short message about the last failed sync. A key Coinbase rejects is retried once per schedule slot. Off by default behind the `coinbase` experimental switch, which hides the entry point only. Migration 0013 adds the `coinbase_connections` table and a `coinbase` balance sync schedule.
+- Experimental, behind the `coinbase` flag: the "Link connection" chooser offers Coinbase as a third option next to "Crypto wallet" and "Bank / brokerage" ("Link Coinbase" in the mobile "Add account" sheet), linked with a view-only API key from an uploaded key file or pasted values (ECDSA, the algorithm Coinbase documents for this API, or Ed25519, which Coinbase may refuse), and the Coinbase row on Accounts can replace the key or unlink.
+- **OpenAI-compatible LLM provider (experimental, server side).** LLM categorization can use any server that speaks the OpenAI chat-completions API (llama.cpp `llama-server`, vLLM, LM Studio, LiteLLM, hosted providers) in place of Ollama. `LlmCategorizationConfiguration.provider` selects `OLLAMA` or `OPENAI_COMPATIBLE`, and the new `openaiCompatible` block holds the base URL (including the version prefix, for example `http://llama:8080/v1`), model, optional API key, batch size, temperature, max output tokens and request timeout. The key is sent as a bearer token, stored like the SMTP password (returned as `********`; sending `********` back keeps it, null clears it), and kept out of logs and error messages. Requests ask for structured output with `response_format: json_schema` (`strict: true`) and `max_tokens`. `Query.llmModels(provider, url, apiKey)` lists the models of either provider; `Query.ollamaModels` is unchanged. `allowedProviders` lists `OPENAI_COMPATIBLE` only while the `openaiCompatible` experimental switch is on; the switch hides the choice only, and a saved provider keeps running when it is turned off. The saved key is only sent to the saved server: saving or testing a URL with a different scheme, host or port while keeping the saved key is refused, and the key must be entered again. No migration: existing LLM settings load unchanged. Two changes are visible with Ollama: enabling LLM categorization with an empty model is now rejected on save (`ollama model is required when the ollama provider is enabled`), where before the save failed later with a different message, and the connection-check schema sent to the model gains `additionalProperties: false`.
+- Experimental, behind the `openaiCompatible` flag: Settings › AI Integration gains a provider selector and per-provider fields (URL, model, API key for OpenAI-compatible, Thinking for Ollama), and Test connection works for either provider.
 
 ### Fixed
-- A DeBank wallet whose snapshot kept deviating was retried without end and stalled the wallets behind it (e871125d).
+- Linking a Plaid connection no longer fails silently when the window crosses the mobile/desktop width while Plaid Link is open (a tiling window manager does this when the bank's popup opens). Plaid's exit error is now shown, and a second attempt opens Plaid Link; before, a retry after an exit, or a second "Update login" on a page, opened nothing.
+- A DeBank wallet whose snapshot kept deviating was retried without end and stalled the wallets behind it.
+
+### Security
+- `serde_json` 1.0.157 and `lettre` 0.11.26 (RUSTSEC-2026-0649, -0650, -0659, -0665 to -0669).
 
 ## [0.5.1] - 2026-12-05
 
@@ -203,7 +213,10 @@ Parity with 0.2.x was verified against a copy of a production database, the full
 
 First public release.
 
-[Unreleased]: https://github.com/orlandoc01/tallyo/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/orlandoc01/tallyo/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/orlandoc01/tallyo/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/orlandoc01/tallyo/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/orlandoc01/tallyo/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/orlandoc01/tallyo/compare/v0.3.8...v0.4.0
 [0.3.8]: https://github.com/orlandoc01/tallyo/compare/v0.3.7...v0.3.8
 [0.3.7]: https://github.com/orlandoc01/tallyo/compare/v0.3.6...v0.3.7

@@ -226,8 +226,6 @@ textarea::placeholder {
   color: rgb(var(--text-faint));
 }
 
-.scroll-fade { background: linear-gradient(to top, rgb(var(--surface)), transparent); }
-
 .recharts-wrapper *:focus:not(:focus-visible) {
   outline: none;
 }

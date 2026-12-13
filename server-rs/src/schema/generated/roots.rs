@@ -63,6 +63,13 @@ pub trait QueryResolvers {
         ctx: &async_graphql::Context<'_>,
         url: String,
     ) -> impl std::future::Future<Output = async_graphql::Result<Vec<String>>> + Send;
+    fn llm_models(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        provider: LlmProvider,
+        url: String,
+        api_key: Option<String>,
+    ) -> impl std::future::Future<Output = async_graphql::Result<Vec<String>>> + Send;
     fn llm_categorization_status(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -156,6 +163,11 @@ pub trait QueryResolvers {
         ctx: &async_graphql::Context<'_>,
         input: Option<RulesInput>,
     ) -> impl std::future::Future<Output = async_graphql::Result<RuleList>> + Send;
+    fn rule_match_preview(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: RuleMatchInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<RuleMatchPreview>> + Send;
     fn spending_by_category(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -327,6 +339,21 @@ impl Query {
     ) -> async_graphql::Result<Vec<String>> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:settings"), ctx).await?;
         QueryResolvers::ollama_models(self, ctx, url).await
+    }
+
+    /// Model names reported by the backend at `url`: Ollama GET /api/tags, OpenAI-compatible GET {url}/models.
+    /// Send the obfuscated `apiKey` to use the stored key; it is sent only when `url` has the same origin (scheme, host
+    /// and port) as the stored OpenAI-compatible URL, and the query is refused otherwise. Admin only.
+    #[graphql(name = "llmModels")]
+    async fn llm_models(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "provider")] provider: LlmProvider,
+        #[graphql(name = "url")] url: String,
+        #[graphql(name = "apiKey")] api_key: Option<String>,
+    ) -> async_graphql::Result<Vec<String>> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:settings"), ctx).await?;
+        QueryResolvers::llm_models(self, ctx, provider, url, api_key).await
     }
 
     /// Background LLM categorization health. Admin only.
@@ -538,6 +565,17 @@ impl Query {
         QueryResolvers::rules(self, ctx, input).await
     }
 
+    /// Posted transactions from the last 90 days that a rule with these conditions would match. Does not save anything.
+    #[graphql(name = "ruleMatchPreview")]
+    async fn rule_match_preview(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: RuleMatchInput,
+    ) -> async_graphql::Result<RuleMatchPreview> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("read:transactions"), ctx).await?;
+        QueryResolvers::rule_match_preview(self, ctx, input).await
+    }
+
     /// Combined spending report grouped by category for a date range.
     #[graphql(name = "spendingByCategory")]
     async fn spending_by_category(
@@ -688,6 +726,16 @@ pub trait MutationResolvers {
         ctx: &async_graphql::Context<'_>,
         id: async_graphql::ID,
     ) -> impl std::future::Future<Output = async_graphql::Result<bool>> + Send;
+    fn link_coinbase(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: LinkCoinbaseInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<LinkCoinbasePayload>> + Send;
+    fn update_coinbase_key(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: UpdateCoinbaseKeyInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<UpdateCoinbaseKeyPayload>> + Send;
     fn create_link_token(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -1074,6 +1122,28 @@ impl Mutation {
     ) -> async_graphql::Result<bool> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:accounts"), ctx).await?;
         MutationResolvers::unlink_evm_wallet(self, ctx, id).await
+    }
+
+    /// Link a Coinbase account with a view-only CDP API key.
+    #[graphql(name = "linkCoinbase")]
+    async fn link_coinbase(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: LinkCoinbaseInput,
+    ) -> async_graphql::Result<LinkCoinbasePayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:accounts"), ctx).await?;
+        MutationResolvers::link_coinbase(self, ctx, input).await
+    }
+
+    /// Replace the API key of a linked Coinbase account, keeping the account and its snapshot history.
+    #[graphql(name = "updateCoinbaseKey")]
+    async fn update_coinbase_key(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: UpdateCoinbaseKeyInput,
+    ) -> async_graphql::Result<UpdateCoinbaseKeyPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:accounts"), ctx).await?;
+        MutationResolvers::update_coinbase_key(self, ctx, input).await
     }
 
     /// Step 1 of Plaid Link: create a link_token for the frontend to initialize the Plaid Link UI.

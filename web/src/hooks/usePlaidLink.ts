@@ -35,6 +35,11 @@ interface CreateUpdateLinkTokenResult {
   }
 }
 
+interface LinkTokenResult {
+  error?: { message: string }
+  linkToken?: string
+}
+
 interface ExchangePublicTokenResult {
   exchangePublicToken: ExchangePublicTokenPayload
 }
@@ -46,10 +51,10 @@ interface CompleteLinkUpdateResult {
 export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payload: ExchangePublicTokenPayload) => void; onUpdateSuccess?: (payload: CompleteLinkUpdatePayload) => void } = {}) {
   const [request, setRequest] = useState<PlaidLinkRequest | null>(null)
   const [linkToken, setLinkToken] = useState<string | null>(null)
-  const [openedToken, setOpenedToken] = useState<string | null>(null)
   const [isCreatingToken, setIsCreatingToken] = useState(false)
   const [isExchanging, setIsExchanging] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const attemptRef = useRef(0)
   const [, createLinkToken] = useMutation<CreateLinkTokenResult, { input: { credentialId: number; ownerId: string } }>(CREATE_LINK_TOKEN_MUTATION)
   const [, createUpdateLinkToken] = useMutation<CreateUpdateLinkTokenResult, { itemId: string }>(CREATE_UPDATE_LINK_TOKEN_MUTATION)
   const [, exchangePublicToken] = useMutation<
@@ -59,26 +64,33 @@ export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payl
   const [, completeLinkUpdate] = useMutation<CompleteLinkUpdateResult, { itemId: string }>(COMPLETE_LINK_UPDATE_MUTATION)
 
   const reset = useCallback(() => {
+    attemptRef.current += 1
     setRequest(null)
     setLinkToken(null)
-    setOpenedToken(null)
     setIsCreatingToken(false)
     setIsExchanging(false)
+    setError(null)
   }, [])
 
   const handleSuccess = useCallback<PlaidLinkOnSuccess>(
     async (publicToken, metadata) => {
       if (!request) return
 
+      const attempt = attemptRef.current
+      const isCurrentAttempt = () => attemptRef.current === attempt
+      const failExchange = (message: string) => {
+        if (!isCurrentAttempt()) return
+        setIsExchanging(false)
+        setError(message)
+      }
       setIsExchanging(true)
       setError(null)
 
       if (request.mode === 'update') {
         const result = await completeLinkUpdate({ itemId: request.itemId })
-        setIsExchanging(false)
 
         if (result.error) {
-          setError(result.error.message)
+          failExchange(result.error.message)
           return
         }
 
@@ -86,7 +98,7 @@ export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payl
           onUpdateSuccess?.(result.data.completeLinkUpdate)
         }
 
-        reset()
+        if (isCurrentAttempt()) reset()
         return
       }
 
@@ -101,10 +113,8 @@ export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payl
         },
       })
 
-      setIsExchanging(false)
-
       if (result.error) {
-        setError(result.error.message)
+        failExchange(result.error.message)
         return
       }
 
@@ -112,13 +122,14 @@ export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payl
         onSuccess?.(result.data.exchangePublicToken)
       }
 
-      reset()
+      if (isCurrentAttempt()) reset()
     },
     [completeLinkUpdate, exchangePublicToken, onSuccess, onUpdateSuccess, request, reset],
   )
 
-  const handleExit = useCallback<PlaidLinkOnExit>(() => {
+  const handleExit = useCallback<PlaidLinkOnExit>((exitError) => {
     reset()
+    if (exitError) setError(exitError.display_message || exitError.error_message || exitError.error_code)
   }, [reset])
 
   const { open, ready } = useReactPlaidLink({
@@ -126,29 +137,26 @@ export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payl
     onSuccess: handleSuccess,
     onExit: handleExit,
   })
-  const openRef = useRef(open)
+  // react-plaid-link keeps returning the previous, destroyed handler's open until the handler for a new token exists.
+  const lastOpenRef = useRef<typeof open | null>(null)
 
   useEffect(() => {
-    openRef.current = open
-  }, [open])
+    if (!linkToken || !ready || lastOpenRef.current === open) return
 
-  useEffect(() => {
-    if (!linkToken || !ready || openedToken === linkToken) return
+    lastOpenRef.current = open
+    open()
+  }, [linkToken, open, ready])
 
-    setOpenedToken(linkToken)
-    openRef.current()
-  }, [linkToken, openedToken, ready])
-
-  const startLink = useCallback(
-    async (credentialId: number, ownerId: string) => {
-      const nextRequest: LinkRequest = { mode: 'create', credentialId, ownerId }
+  const beginLink = useCallback(
+    async (nextRequest: PlaidLinkRequest, createToken: () => Promise<LinkTokenResult>) => {
+      reset()
+      const attempt = attemptRef.current
       setRequest(nextRequest)
-      setLinkToken(null)
-      setOpenedToken(null)
       setIsCreatingToken(true)
-      setError(null)
 
-      const result = await createLinkToken({ input: { credentialId, ownerId } })
+      const result = await createToken()
+      if (attemptRef.current !== attempt) return
+
       setIsCreatingToken(false)
 
       if (result.error) {
@@ -157,31 +165,25 @@ export function usePlaidLink({ onSuccess, onUpdateSuccess }: { onSuccess?: (payl
         return
       }
 
-      setLinkToken(result.data?.createLinkToken.linkToken ?? null)
+      setLinkToken(result.linkToken ?? null)
     },
-    [createLinkToken],
+    [reset],
+  )
+
+  const startLink = useCallback(
+    (credentialId: number, ownerId: string) => beginLink({ mode: 'create', credentialId, ownerId }, async () => {
+      const result = await createLinkToken({ input: { credentialId, ownerId } })
+      return { error: result.error, linkToken: result.data?.createLinkToken.linkToken }
+    }),
+    [beginLink, createLinkToken],
   )
 
   const startUpdateLink = useCallback(
-    async (itemId: string) => {
-      setRequest({ mode: 'update', itemId })
-      setLinkToken(null)
-      setOpenedToken(null)
-      setIsCreatingToken(true)
-      setError(null)
-
+    (itemId: string) => beginLink({ mode: 'update', itemId }, async () => {
       const result = await createUpdateLinkToken({ itemId })
-      setIsCreatingToken(false)
-
-      if (result.error) {
-        setError(result.error.message)
-        setRequest(null)
-        return
-      }
-
-      setLinkToken(result.data?.createUpdateLinkToken.linkToken ?? null)
-    },
-    [createUpdateLinkToken],
+      return { error: result.error, linkToken: result.data?.createUpdateLinkToken.linkToken }
+    }),
+    [beginLink, createUpdateLinkToken],
   )
 
   return {

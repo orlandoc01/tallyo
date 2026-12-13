@@ -10,7 +10,7 @@ use super::{
     },
 };
 use crate::{
-    clients::ollama::GenerationOptions,
+    clients::llm::GenerationOptions,
     database::{dbtest, queries},
     transactions::store::llm_store,
 };

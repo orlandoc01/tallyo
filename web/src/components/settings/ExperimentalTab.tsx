@@ -9,6 +9,8 @@ import { useConfigurationForm } from './useConfigFormState'
 const EXPERIMENTAL_FEATURES: { key: keyof ExperimentalFlags; label: string; explanation: string }[] = [
   { key: 'taxes', label: 'Tax projections', explanation: 'Estimated federal and state taxes per owner from manually entered income. Adds the Taxes page and the tax MCP tools. At the state level, only CA is supported for now.' },
   { key: 'creditCardsExtended', label: 'Credit card details', explanation: 'Credit limit, annual fee and business flag on credit card accounts, plus the card statistics MCP tool.' },
+  { key: 'coinbase', label: 'Coinbase linking', explanation: 'Link a Coinbase account with a view-only API key and sync its balances daily.' },
+  { key: 'openaiCompatible', label: 'OpenAI-compatible LLM', explanation: 'Use an OpenAI-compatible server (llama.cpp, vLLM, LM Studio, hosted providers) for LLM categorization.' },
 ]
 
 export function ExperimentalTab() {
@@ -50,5 +52,5 @@ export function ExperimentalTab() {
 
 function makeFormState(configuration: Configuration | null | undefined): ExperimentalFlags {
   if (!configuration) return EXPERIMENTAL_ALL_OFF
-  return { taxes: configuration.experimental.taxes, creditCardsExtended: configuration.experimental.creditCardsExtended }
+  return { taxes: configuration.experimental.taxes, creditCardsExtended: configuration.experimental.creditCardsExtended, coinbase: configuration.experimental.coinbase, openaiCompatible: configuration.experimental.openaiCompatible }
 }

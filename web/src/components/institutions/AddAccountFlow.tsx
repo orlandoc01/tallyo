@@ -1,8 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { usePlaidCredentials } from '../../hooks/useEntityQueries'
-import { usePlaidLink } from '../../hooks/usePlaidLink'
-import type { ExchangePublicTokenPayload, PlaidCredential } from '../../types/graphql'
 import { Button } from '../common/Button'
 import { ErrorState } from '../common/ErrorState'
 import { FormError } from '../common/FormControls'
@@ -12,46 +10,32 @@ import { OwnerSelectField } from './OwnerSelectField'
 import { useLinkOwners } from './useLinkOwners'
 
 export function PlaidConnectionForm({
+  isLinking,
+  linkError,
   onClose,
-  onLinked,
+  onStartLink,
 }: {
+  isLinking: boolean
+  linkError: string | null
   onClose: () => void
-  onLinked: (payload: ExchangePublicTokenPayload) => void
+  onStartLink: (credentialId: number, ownerId: string) => void
 }) {
   const { credentials, fetching: credentialsFetching, error: credentialsError } = usePlaidCredentials()
   const { owners, ownersFetching, ownersError, canCreateOwner, selectedOwner, setSelectedOwner, handleOwnerCreated } = useLinkOwners()
-  const [selectedCredential, setSelectedCredential] = useState<PlaidCredential | null>(null)
-  const { error: linkError, isLoading, reset, startLink } = usePlaidLink({
-    onSuccess(payload) {
-      onLinked(payload)
-      handleClose()
-    },
-  })
-
-  useEffect(() => {
-    setSelectedCredential((current) => {
-      if (credentials.length === 1) return current?.id === credentials[0].id ? current : credentials[0]
-      if (current && !credentials.some((credential) => credential.id === current.id)) return null
-      return current
-    })
-  }, [credentials])
+  const [selectedCredentialId, setSelectedCredentialId] = useState<number | null>(null)
+  const selectedCredential = credentials.length === 1
+    ? credentials[0]
+    : credentials.find((credential) => credential.id === selectedCredentialId) ?? null
 
   const isFetching = credentialsFetching || ownersFetching
   const error = credentialsError || ownersError
-  const canStart = selectedCredential && selectedOwner && !isLoading
+  const canStart = selectedCredential && selectedOwner && !isLinking
   const noPlaidCredentials = !credentialsFetching && !credentialsError && credentials.length === 0
   const noOwnersReadOnly = !isFetching && !error && owners.length === 0 && !canCreateOwner
 
-  function handleClose() {
-    reset()
-    setSelectedCredential(null)
-    setSelectedOwner('')
-    onClose()
-  }
-
   return (
     <>
-      {isLoading ? (
+      {isLinking ? (
         <CenteredSpinner />
       ) : noPlaidCredentials ? (
         <div className="mt-6 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm text-text-2">
@@ -68,7 +52,7 @@ export function PlaidConnectionForm({
           {noOwnersReadOnly ? <ErrorState message="No owners exist. An admin must create an owner before linking an account." /> : null}
 
           {!isFetching && !error && credentials.length > 1 ? (
-            <CredentialPicker credentials={credentials} onSelect={setSelectedCredential} selectedId={selectedCredential?.id} />
+            <CredentialPicker credentials={credentials} onSelect={(credential) => setSelectedCredentialId(credential.id)} selectedId={selectedCredential?.id} />
           ) : null}
 
           {!isFetching && !error && credentials.length === 1 ? (
@@ -89,15 +73,15 @@ export function PlaidConnectionForm({
             />
           ) : null}
 
-          {linkError ? <FormError>{linkError}</FormError> : null}
+          {linkError ? <FormError role="alert">{linkError}</FormError> : null}
         </div>
       )}
 
       <div className="mt-6 flex justify-end gap-3">
-        <Button onClick={handleClose} type="button" variant="secondary">Cancel</Button>
+        <Button onClick={onClose} type="button" variant="secondary">Cancel</Button>
         {noPlaidCredentials ? null : (
-          <Button disabled={!canStart || noOwnersReadOnly} onClick={() => selectedCredential && startLink(selectedCredential.id, selectedOwner)} type="button">
-            {isLoading ? 'Opening Plaid...' : 'Continue to Plaid'}
+          <Button disabled={!canStart || noOwnersReadOnly} onClick={() => selectedCredential && onStartLink(selectedCredential.id, selectedOwner)} type="button">
+            {isLinking ? 'Opening Plaid...' : 'Continue to Plaid'}
           </Button>
         )}
       </div>

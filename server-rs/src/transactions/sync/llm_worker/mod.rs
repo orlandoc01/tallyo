@@ -16,7 +16,7 @@ pub use health::{LlmHealth, LlmHealthSnapshot};
 use crate::{
     apierror::ApiError,
     transactions::{
-        llm::{Confidence, LlmTransaction, OllamaCategorizer},
+        llm::{Confidence, LlmCategorizer, LlmTransaction},
         store::llm_store,
     },
 };
@@ -25,7 +25,7 @@ const LLM_BATCH_LIMIT: i64 = 200;
 
 pub(super) struct LlmWorker {
     pool: SqlitePool,
-    categorizer: RwLock<Option<OllamaCategorizer>>,
+    categorizer: RwLock<Option<LlmCategorizer>>,
     state: StdMutex<HealthState>,
     trigger: mpsc::Sender<()>,
     receiver: Mutex<Option<mpsc::Receiver<()>>>,
@@ -43,7 +43,7 @@ impl LlmWorker {
         }
     }
 
-    pub(super) async fn set_categorizer(&self, categorizer: Option<OllamaCategorizer>) -> Result<()> {
+    pub(super) async fn set_categorizer(&self, categorizer: Option<LlmCategorizer>) -> Result<()> {
         match categorizer {
             Some(categorizer) => self.enable(categorizer).await,
             None => self.disable().await,
@@ -51,7 +51,7 @@ impl LlmWorker {
         Ok(())
     }
 
-    pub(super) async fn enable(&self, categorizer: OllamaCategorizer) {
+    pub(super) async fn enable(&self, categorizer: LlmCategorizer) {
         let mut current = self.categorizer.write().await;
         *current = Some(categorizer);
         drop(current);
@@ -88,7 +88,7 @@ impl LlmWorker {
         self.state.lock().expect("llm health lock poisoned")
     }
 
-    pub(super) async fn staging_guard(&self) -> RwLockReadGuard<'_, Option<OllamaCategorizer>> {
+    pub(super) async fn staging_guard(&self) -> RwLockReadGuard<'_, Option<LlmCategorizer>> {
         self.categorizer.read().await
     }
 

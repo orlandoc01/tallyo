@@ -15,7 +15,10 @@ mod snapshots;
 
 pub mod assets;
 
-pub use asset_adapter_sources::{asset_by_adapter_source, validate_asset_merge};
+pub use asset_adapter_sources::{
+    asset_by_adapter_source, asset_record_by_adapter_source, register_asset_adapter_source,
+    sole_crypto_asset_candidate, validate_asset_merge,
+};
 pub use asset_merge::merge_asset_by_source;
 pub use assets::{asset_adapter_sources_by_asset_ids, asset_by_id, asset_by_key, assets_by_ids, upsert_asset};
 pub use assets_list::all_assets;
@@ -28,10 +31,10 @@ pub use real_estate::{
     active_real_estate, create_real_estate, delete_real_estate, real_estate_by_connection_id, update_real_estate,
 };
 pub use reviews::{
-    approve_balance_review, approved_balance_review_by_account, get_balance_review_by_id, in_review_balance_reviews,
-    upsert_balance_review, use_provider_balance_review,
+    approve_balance_review, approved_balance_review_by_account, get_balance_review_by_id,
+    in_review_balance_review_exists, in_review_balance_reviews, upsert_balance_review, use_provider_balance_review,
 };
-pub use schedules::{balance_sync_schedule_cron, balance_sync_schedule_due, set_balance_sync_schedule_synced};
+pub use schedules::{balance_sync_schedule_due, required_balance_sync_schedule_cron, set_balance_sync_schedule_synced};
 #[cfg(test)]
 pub(super) use snapshot_editor::PENDING_REVIEW_MESSAGE;
 pub use snapshot_editor::{delete_account_snapshot, update_account_snapshots};

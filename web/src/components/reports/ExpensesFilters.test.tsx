@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { accounts, categories, categoryGroups, normalizeAccountForGraphql, owners } from '../../mocks/fixtures'
 import { captureMutation } from '../../test/msw'
 import { renderWithProviders } from '../../test/renderWithProviders'
+import { addRuleRow } from '../../test/ruleForm'
 import type { TransactionsFilter } from '../../types/graphql'
 import { localDateRangeToUtcDateTimeRange } from '../../utils/dates'
 import { ExpensesFilterPanel } from './ExpensesFilterPanel'
@@ -24,9 +25,11 @@ function createRuleResponse() {
 
 async function submitPrefilledRule(user: ReturnType<typeof userEvent.setup>) {
   const dialog = (await screen.findAllByRole('dialog')).at(-1)!
+  await user.click(within(dialog).getByRole('button', { name: 'Accounts' }))
   expect(within(dialog).getAllByRole('checkbox', { name: new RegExp(accounts[0].name) })[0]).toBeChecked()
-  await user.click(within(dialog).getByRole('button', { name: /category/i }))
+  await user.click(within(dialog).getByRole('button', { name: /^category/i }))
   await user.click(screen.getByRole('button', { name: `${categories[0].emoji} ${categories[0].name}` }))
+  await addRuleRow(user, dialog, 'Add condition', 'Merchant')
   await user.type(within(dialog).getByLabelText(/merchant pattern/i), 'Target')
   await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
 }

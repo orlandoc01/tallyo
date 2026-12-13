@@ -434,9 +434,7 @@ async fn account_update_params(pool: &SqlitePool, id: i64, update: &AccountUpdat
             );
         }
         if (next_type == AccountType::CryptoWallet || current.r#type == AccountType::CryptoWallet) && !current.manual {
-            return Err(
-                ApiError::bad_input("crypto wallet account type is managed by linkEVMWallet/unlinkEVMWallet").into(),
-            );
+            return Err(ApiError::bad_input("crypto wallet account type is managed by its linked connection").into());
         }
     }
     let subtype = update.subtype.as_deref().map(|subtype| {

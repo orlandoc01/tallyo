@@ -150,10 +150,12 @@ mod tests {
     use super::{list_sections, save_sections};
     use crate::{
         admin::{
-            AuthConfig, ExperimentalConfig, ExperimentalFeature, GeneralConfig, LlmConfig, LocaleConfig, Patch,
-            SectionPatch,
+            AuthConfig, ExperimentalConfig, ExperimentalFeature, GeneralConfig, LlmConfig, LocaleConfig, OllamaConfig,
+            OpenaiCompatibleConfig, Patch, Provider, SectionPatch,
         },
+        clients::llm::GenerationOptions,
         database::{dbtest, queries},
+        schema::LlmProvider,
     };
 
     #[tokio::test]
@@ -173,7 +175,7 @@ mod tests {
                     enabled: true,
                     fields: ExperimentalConfig {
                         taxes: true,
-                        credit_cards_extended: false,
+                        ..Default::default()
                     },
                 }),
                 general: Some(SectionPatch {
@@ -233,6 +235,67 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(saved.locale.fields.timezone, "Not/AZone");
+    }
+
+    #[tokio::test]
+    async fn loads_llm_rows_stored_before_the_openai_compatible_block_existed() {
+        let pool = dbtest::open().await.unwrap();
+        queries::upsert_configuration_section(
+            &pool,
+            queries::UpsertConfigurationSectionParams {
+                section: "LLM",
+                enabled: true,
+                fields: r#"{"provider":"ollama","ollama":{"url":"http://localhost:11434","model":"llama3","batch_size":50,"think":true,"temperature":0.5,"max_output_tokens":4096,"request_timeout_seconds":900}}"#,
+            },
+        )
+        .await
+        .unwrap();
+
+        let llm = list_sections(&pool).await.unwrap().llm;
+        assert!(llm.enabled);
+        assert_eq!(
+            llm.fields,
+            LlmConfig {
+                provider: Some(Provider::Known(LlmProvider::Ollama)),
+                ollama: OllamaConfig {
+                    url: Some("http://localhost:11434".to_owned()),
+                    model: "llama3".to_owned(),
+                    think: true,
+                    generation: GenerationOptions {
+                        batch_size: 50,
+                        temperature: 0.5,
+                        max_output_tokens: 4096,
+                        request_timeout_seconds: 900,
+                    },
+                },
+                openai_compatible: OpenaiCompatibleConfig::default(),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn loads_experimental_rows_stored_before_a_flag_existed() {
+        let pool = dbtest::open().await.unwrap();
+        queries::upsert_configuration_section(
+            &pool,
+            queries::UpsertConfigurationSectionParams {
+                section: "EXPERIMENTAL",
+                enabled: true,
+                fields: r#"{"taxes":true,"credit_cards_extended":true}"#,
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            list_sections(&pool).await.unwrap().experimental.fields,
+            ExperimentalConfig {
+                taxes: true,
+                credit_cards_extended: true,
+                coinbase: false,
+                openai_compatible: false,
+            }
+        );
     }
 
     #[tokio::test]

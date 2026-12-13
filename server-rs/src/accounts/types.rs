@@ -1,7 +1,11 @@
 use chrono::{DateTime, Utc};
 use strum_macros::{Display, EnumString};
 
-use crate::{clients::plaid::AccountBase, ids::Date, schema::CreditCardDetailsInput};
+use crate::{
+    clients::{coinbase::CoinbaseKey, plaid::AccountBase},
+    ids::Date,
+    schema::CreditCardDetailsInput,
+};
 
 pub use crate::database::queries::PlaidItemsDueRow as PlaidItemSecret;
 pub use crate::schema::{AccountType, PlaidItemHealthState};
@@ -22,6 +26,8 @@ pub enum SourceTable {
     EvmWallets,
     #[strum(serialize = "simplefin_connections")]
     SimpleFinConnections,
+    #[strum(serialize = "coinbase_connections")]
+    CoinbaseConnections,
     #[strum(serialize = "assets")]
     Assets,
 }
@@ -42,8 +48,9 @@ pub enum SimpleFinTokenSecretKind {
 }
 
 pub use crate::schema::{
-    Account, CompleteLinkUpdatePayload, Connection, CreateLinkTokenPayload, CreateSimpleFinAccessTokenPayload,
-    ExchangePublicTokenPayload, LinkEvmWalletPayload, Owner, PlaidItem, SimpleFinAccessToken, SimpleFinConnection,
+    Account, CoinbaseConnection, CompleteLinkUpdatePayload, Connection, CreateLinkTokenPayload,
+    CreateSimpleFinAccessTokenPayload, ExchangePublicTokenPayload, LinkCoinbasePayload, LinkEvmWalletPayload, Owner,
+    PlaidItem, SimpleFinAccessToken, SimpleFinConnection, UpdateCoinbaseKeyPayload,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +150,13 @@ pub struct EvmWallet {
     pub label: String,
     pub created_at: DateTime<Utc>,
     pub next_balance_sync_at: Option<DateTime<Utc>>,
+}
+
+/// `key` is an error when the stored key no longer parses, so one bad row cannot stop the other links syncing.
+#[derive(Debug)]
+pub struct CoinbaseLink {
+    pub id: i64,
+    pub key: anyhow::Result<CoinbaseKey>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

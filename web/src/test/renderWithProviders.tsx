@@ -35,7 +35,7 @@ const defaultAuthContext: AuthContextValue = {
   disableTransactionTracking: false,
   disableWealthTracking: false,
   hideOwners: false,
-  experimental: { taxes: true, creditCardsExtended: true },
+  experimental: { taxes: true, creditCardsExtended: true, coinbase: true, openaiCompatible: true },
   setupComplete: true,
   authConfigLoaded: true,
   login: () => {},

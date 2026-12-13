@@ -5,9 +5,8 @@ import { percentLabel, ruleSplitPreview, sampleAmountCents } from '../../utils/r
 import { fromCents } from '../../utils/splits'
 import type { FieldVariant } from '../common/FormControls'
 import { TextField } from '../common/FormControls'
+import { RULE_SPLIT_UNSPLIT_NOTE } from './ruleSplitCopy'
 import type { RuleFormFieldsState } from './useRuleFormFields'
-
-const UNSPLIT_NOTE = 'With this amount fewer than two parts are above zero, so the rule would leave the transaction unsplit and send it to Review.'
 
 export function RuleSplitPreview({ categories, fields, variant = 'default' }: {
   categories: Category[]
@@ -16,7 +15,7 @@ export function RuleSplitPreview({ categories, fields, variant = 'default' }: {
 }) {
   const sampleCents = sampleAmountCents(fields.sampleAmount)
   const preview = sampleCents === null ? null : ruleSplitPreview(fields, sampleCents)
-  const note = preview && !preview.wouldSplit ? UNSPLIT_NOTE : null
+  const note = preview && !preview.wouldSplit ? RULE_SPLIT_UNSPLIT_NOTE : null
   const rows = [
     ...fields.splitLines.map((line) => ({ key: line.key, categoryId: line.categoryId, how: line.allocation === 'PERCENT' ? percentLabel(line.value) : 'fixed' })),
     { key: 'rest', categoryId: fields.restLine.categoryId, how: 'rest' },

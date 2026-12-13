@@ -16,7 +16,7 @@ export function useConnectionActions(connections: Connection[], options?: {
   const [actionError, setActionError] = useState<string | null>(null)
   const [, updateConnection] = useMutation<{ updateConnection: UpdateConnectionPayload }, { input: UpdateConnectionInput }>(UPDATE_CONNECTION_MUTATION)
   const [, deleteConnection] = useMutation<{ deleteConnection: DeleteConnectionPayload }, { input: DeleteConnectionInput }>(DELETE_CONNECTION_MUTATION)
-  const { error: linkError, isLoading: isRepairing, startUpdateLink } = usePlaidLink({ onUpdateSuccess: handleLinkUpdateComplete })
+  const { error: linkError, isLoading: isRepairing, reset: resetLink, startUpdateLink } = usePlaidLink({ onUpdateSuccess: handleLinkUpdateComplete })
 
   function handleLinkUpdateComplete(payload: CompleteLinkUpdatePayload) {
     const name = connectionNameForPlaidItem(payload.item.id, connections)
@@ -30,6 +30,7 @@ export function useConnectionActions(connections: Connection[], options?: {
   }
 
   async function handleConnectionActiveChange(connection: Connection, isActive: boolean) {
+    if (linkError) resetLink()
     setActionError(null)
     setMessage(null)
     const result = await updateConnection({ input: { connectionId: connection.id, isActive } })
@@ -42,6 +43,7 @@ export function useConnectionActions(connections: Connection[], options?: {
   }
 
   async function handleDeleteConnection(connection: Connection) {
+    if (linkError) resetLink()
     setActionError(null)
     setMessage(null)
     const result = await deleteConnection({ input: { connectionId: connection.id } })
