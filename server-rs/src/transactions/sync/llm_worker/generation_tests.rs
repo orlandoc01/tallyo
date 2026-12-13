@@ -8,7 +8,7 @@ use super::{
     tests::{categorizer, classification, configured_worker, mount_generate, stage_transactions, transaction_state},
 };
 use crate::{
-    clients::ollama::GenerationOptions,
+    clients::llm::GenerationOptions,
     database::{dbtest, queries},
     testutil::wait_for,
     transactions::store::llm_store,

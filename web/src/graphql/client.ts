@@ -57,6 +57,7 @@ export function createGraphqlClient(): Client {
           BudgetSection: () => null,
           BudgetLine: () => null,
           RuleSplitLine: () => null,
+          RuleMatchPreview: () => null,
           Configuration: () => null,
           Locale: () => null,
           GeneralConfiguration: () => null,
@@ -64,6 +65,7 @@ export function createGraphqlClient(): Client {
           AuthorizationConfiguration: () => null,
           LlmCategorizationConfiguration: () => null,
           OllamaProviderConfiguration: () => null,
+          OpenaiCompatibleProviderConfiguration: () => null,
           GoogleAuthnConfiguration: () => null,
           PassKeyAuthnConfiguration: () => null,
           EmailCodeAuthnConfiguration: () => null,
@@ -118,6 +120,7 @@ export function createGraphqlClient(): Client {
           ResolveBalanceReviewPayload: () => null,
           // Union member types with no `id` — key EVMWallet by address, store Address as embedded
           EVMWallet: (data) => (data as { address?: string }).address ?? null,
+          CoinbaseConnection: () => null,
           CryptoAssetDetails: () => null,
           RealEstateAssetDetails: () => null,
           Address: () => null,

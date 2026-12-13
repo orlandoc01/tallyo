@@ -5,7 +5,10 @@ use chrono::{DateTime, Utc};
 
 use super::Resolver;
 use crate::{
-    accounts::{self, Account, AccountRecord, ConnectionRecord, EvmWallet, PlaidItemRecord, SimpleFinConnection},
+    accounts::{
+        self, Account, AccountRecord, CoinbaseConnection, ConnectionRecord, EvmWallet, PlaidItemRecord,
+        SimpleFinConnection,
+    },
     admin::{self, PlaidCredential},
     schema::{CreditCardDetails, RuleSplitLine},
     transactions::{self, Tag, Transaction},
@@ -69,6 +72,7 @@ loader!(CreditCardDetailsKey(i64) => CreditCardDetails, |resolver, ids| accounts
 loader!(ConnectionKey(i64) => ConnectionRecord, |resolver, ids| accounts::store::connections_by_ids(&resolver.pool, &ids));
 loader!(PlaidItemKey(i64) => PlaidItemRecord, |resolver, ids| accounts::store::plaid_items_by_ids(&resolver.pool, &ids));
 loader!(EvmWalletKey(i64) => EvmWallet, |resolver, ids| accounts::store::evm_wallets_by_connection_ids(&resolver.pool, &ids));
+loader!(CoinbaseConnectionKey(i64) => CoinbaseConnection, |resolver, ids| accounts::store::coinbase_connections_by_connection_ids(&resolver.pool, &ids));
 loader!(SimpleFinConnectionKey(i64) => SimpleFinConnection, |resolver, ids| async {
     accounts::store::simple_fin_connections_by_conn_ids(&resolver.pool, &ids)
         .await

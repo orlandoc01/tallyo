@@ -7,11 +7,9 @@ pub const HOLDING_PRICE_DEVIATION_RATIO: f64 = 100.0;
 pub fn holding_price_deviates(prior: &[AssetDailyHolding], next: &[AssetDailyHolding], ratio: f64) -> Option<String> {
     let prior_prices = prior_prices_by_match_key(prior);
     next.iter().find_map(|holding| {
-        let prior_price = prior_prices
-            .get(&holding_match_key(holding))
-            .or_else(|| prior_prices.get(&legacy_holding_match_key(holding)))?;
+        let prior_price = prior_match(&prior_prices, holding)?;
         let next_price = comparable_price(holding)?;
-        (price_deviation_ratio(*prior_price, next_price) >= ratio).then(|| {
+        (price_deviation_ratio(prior_price, next_price) >= ratio).then(|| {
             format!(
                 "price {} {:.2}→{:.2} exceeds {:.1}x deviation threshold",
                 holding_identifier(holding),
@@ -24,25 +22,29 @@ pub fn holding_price_deviates(prior: &[AssetDailyHolding], next: &[AssetDailyHol
 }
 
 fn prior_prices_by_match_key(prior: &[AssetDailyHolding]) -> HashMap<String, f64> {
-    prior.iter().fold(HashMap::new(), |mut prices, holding| {
-        let Some(price) = holding.price.filter(|price| finite_positive(*price)) else {
-            return prices;
-        };
-        let source_keys = adapter_source_match_keys(holding);
-        if source_keys.is_empty() {
-            [holding_match_key(holding), legacy_holding_match_key(holding)]
-                .into_iter()
-                .filter(|key| !key.is_empty())
-                .for_each(|key| {
-                    prices.insert(key, price);
-                });
-        } else {
-            source_keys.into_iter().for_each(|key| {
-                prices.insert(key, price);
-            });
-        }
-        prices
-    })
+    prior
+        .iter()
+        .filter_map(|holding| Some((holding, holding.price.filter(|price| finite_positive(*price))?)))
+        .flat_map(|(holding, price)| prior_match_keys(holding).into_iter().map(move |key| (key, price)))
+        .collect()
+}
+
+fn prior_match_keys(holding: &AssetDailyHolding) -> Vec<String> {
+    let source_keys = adapter_source_match_keys(holding);
+    if !source_keys.is_empty() {
+        return source_keys;
+    }
+    [holding_match_key(holding), legacy_holding_match_key(holding)]
+        .into_iter()
+        .filter(|key| !key.is_empty())
+        .collect()
+}
+
+fn prior_match(prior_prices: &HashMap<String, f64>, holding: &AssetDailyHolding) -> Option<f64> {
+    prior_prices
+        .get(&holding_match_key(holding))
+        .or_else(|| prior_prices.get(&legacy_holding_match_key(holding)))
+        .copied()
 }
 
 fn adapter_source_match_keys(holding: &AssetDailyHolding) -> Vec<String> {
@@ -141,6 +143,16 @@ mod tests {
         let mut next = holding("renamed", Some(1.0));
         next.adapter_source = prior.adapter_source.clone();
         next.provider_price = Some(100.0);
+        assert!(holding_price_deviates(&[prior], &[next], HOLDING_PRICE_DEVIATION_RATIO).is_some());
+
+        let source = |source_id: &str| AdapterSource {
+            adapter: SyncerId::Debank,
+            source_id: source_id.to_owned(),
+        };
+        let mut prior = holding("edited", Some(1.0));
+        prior.adapter_sources = vec![source("eth:usdc"), source("base:usdc")];
+        let mut next = holding("renamed", Some(100.0));
+        next.adapter_source = Some(source("base:usdc"));
         assert!(holding_price_deviates(&[prior], &[next], HOLDING_PRICE_DEVIATION_RATIO).is_some());
 
         let mut prior = holding("", Some(1.0));

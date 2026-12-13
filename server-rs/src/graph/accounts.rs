@@ -5,8 +5,8 @@ use chrono::{DateTime, Utc};
 use super::{
     Resolver, load,
     loaders::{
-        AccountKey, AccountLastSyncedAtKey, AccountLatestSnapshotKey, AssetKey, ConnectionKey, CreditCardDetailsKey,
-        EvmWalletKey, ItemAccountsKey, PlaidCredentialKey, PlaidItemKey, SimpleFinConnectionKey,
+        AccountKey, AccountLastSyncedAtKey, AccountLatestSnapshotKey, AssetKey, CoinbaseConnectionKey, ConnectionKey,
+        CreditCardDetailsKey, EvmWalletKey, ItemAccountsKey, PlaidCredentialKey, PlaidItemKey, SimpleFinConnectionKey,
         SimpleFinConnectionsByTokenKey,
     },
 };
@@ -132,6 +132,10 @@ impl ConnectionResolvers for Connection {
                 .await?
                 .map(ConnectionProvider::SimpleFinConnection)
                 .ok_or_else(|| Error::new(format!("simplefin connection {} not found", connection.source_id)))?,
+            SourceTable::CoinbaseConnections => load(ctx, CoinbaseConnectionKey(self.id))
+                .await?
+                .map(ConnectionProvider::CoinbaseConnection)
+                .ok_or_else(|| Error::new(format!("coinbase connection {} not found", self.id)))?,
             SourceTable::Assets => return Ok(None),
         };
         Ok(Some(provider))

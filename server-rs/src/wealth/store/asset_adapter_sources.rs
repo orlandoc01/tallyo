@@ -3,25 +3,67 @@ use sqlx::{Executor, Sqlite, SqlitePool};
 
 use crate::{
     database::queries,
-    wealth::{AdapterSource, Asset},
+    wealth::{AdapterSource, Asset, AssetRecord},
 };
 
-use super::assets::asset_by_id;
+use super::assets::assets_by_ids;
 
 pub async fn asset_by_adapter_source(pool: &SqlitePool, source: &AdapterSource) -> Result<Option<Asset>> {
+    asset_record_by_adapter_source(pool, source)
+        .await
+        .map(|maybe_record| maybe_record.map(|record| record.asset))
+}
+
+pub async fn register_asset_adapter_source(pool: &SqlitePool, asset_id: i64, source: &AdapterSource) -> Result<()> {
     let adapter = source.adapter.to_string();
-    let Some(row) = queries::asset_adapter_source_asset_id_opt(
+    queries::insert_asset_adapter_source(
+        pool,
+        queries::InsertAssetAdapterSourceParams {
+            asset_id,
+            source_adapter: &adapter,
+            source_id: &source.source_id,
+        },
+    )
+    .await
+    .map_err(Into::into)
+}
+
+pub async fn asset_record_by_adapter_source(pool: &SqlitePool, source: &AdapterSource) -> Result<Option<AssetRecord>> {
+    let adapter = source.adapter.to_string();
+    let maybe_row = queries::asset_adapter_source_asset_id_opt(
         pool,
         queries::AssetAdapterSourceAssetIdParams {
             source_adapter: &adapter,
             source_id: &source.source_id,
         },
     )
-    .await?
-    else {
-        return Ok(None);
-    };
-    asset_by_id(pool, row.asset_id).await
+    .await?;
+    match maybe_row {
+        Some(row) => asset_record(pool, row.asset_id).await,
+        None => Ok(None),
+    }
+}
+
+/// The one crypto asset standing for the Coinbase currency `code`; none when no asset or several qualify.
+pub async fn sole_crypto_asset_candidate(pool: &SqlitePool, code: &str) -> Result<Option<AssetRecord>> {
+    let code = code.to_lowercase();
+    let code_usd = format!("{code}-usd");
+    let rows = queries::crypto_asset_candidates(
+        pool,
+        queries::CryptoAssetCandidatesParams {
+            code: &code,
+            code_usd: Some(&code_usd),
+        },
+    )
+    .await?;
+    match rows.as_slice() {
+        [row] => asset_record(pool, row.id).await,
+        _ => Ok(None),
+    }
+}
+
+async fn asset_record(pool: &SqlitePool, id: i64) -> Result<Option<AssetRecord>> {
+    assets_by_ids(pool, &[id]).await.map(|mut records| records.remove(&id))
 }
 
 pub async fn validate_asset_merge(

@@ -1,5 +1,5 @@
 import { AlertCircle } from 'lucide-react'
-import { useId, type FormEvent, type ReactNode } from 'react'
+import { useId, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 
 import { Button } from '../common/Button'
 import { ErrorState } from '../common/ErrorState'
@@ -37,43 +37,23 @@ export function ToggleInput({ label, checked, dirty, disabled, warning, descript
   )
 }
 
-export function TextInput({ label, value, dirty, disabled, placeholder, onChange }: { label: string; value: string; dirty: boolean; disabled?: boolean; placeholder?: string; onChange: (value: string) => void }) {
-  return (
-    <TextField
-      disabled={disabled}
-      label={label}
-      labelSuffix={dirty ? <span aria-hidden="true">*</span> : null}
-      mono
-      onChange={onChange}
-      placeholder={placeholder}
-      value={value}
-    />
-  )
-}
-
-export function NumberInput({ label, value, dirty, disabled, min, max, step = 1, hint, error, onChange }: { label: string; value: string; dirty: boolean; disabled?: boolean; min: number; max: number; step?: number; hint?: string; error?: string; onChange: (value: string) => void }) {
-  const message = numberInRange(value, min, max) ? error : `Enter a number between ${min} and ${max}.`
+function MessageTextField({ dirty, error, hint, ...props }: ComponentProps<typeof TextField> & { dirty: boolean; error?: string; hint?: string }) {
   const messageId = useId()
   return (
     <div>
-      <TextField
-        aria-describedby={message || hint ? messageId : undefined}
-        aria-invalid={message !== undefined}
-        disabled={disabled}
-        inputMode={Number.isInteger(step) ? 'numeric' : 'decimal'}
-        label={label}
-        labelSuffix={dirty ? <span aria-hidden="true">*</span> : null}
-        max={max}
-        min={min}
-        mono
-        onChange={onChange}
-        step={step}
-        type="number"
-        value={value}
-      />
-      {message ? <p className="mt-1 text-xs text-negative" id={messageId}>{message}</p> : hint ? <p className="mt-1 text-xs text-text-faint" id={messageId}>{hint}</p> : null}
+      <TextField aria-describedby={error || hint ? messageId : undefined} labelSuffix={dirty ? <span aria-hidden="true">*</span> : null} mono {...props} />
+      {error ? <p className="mt-1 text-xs text-negative" id={messageId}>{error}</p> : hint ? <p className="mt-1 text-xs text-text-faint" id={messageId}>{hint}</p> : null}
     </div>
   )
+}
+
+export function TextInput(props: { label: string; value: string; dirty: boolean; disabled?: boolean; placeholder?: string; hint?: string; onChange: (value: string) => void }) {
+  return <MessageTextField {...props} />
+}
+
+export function NumberInput({ min, max, step = 1, error, ...props }: { label: string; value: string; dirty: boolean; disabled?: boolean; min: number; max: number; step?: number; hint?: string; error?: string; onChange: (value: string) => void }) {
+  const message = numberInRange(props.value, { min, max, step }) ? error : `Enter a ${Number.isInteger(step) ? 'whole number' : 'number'} between ${min} and ${max}.`
+  return <MessageTextField {...props} aria-invalid={message !== undefined} error={message} inputMode={Number.isInteger(step) ? 'numeric' : 'decimal'} max={max} min={min} step={step} type="number" />
 }
 
 export function ConfigStatus({

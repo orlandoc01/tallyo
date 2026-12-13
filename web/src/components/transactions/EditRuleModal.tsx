@@ -8,13 +8,12 @@ import { amountToInputValue } from '../../utils/amount'
 import { Button } from '../common/Button'
 import { FormError } from '../common/FormControls'
 import { Modal, ModalActions } from '../common/Modal'
-import { ModalHeader } from '../common/ModalHeader'
+import { ModalTitleRow } from '../common/ModalHeader'
 import { useSaveAction } from '../../hooks/useSaveAction'
 import { SheetDangerAction } from '../common/SheetDangerAction'
-import { RuleFormFields, RuleRetroactiveRow, RuleTemplateStatus } from './RuleFormFields'
+import { RuleFormFields, RuleFormFooter } from './RuleFormFields'
 import { RuleSheet } from './RuleSheet'
-import { RULE_SPLIT_SUBTITLE } from './ruleSplitCopy'
-import { canSubmitRule, ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
+import { canSubmitRule, ruleFormIssue, ruleInputFromFields, useRuleFormFields } from './useRuleFormFields'
 
 export function EditRuleModal({
   rule,
@@ -43,6 +42,7 @@ export function EditRuleModal({
     merchantName: rule.merchantName ?? '',
     tagIds: rule.tags?.map((tag) => tag.id) ?? [],
     shouldHide: rule.shouldHide ?? false,
+    shouldBeRecurring: rule.shouldBeRecurring,
     priority: String(rule.priority),
     split: rule.split,
   })
@@ -57,27 +57,20 @@ export function EditRuleModal({
 
   const [{ fetching: deleting }, deleteRule] = useMutation(DELETE_RULE_MUTATION)
 
-  const hasRecurringAction = rule.shouldBeRecurring !== null && rule.shouldBeRecurring !== undefined
   const split = fields.mode === 'split'
-  const canSubmit = canSubmitRule(fields, hasRecurringAction)
+  const issue = ruleFormIssue(fields)
+  const canSubmit = canSubmitRule(fields)
 
   async function handleSubmit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault()
     setError(null)
-    if (fields.templateIssue) return
-
-    if (!canSubmit) {
-      setError('Choose a merchant name, category, tag, or hide matching transactions before saving.')
-      return
-    }
+    if (!canSubmit) return
 
     const input: UpdateRuleInput = {
       id: rule.id,
       ...(split ? {} : { applyRetroactively }),
       ...ruleInputFromFields(fields),
     }
-    if (fields.shouldHide) input.changes.isHidden = true
-    if (hasRecurringAction) input.changes.isRecurring = rule.shouldBeRecurring === true
     const parsedPriority = Number(fields.priority)
     if (Number.isFinite(parsedPriority)) input.priority = parsedPriority
 
@@ -129,28 +122,28 @@ export function EditRuleModal({
   }
 
   return (
-    <Modal onClose={onClose} scrollable size="xl">
-      <ModalHeader onClose={onClose} subtitle={split ? RULE_SPLIT_SUBTITLE : 'Update the rule fields. Optionally apply the new settings retroactively.'} title="Edit rule" />
+    <Modal onClose={onClose} scrollable size="2xl">
+      <ModalTitleRow onClose={onClose} title="Edit rule" />
 
-      <form aria-describedby={formErrorId} className="mt-6 space-y-4" onSubmit={handleSubmit}>
+      <form aria-describedby={formErrorId} className="mt-5 space-y-4" onSubmit={handleSubmit}>
         {error ? <FormError id={formErrorId}>{error}</FormError> : null}
 
-        <RuleFormFields accounts={accounts} categories={categories} fields={fields} includePriority tags={tags} />
+        <RuleFormFields accounts={accounts} applyRetroactively={applyRetroactively} categories={categories} fields={fields} includePriority onApplyRetroactivelyChange={setApplyRetroactively} tags={tags} />
 
-        <RuleRetroactiveRow applyRetroactively={applyRetroactively} fields={fields} onChange={setApplyRetroactively} />
-
-        <RuleTemplateStatus fields={fields} />
-
-        <div className="flex items-center justify-between gap-3 pt-2">
-          <Button disabled={fetching} onClick={handleDelete} type="button" variant={confirmDelete ? 'danger-solid' : 'danger'}>
-            {confirmDelete ? 'Confirm delete' : 'Delete rule'}
-          </Button>
+        <RuleFormFooter
+          danger={(
+            <Button disabled={fetching} onClick={handleDelete} type="button" variant={confirmDelete ? 'danger-solid' : 'danger'}>
+              {confirmDelete ? 'Confirm delete' : 'Delete rule'}
+            </Button>
+          )}
+          issue={issue}
+        >
           {confirmDelete ? (
             <Button onClick={() => setConfirmDelete(false)} type="button" variant="secondary">Cancel</Button>
           ) : (
             <ModalActions busy={updating} disabled={fetching || !canSubmit} onCancel={onClose} submitLabel="Save changes" />
           )}
-        </div>
+        </RuleFormFooter>
       </form>
     </Modal>
   )

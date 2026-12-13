@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { useId, useState } from 'react'
 import type { CreateSimpleFinAccessTokenPayload, ExchangePublicTokenPayload } from '../../types/graphql'
 import { useIsMobile } from '../../hooks/useIsMobile'
+import { usePlaidLink } from '../../hooks/usePlaidLink'
 import { MobileSheet } from '../common/MobileFilterDropdown'
 import { Modal } from '../common/Modal'
 import { SheetTabButtons, SheetTabPanel } from '../common/SheetTabs'
@@ -29,15 +30,28 @@ export function ConnectionModal({
   const isMobile = useIsMobile()
   const tabsId = useId()
   const [activeTab, setActiveTab] = useState<ConnectionTab>(initialTab)
+  // Owned here, above the layout branch: remounting the hook destroys an open Plaid Link session.
+  const { error: linkError, isLoading: isLinking, reset: resetLink, startLink } = usePlaidLink({
+    onSuccess(payload) {
+      onPlaidLinked(payload)
+      onClose()
+    },
+  })
+
+  function selectTab(tab: ConnectionTab) {
+    if (tab !== activeTab) resetLink()
+    setActiveTab(tab)
+  }
+
   const forms = {
-    plaid: <PlaidConnectionForm onClose={onClose} onLinked={onPlaidLinked} />,
+    plaid: <PlaidConnectionForm isLinking={isLinking} linkError={linkError} onClose={onClose} onStartLink={startLink} />,
     simplefin: <SimpleFinConnectionForm onClose={onClose} onLinked={onSimpleFinLinked} />,
   }
 
   if (isMobile) {
     return (
       <MobileSheet bodyClassName="pb-2" dismissible={false} hideClose labelledBy="connection-sheet-title" maxHeight="84%" onClose={onClose} title="Link connection">
-        <SheetTabButtons ariaLabel="Bank data providers" idPrefix={tabsId} items={TABS.map((tab) => ({ id: tab.value, children: tab.label }))} onChange={setActiveTab} value={activeTab} />
+        <SheetTabButtons ariaLabel="Bank data providers" idPrefix={tabsId} items={TABS.map((tab) => ({ id: tab.value, children: tab.label }))} onChange={selectTab} value={activeTab} />
         <SheetTabPanel idPrefix={tabsId} tabId={activeTab}>
           <p className="py-2 text-[13px] text-text-3">{TABS.find((tab) => tab.value === activeTab)?.description}</p>
           {forms[activeTab]}
@@ -62,7 +76,7 @@ export function ConnectionModal({
               activeTab === tab.value ? 'border-brand-500 bg-brand-50 text-text-1' : 'border-border text-text-3 hover:border-brand-300 hover:text-text-1',
             )}
             key={tab.value}
-            onClick={() => setActiveTab(tab.value)}
+            onClick={() => selectTab(tab.value)}
             role="tab"
             type="button"
           >

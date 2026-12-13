@@ -1,94 +1,75 @@
+import type { ReactNode } from 'react'
 import type { Account, Category, Tag } from '../../types/graphql'
-import { SectionLabel, TextField } from '../common/FormControls'
-import { ScrollFadeBox } from '../common/ScrollFadeBox'
-import { ToggleSettingRow } from '../common/ToggleSwitch'
-import { AccountCheckboxList } from './AccountCheckboxList'
-import { CategorySelect } from './CategorySelect'
-import { RuleModeControl } from './RuleSplitControls'
-import { RULE_SPLIT_AMOUNT_RANGE_HINT, RULE_SPLIT_NOT_RETROACTIVE, RULE_SPLIT_RULE_LEVEL_HINT } from './ruleSplitCopy'
-import { RuleSplitTemplate } from './RuleSplitTemplate'
-import { TagCheckboxList } from './TagCheckboxList'
+import { TextField } from '../common/FormControls'
+import { ToggleSwitch } from '../common/ToggleSwitch'
+import { RuleChangeFields } from './RuleChangeFields'
+import { RuleConditionFields } from './RuleConditionFields'
+import { ruleHintClass } from './RuleFieldRow'
+import { RuleMatchesLine } from './RuleMatchesLine'
+import { RULE_SPLIT_NOT_RETROACTIVE } from './ruleSplitCopy'
 import type { RuleFormFieldsState } from './useRuleFormFields'
 
-const sectionClass = 'rounded-md border border-border p-4'
-const groupLabelClass = 'text-xs text-text-muted'
-const hintClass = 'text-xs text-text-3'
-
-export function RuleRetroactiveRow({ applyRetroactively, fields, onChange }: { applyRetroactively: boolean; fields: Pick<RuleFormFieldsState, 'mode'>; onChange: (value: boolean) => void }) {
-  if (fields.mode === 'split') return <p className={hintClass}>{RULE_SPLIT_NOT_RETROACTIVE}</p>
-  return <ToggleSettingRow checked={applyRetroactively} onChange={onChange} title="Apply retroactively" />
-}
-
-export function RuleTemplateStatus({ fields }: { fields: Pick<RuleFormFieldsState, 'mode' | 'templateIssue'> }) {
-  return <p className={fields.mode === 'split' ? 'min-h-4 text-right text-xs text-text-3' : 'sr-only'} role="status">{fields.templateIssue}</p>
+function RuleOptionsRow({ applyRetroactively, fields, includePriority, onApplyRetroactivelyChange }: {
+  applyRetroactively: boolean
+  fields: RuleFormFieldsState
+  includePriority: boolean
+  onApplyRetroactivelyChange: (value: boolean) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 border-t border-border pt-3">
+      {fields.mode === 'split' ? <p className={`min-w-0 flex-1 basis-80 ${ruleHintClass}`}>{RULE_SPLIT_NOT_RETROACTIVE}</p> : (
+        <div className="flex items-center gap-2.5 text-[13px] text-text-1">
+          <ToggleSwitch checked={applyRetroactively} label="Apply retroactively" onChange={onApplyRetroactivelyChange} />
+          <span aria-hidden>Apply retroactively</span>
+        </div>
+      )}
+      {includePriority ? (
+        <div className="ml-auto flex items-center gap-2 text-[13px] text-text-2">
+          <span aria-hidden>Priority</span>
+          <TextField className="w-14" controlClassName="text-right" hideLabel label="Priority" min="0" onChange={fields.setPriority} type="number" value={fields.priority} />
+        </div>
+      ) : null}
+    </div>
+  )
 }
 
 export function RuleFormFields({
   fields,
   accounts,
+  applyRetroactively,
   categories,
   tags,
-  includePriority,
+  includePriority = false,
+  onApplyRetroactivelyChange,
 }: {
   fields: RuleFormFieldsState
   accounts: Account[]
+  applyRetroactively: boolean
   categories: Category[]
   tags: Tag[]
   includePriority?: boolean
+  onApplyRetroactivelyChange: (value: boolean) => void
 }) {
-  const split = fields.mode === 'split'
-
   return (
     <>
-      <section className={sectionClass}>
-        <SectionLabel as="h3">Filters</SectionLabel>
-        <div className="mt-3 space-y-3">
-          <TextField label="Merchant pattern" onChange={fields.setMerchantPattern} placeholder="Merchant name pattern" value={fields.merchantPattern} />
-          <TextField label="Original name pattern" onChange={fields.setOriginalPattern} placeholder="Original transaction name pattern" value={fields.originalPattern} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TextField label="Amount min" onChange={fields.setAmountMin} step="0.01" type="number" value={fields.amountMin} />
-            <TextField label="Amount max" onChange={fields.setAmountMax} step="0.01" type="number" value={fields.amountMax} />
-          </div>
-          {split ? <p className={hintClass}>{RULE_SPLIT_AMOUNT_RANGE_HINT}</p> : null}
-          {includePriority ? (
-            <TextField label="Priority" min="0" onChange={fields.setPriority} type="number" value={fields.priority} />
-          ) : null}
-          <div>
-            <div className={groupLabelClass}>Accounts</div>
-            <ScrollFadeBox className="mt-1 max-h-56 rounded-md border border-border p-2">
-              <AccountCheckboxList accounts={accounts} onChange={(ids) => fields.setAccountIds(ids ?? [])} selectedAccountIds={fields.accountIds} showCount />
-            </ScrollFadeBox>
-          </div>
-        </div>
-      </section>
-
-      <section className={sectionClass}>
-        <SectionLabel as="h3">Changes</SectionLabel>
-        <div className="mt-3 space-y-3">
-          <TextField label="Merchant name" onChange={fields.setMerchantName} placeholder="Replace merchant name" value={fields.merchantName} />
-
-          <div>
-            <div className={groupLabelClass}>Category</div>
-            <div className="mt-1"><RuleModeControl fields={fields} /></div>
-          </div>
-          {split
-            ? <RuleSplitTemplate categories={categories} fields={fields} tags={tags} />
-            : <CategorySelect categories={categories} hideLabel label="Category" onChange={fields.setCategoryId} placeholder="Choose category" value={fields.categoryId} />}
-
-          <div>
-            <div className={groupLabelClass}>Tags</div>
-            <TagCheckboxList onChange={fields.setTagIds} selectedIds={fields.tagIds} tags={tags} />
-            {split ? <p className={`mt-2 ${hintClass}`}>{RULE_SPLIT_RULE_LEVEL_HINT}</p> : null}
-          </div>
-
-          <ToggleSettingRow
-            checked={fields.shouldHide}
-            description="Matching transactions will be hidden from reports and transaction lists."
-            onChange={fields.setShouldHide}
-            title="Hide matching transactions"
-          />
-        </div>
-      </section>
+      <div className="grid grid-cols-2 gap-x-6">
+        <RuleConditionFields accounts={accounts} fields={fields} />
+        <RuleChangeFields categories={categories} fields={fields} tags={tags} />
+      </div>
+      <RuleOptionsRow applyRetroactively={applyRetroactively} fields={fields} includePriority={includePriority} onApplyRetroactivelyChange={onApplyRetroactivelyChange} />
+      <RuleMatchesLine categories={categories} fields={fields} tags={tags} />
     </>
+  )
+}
+
+export function RuleFormFooter({ children, danger, issue }: { children: ReactNode; danger?: ReactNode; issue: string | null }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+      {danger}
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+        <p className={ruleHintClass} role="status">{issue}</p>
+        {children}
+      </div>
+    </div>
   )
 }

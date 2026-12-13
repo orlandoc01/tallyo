@@ -11,7 +11,7 @@ This repository contains two independently documented subsystems:
 
 - base.graphql — scalars, directives, `Node` interface, shared primitives
 - transactions.graphql — transactions, categories, rules, tags, spending, cash flow, recurring
-- accounts.graphql — accounts, connections (Plaid / SimpleFIN / EVM wallets), owners, link flow
+- accounts.graphql — accounts, connections (Plaid / SimpleFIN / EVM wallets / Coinbase), owners, link flow
 - wealth.graphql — assets, holdings, snapshots, net worth, manual holdings/liabilities, wealth-owned Account extensions
 - budgets.graphql — budgets and budget reports
 - credit_cards.graphql — per-owner credit card statistics (open cards per institution, limits, upcoming annual fees)
@@ -23,7 +23,7 @@ This repository contains two independently documented subsystems:
 
 Runtime general settings for disabling transaction or wealth tracking affect both subsystems: the web app hides matching routes, and the server skips the matching background pollers.
 
-The runtime `experimental` settings (`taxes`, `creditCardsExtended`; instance-wide, off by default) also affect both subsystems: the web app hides the feature's UI, and the MCP server withholds its tools and the `creditCard` account fields. They are visibility switches, not access control: GraphQL resolvers, scopes, and stored data stay live when a flag is off.
+The runtime `experimental` settings (`taxes`, `creditCardsExtended`, `coinbase`, `openaiCompatible`; instance-wide, off by default) also affect both subsystems: the web app hides the feature's UI, and the MCP server withholds its tools and the `creditCard` account fields. They are visibility switches, not access control: GraphQL resolvers, scopes, and stored data stay live when a flag is off.
 
 ## Code Comments
 

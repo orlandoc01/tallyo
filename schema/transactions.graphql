@@ -262,6 +262,13 @@ type RuleSplitLine {
 
 type RuleList { items: [Rule!]! }
 
+type RuleMatchPreview {
+  """Matching transactions in the window, not only the ones returned."""
+  totalCount: Int!
+  """Newest first, at most 4."""
+  transactions: [Transaction!]!
+}
+
 # -----------------------------------------------------------------------------
 # Query Inputs
 # -----------------------------------------------------------------------------
@@ -310,6 +317,15 @@ input RulesInput {
   amountMax: Money
   "Full-text query matched against merchant name, merchant pattern, and original pattern."
   search: String
+}
+
+"""Conditions of a rule, as the rule form holds them. Nothing is saved."""
+input RuleMatchInput {
+  merchantPattern: String
+  originalPattern: String
+  accountIds: [ID!]
+  amountMin: Money
+  amountMax: Money
 }
 
 input SpendingFilter {
@@ -367,6 +383,10 @@ extend type Query {
   """All rules, ordered by priority desc."""
   rules(input: RulesInput): RuleList!
     @requiresScope(scope: "read:rules")
+
+  """Posted transactions from the last 90 days that a rule with these conditions would match. Does not save anything."""
+  ruleMatchPreview(input: RuleMatchInput!): RuleMatchPreview!
+    @requiresScope(scope: "read:transactions")
 
   """Combined spending report grouped by category for a date range."""
   spendingByCategory(filter: SpendingFilter!): SpendingByCategoryReport!

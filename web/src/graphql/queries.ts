@@ -549,6 +549,8 @@ export const CONFIGURATION_FIELDS = gql`
     experimental {
       taxes
       creditCardsExtended
+      coinbase
+      openaiCompatible
     }
     authorization {
       masterPassword
@@ -561,11 +563,22 @@ export const CONFIGURATION_FIELDS = gql`
     }
     llmCategorization {
       enabled
+      provider
+      allowedProviders
       ollama {
         url
         model
         batchSize
         think
+        temperature
+        maxOutputTokens
+        requestTimeoutSeconds
+      }
+      openaiCompatible {
+        url
+        model
+        apiKey
+        batchSize
         temperature
         maxOutputTokens
         requestTimeoutSeconds
@@ -619,6 +632,8 @@ export const GENERAL_CONFIGURATION_QUERY = gql`
     experimentalConfiguration {
       taxes
       creditCardsExtended
+      coinbase
+      openaiCompatible
     }
   }
 `
@@ -629,9 +644,9 @@ export const INSTANCE_TIMEZONE_QUERY = gql`
   }
 `
 
-export const OLLAMA_MODELS_QUERY = gql`
-  query OllamaModels($url: String!) {
-    ollamaModels(url: $url)
+export const LLM_MODELS_QUERY = gql`
+  query LlmModels($provider: LlmProvider!, $url: String!, $apiKey: String) {
+    llmModels(provider: $provider, url: $url, apiKey: $apiKey)
   }
 `
 
@@ -670,6 +685,11 @@ export const CONNECTION_PROVIDER_FIELDS = gql`
     }
     ... on SimpleFinConnection {
       ...SimpleFinConnectionFields
+    }
+    ... on CoinbaseConnection {
+      keyName
+      lastSyncedAt
+      syncError
     }
   }
 `
@@ -976,6 +996,16 @@ export const RULE_FIELDS = gql`
       tags {
         ...TagFields
       }
+    }
+  }
+`
+
+export const RULE_MATCH_PREVIEW_QUERY = gql`
+  ${CATEGORY_FIELDS}
+  query RuleMatchPreview($input: RuleMatchInput!) {
+    ruleMatchPreview(input: $input) {
+      totalCount
+      transactions { id datetime merchantName originalName amount category { ...CategoryFields } }
     }
   }
 `

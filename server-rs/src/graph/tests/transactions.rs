@@ -1,11 +1,12 @@
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 
 use super::{all_scopes, code, global_id, seed};
 use crate::{
-    auth::Identity,
-    clients::ollama::GenerationOptions,
+    auth::{Identity, Scope},
+    clients::llm::GenerationOptions,
     graph::Resolver,
     ids::GlobalIdType,
     money::Cents,
@@ -14,7 +15,7 @@ use crate::{
         NetWorthRange, SpendingFilter, TransactionsFilter, TransactionsInput, UpdateTransactionInput,
     },
     testutil::transactions::transaction,
-    transactions::{llm::OllamaCategorizer, store as transactions_store},
+    transactions::{llm::LlmCategorizer, store as transactions_store},
 };
 
 #[tokio::test]
@@ -392,6 +393,64 @@ async fn transaction_mutations_execute() -> Result<()> {
 }
 
 #[tokio::test]
+async fn rule_match_preview_requires_read_transactions_and_returns_recent_matches() -> Result<()> {
+    let fixture = seed().await?;
+    let now = Utc::now();
+    let mut ids = Vec::new();
+    for days_ago in [3, 1, 89, 91, 2] {
+        let id = transaction(
+            &fixture.pool,
+            &format!("coffee {days_ago}"),
+            fixture.plaid_account_id,
+            0,
+            Cents(250),
+            now - TimeDelta::days(days_ago),
+        )
+        .await?;
+        ids.push(global_id(GlobalIdType::Transaction, id).to_string());
+    }
+    let query = r#"query($accounts: [ID!]) {
+        ruleMatchPreview(input: { merchantPattern: " Coffee ", accountIds: $accounts, amountMin: 2.5, amountMax: 2.5 }) {
+            totalCount
+            transactions { id merchantName amount category { id } }
+        }
+    }"#;
+    let account = json!({"accounts": [global_id(GlobalIdType::Account, fixture.plaid_account_id)]});
+    let (_, errors) = fixture
+        .execute_with(query, vec![Scope::ReadRules, Scope::WriteRules], account.clone())
+        .await?;
+    assert_eq!(errors[0].message, "forbidden: read:transactions access required");
+
+    let (data, errors) = fixture
+        .execute_with(query, vec![Scope::ReadTransactions], account)
+        .await?;
+    assert!(errors.is_empty(), "{errors:?}");
+    let preview = &data["ruleMatchPreview"];
+    assert_eq!(preview["totalCount"], 4);
+    assert_eq!(
+        preview["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|transaction| transaction["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [ids[1].as_str(), &ids[4], &ids[0], &ids[2]]
+    );
+    assert_eq!(preview["transactions"][0]["merchantName"], "coffee 1");
+
+    let (_, errors) = fixture
+        .execute_with(
+            query,
+            vec![Scope::ReadTransactions],
+            json!({"accounts": [global_id(GlobalIdType::Category, 1)]}),
+        )
+        .await?;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(code(&errors[0]), "BAD_USER_INPUT");
+    Ok(())
+}
+
+#[tokio::test]
 async fn rules_tags_categories_and_owners_execute() -> Result<()> {
     let fixture = seed().await?;
     let account = global_id(GlobalIdType::Account, fixture.plaid_account_id);
@@ -524,7 +583,7 @@ async fn reprocess_uncategorized_requires_an_enabled_llm() -> Result<()> {
     resolver
         .syncer
         .set_llm(Some(
-            OllamaCategorizer::new(
+            LlmCategorizer::new(
                 &fixture.pool,
                 "http://localhost:11434",
                 "test",

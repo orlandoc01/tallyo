@@ -8,12 +8,12 @@ import { RemoveButton } from '../common/RemoveButton'
 import { ToggleSwitch } from '../common/ToggleSwitch'
 import { CategorySelect } from './CategorySelect'
 import { OptionsIndicator, RuleSplitValueField } from './RuleSplitControls'
-import { ONLY_RULE_TAGS, partName, REST_OF_AMOUNT, RULE_SPLIT_TEMPLATE_HINT } from './ruleSplitCopy'
+import { ONLY_RULE_TAGS, partName, REST_OF_AMOUNT } from './ruleSplitCopy'
 import { RuleSplitPreview } from './RuleSplitPreview'
 import { TagCheckboxList } from './TagCheckboxList'
 import type { RuleFormFieldsState } from './useRuleFormFields'
 
-const LINE_GRID = 'grid items-end gap-2 [grid-template-columns:minmax(0,1fr)_184px_28px_28px]'
+const LINE_GRID = 'grid items-end gap-2 [grid-template-columns:minmax(0,1fr)_151px_28px_28px]'
 const REST_KEY = 'rest'
 
 function PartOptionsPanel({ name, onChange, part, tags }: {
@@ -23,7 +23,7 @@ function PartOptionsPanel({ name, onChange, part, tags }: {
   tags: Tag[]
 }) {
   return (
-    <div aria-label={`Options for ${name}`} className="grid gap-3 rounded-md border border-border bg-surface-2 p-3 sm:grid-cols-2" role="group">
+    <div aria-label={`Options for ${name}`} className="grid gap-3 rounded-md border border-border bg-surface-2 p-3" role="group">
       <TextField ariaLabel={`Merchant name for ${name}`} label="Merchant name" onChange={(merchantName) => onChange({ merchantName })} placeholder="Same as the rule" value={part.merchantName} />
       <TextField ariaLabel={`Note for ${name}`} label="Note" onChange={(notes) => onChange({ notes })} placeholder="Optional" value={part.notes} />
       <div>
@@ -33,7 +33,7 @@ function PartOptionsPanel({ name, onChange, part, tags }: {
         </div>
         <TagCheckboxList onChange={(tagIds) => onChange({ tagIds })} selectedIds={part.tagIds} tags={tags} />
       </div>
-      <div className="flex items-center justify-between gap-3 self-start pt-5 text-[13px] text-text-1">
+      <div className="flex items-center justify-between gap-3 text-[13px] text-text-1">
         <span>Hide this part</span>
         <ToggleSwitch checked={part.isHidden} label={`Hide ${name}`} onChange={(isHidden) => onChange({ isHidden })} />
       </div>
@@ -84,7 +84,6 @@ export function RuleSplitTemplate({ categories, fields, tags }: { categories: Ca
         {openOptions === REST_KEY ? <PartOptionsPanel name={partName(null)} onChange={fields.patchRestLine} part={fields.restLine} tags={tags} /> : null}
         <Button onClick={fields.addSplitLine} ref={fields.addPartRef} size="sm" variant="ghost-accent"><Plus aria-hidden className="h-3.5 w-3.5" />Add part</Button>
       </div>
-      <p className="text-xs text-text-3">{RULE_SPLIT_TEMPLATE_HINT}</p>
       <RuleSplitPreview categories={categories} fields={fields} />
     </div>
   )

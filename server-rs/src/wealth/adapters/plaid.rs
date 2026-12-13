@@ -62,9 +62,7 @@ impl PlaidSyncAdapter {
     }
 
     async fn sync_item(&self, item: &PlaidItemSecret, sink: &dyn PersistSink) -> Result<()> {
-        let cron = store::balance_sync_schedule_cron(&self.pool, self.source())
-            .await?
-            .ok_or_else(|| anyhow!("balance sync schedule {} not found", self.source()))?;
+        let cron = store::required_balance_sync_schedule_cron(&self.pool, self.source()).await?;
         let next_sync_at = next_balance_sync_after(&cron, sink.now())?;
         let client = self
             .clients

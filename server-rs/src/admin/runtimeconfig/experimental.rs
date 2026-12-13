@@ -5,12 +5,16 @@ use serde::{Deserialize, Serialize};
 pub struct ExperimentalConfig {
     pub taxes: bool,
     pub credit_cards_extended: bool,
+    pub coinbase: bool,
+    pub openai_compatible: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExperimentalFeature {
     Taxes,
     CreditCardsExtended,
+    Coinbase,
+    OpenaiCompatible,
 }
 
 impl ExperimentalConfig {
@@ -18,6 +22,8 @@ impl ExperimentalConfig {
         match feature {
             ExperimentalFeature::Taxes => self.taxes,
             ExperimentalFeature::CreditCardsExtended => self.credit_cards_extended,
+            ExperimentalFeature::Coinbase => self.coinbase,
+            ExperimentalFeature::OpenaiCompatible => self.openai_compatible,
         }
     }
 }

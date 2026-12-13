@@ -47,7 +47,7 @@ export function CategorySelect({
               <span className="truncate">{selectedCategory.name}</span>
             </>
           ) : (
-            <span>{placeholder}</span>
+            <span className="truncate">{placeholder}</span>
           )}
         </span>
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-text-muted transition ${isOpen ? 'rotate-180' : ''}`} />

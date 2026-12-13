@@ -67,6 +67,7 @@ describe('ConnectionReviewQueue', () => {
     mocks.usePlaidLink.mockReset().mockReturnValue({
       error: null,
       isLoading: false,
+      reset: vi.fn(),
       startUpdateLink: mocks.startUpdateLink,
     })
   })

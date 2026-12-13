@@ -123,7 +123,8 @@ Before a passkey-only setup can be enabled, at least one admin passkey must alre
 
 | Field | Default or initial value | Validation and behavior |
 |---|---|---|
-| Enabled | `false` | Applies live. The categorizer is active only when enabled and a URL is nonempty. |
+| Enabled | `false` | Applies live. Enabling requires a URL and a model for the selected provider; a save without either is rejected. |
+| Provider | `OLLAMA` | `OLLAMA` or `OPENAI_COMPATIBLE` (llama.cpp `llama-server`, vLLM, LM Studio, LiteLLM, hosted providers). Settings offers `OPENAI_COMPATIBLE` only while the `openaiCompatible` experimental switch is on; a provider that is already saved keeps running and stays editable when the switch is turned off. Each provider keeps its own URL, model and generation settings, and only the selected provider's are validated on save. |
 | Ollama URL | Empty | Must be an absolute http(s) URL without query or fragment. Saving makes no request; the **Test connection** button next to the field lists the models the server reports (`GET /api/tags`) and warns when the entered model is not among them. |
 | Ollama model | Empty in storage; Settings seeds the field with `qwen2.5:7b-instruct` as the default | Passed to Ollama as the model name. Tallyo does not pull the model. |
 | Batch size | `5` | 1 to 200 transactions per `/api/generate` call. 5 suits a local CPU model; a hosted model handles 50 to 100. |
@@ -132,7 +133,21 @@ Before a passkey-only setup can be enabled, at least one admin passkey must alre
 | Max output tokens | `2048` | 64 to 65535, sent as `num_predict`. Must be at least 20 times the batch size; the Settings form and the server both reject smaller budgets. |
 | Request timeout (seconds) | `300` | 10 to 3600 per call. |
 
-Changes to any of these fields re-prepare the background categorizer on save. The stable instructions (category list, examples, rules) are sent as the Ollama `system` prompt and the per-batch transactions as `prompt`, so a backend that caches the prefix reprocesses only the batch.
+The OpenAI-compatible provider has its own block:
+
+| Field | Default or initial value | Validation and behavior |
+|---|---|---|
+| URL | Empty | The API base URL including the version prefix, for example `http://llama:8080/v1`. Must be an absolute http(s) URL without query or fragment. Tallyo appends `/models` and `/chat/completions` to it, so a URL without the prefix usually fails with a 404. |
+| Model | Empty | Sent as `model`. Must not be empty when the provider is enabled. |
+| API key | Empty | Optional. Sent as `Authorization: Bearer <key>` when set and omitted otherwise. Stored in the database, shown as `********`, and never written to logs or error messages. |
+| Batch size | `5` | 1 to 200 transactions per `/chat/completions` call. |
+| Temperature | `0.1` | 0.0 to 2.0. |
+| Max output tokens | `2048` | 64 to 65535, sent as `max_tokens`. Must be at least 20 times the batch size. |
+| Request timeout (seconds) | `300` | 10 to 3600 per call. |
+
+Requests use `response_format` of type `json_schema` with `strict: true`, so the backend must support structured outputs. There is no Thinking setting for this provider. **Test connection** lists the models from `GET {url}/models`. The saved key is only ever sent to the saved server: with the key field left untouched, both **Save** and **Test connection** are refused when the URL has a different scheme, host or port than the saved URL, so to move to a different server, enter the API key again. Changing only the path (for example adding a missing `/v1`) keeps the key. A newly typed key is sent to whatever URL is entered. The URL must not contain credentials (`user:pass@`).
+
+Changes to any of these fields re-prepare the background categorizer on save. The stable instructions (category list, examples, rules) are sent as the Ollama `system` prompt (the `system` message for an OpenAI-compatible backend) and the per-batch transactions as `prompt` (the `user` message), so a backend that caches the prefix reprocesses only the batch.
 
 ### MCP
 

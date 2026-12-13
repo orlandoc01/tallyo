@@ -152,6 +152,8 @@ function adapterLabel(adapter: AssetAdapterSource['sourceAdapter']) {
       return 'SimpleFIN'
     case 'DEBANK':
       return 'DeBank'
+    case 'COINBASE':
+      return 'Coinbase'
   }
 }
 

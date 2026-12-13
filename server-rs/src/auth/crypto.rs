@@ -7,7 +7,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, deco
 use p256::{
     SecretKey,
     elliptic_curve::Generate,
-    pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding},
+    pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding},
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,17 @@ pub struct LocaleClaim {
     pub timezone: String,
 }
 
+/// The ES256 signing key for a P-256 private key in SEC1 or PKCS#8 PEM form.
+pub fn es256_encoding_key(private_pem: &str) -> Result<EncodingKey> {
+    let private_pkcs8 = SecretKey::from_sec1_pem(private_pem)
+        .ok()
+        .or_else(|| SecretKey::from_pkcs8_pem(private_pem).ok())
+        .context("parse P-256 private key")?
+        .to_pkcs8_pem(LineEnding::LF)
+        .context("encode P-256 private key")?;
+    EncodingKey::from_ec_pem(private_pkcs8.as_bytes()).context("load P-256 private key")
+}
+
 impl SigningKey {
     pub fn generate() -> Result<Self> {
         let private = SecretKey::generate();
@@ -55,14 +66,10 @@ impl SigningKey {
     }
 
     pub fn parse(private_pem: &str, public_pem: &str) -> Result<Self> {
-        let private = SecretKey::from_sec1_pem(private_pem).context("parse private signing key")?;
-        let private_pkcs8 = private
-            .to_pkcs8_pem(LineEnding::LF)
-            .context("encode private signing key")?;
         Ok(Self {
             private_pem: private_pem.to_owned(),
             public_pem: public_pem.to_owned(),
-            encoding: EncodingKey::from_ec_pem(private_pkcs8.as_bytes()).context("parse private signing key")?,
+            encoding: es256_encoding_key(private_pem).context("parse private signing key")?,
             decoding: DecodingKey::from_ec_pem(public_pem.as_bytes()).context("parse public signing key")?,
         })
     }

@@ -4,6 +4,7 @@ import { Route, Routes } from 'react-router'
 import type { ReactNode } from 'react'
 import { graphql, http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
+import { EXPERIMENTAL_ALL_OFF } from '../auth/authContextValue'
 import { runPasskeyRegistration } from '../auth/webauthn'
 import { captureMutation, mockGraphqlError, mockQuery } from '../test/msw'
 import { renderWithProviders } from '../test/renderWithProviders'
@@ -49,7 +50,7 @@ const setupConfiguration: Configuration = {
   syncOff: false,
   locale: { __typename: 'Locale', timezone: 'UTC' },
   general: { __typename: 'GeneralConfiguration', disableTransactionTracking: false, disableWealthTracking: false, hideOwners: false },
-  experimental: { __typename: 'ExperimentalConfiguration', taxes: false, creditCardsExtended: false },
+  experimental: { __typename: 'ExperimentalConfiguration', ...EXPERIMENTAL_ALL_OFF },
   authorization: { __typename: 'AuthorizationConfiguration', masterPassword: '********', disableAllAuth: false, oauthIssuerUrl: 'http://localhost:3000', frontendRedirectUris: ['http://localhost:3000/auth/callback'], accessTokenLifetime: '15m0s', refreshTokenLifetime: '168h0m0s', devCorsAllowedOrigins: [] },
   llmCategorization: {
     __typename: 'LlmCategorizationConfiguration',
@@ -57,6 +58,7 @@ const setupConfiguration: Configuration = {
     provider: 'OLLAMA',
     allowedProviders: ['OLLAMA'],
     ollama: { __typename: 'OllamaProviderConfiguration', url: null, model: '', batchSize: 5, think: false, temperature: 0.1, maxOutputTokens: 2048, requestTimeoutSeconds: 300 },
+    openaiCompatible: { __typename: 'OpenaiCompatibleProviderConfiguration', url: null, model: '', apiKey: null, batchSize: 5, temperature: 0.1, maxOutputTokens: 2048, requestTimeoutSeconds: 300 },
   },
   googleAuthn: { __typename: 'GoogleAuthnConfiguration', enabled: false, googleClientId: null, googleClientSecret: null },
   passKeyAuthn: { __typename: 'PassKeyAuthnConfiguration', enabled: false, webauthnRpId: null, webauthnRpName: 'Tallyo', webauthnRpOrigins: [] },

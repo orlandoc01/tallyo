@@ -36,7 +36,7 @@ pub use plaid::HydratedPlaidItem;
 pub use rules::HydratedRule;
 
 use crate::{
-    accounts::{LinkService, SimpleFinService},
+    accounts::{CoinbaseService, LinkService, SimpleFinService},
     admin,
     apierror::{ApiError, Code, INTERNAL_MESSAGE},
     auth::Scope,
@@ -77,6 +77,7 @@ pub struct Resolver {
     pub wealth: Arc<WealthService>,
     pub linker: Arc<LinkService>,
     pub simplefin: Arc<SimpleFinService>,
+    pub coinbase: Arc<CoinbaseService>,
     pub admin: Arc<admin::Service>,
     pub syncer: Arc<Syncer>,
     pub manual_snapshots: Arc<ManualSyncAdapter>,

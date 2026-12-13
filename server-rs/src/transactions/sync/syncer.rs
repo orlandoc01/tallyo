@@ -12,10 +12,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     accounts::{AccountsCreated, EventBus, ItemSyncer, SourceTable},
-    clients::ollama::{GenerationOptions, validate_base_url},
+    clients::{
+        llm::{GenerationOptions, provider_name},
+        ollama::OllamaClient,
+        openai::OpenaiClient,
+    },
+    schema::LlmProvider,
     transactions::{
         ItemReport, ItemSyncResult, Persister, SyncAdapter, SyncReport, SyncResult,
-        llm::{CategoryRef, OllamaCategorizer},
+        llm::{CategoryRef, LlmCategorizer, LlmClient},
         store::llm_store,
     },
     utils::cron::run_hourly_cron,
@@ -35,18 +40,35 @@ pub struct Syncer {
     initial_sync_delay: Duration,
 }
 
-#[derive(Clone, Debug, PartialEq)]
 pub struct LlmSettings {
     pub url: String,
     pub model: String,
     pub generation: GenerationOptions,
+    pub provider: LlmProviderSettings,
+}
+
+pub enum LlmProviderSettings {
+    Ollama { think: bool },
+    OpenaiCompatible { api_key: Option<String> },
 }
 
 impl LlmSettings {
-    fn validate(&self) -> Result<()> {
-        validate_base_url(&self.url)?;
-        anyhow::ensure!(!self.model.trim().is_empty(), "llm model must not be empty");
-        self.generation.validate()
+    fn provider(&self) -> LlmProvider {
+        match self.provider {
+            LlmProviderSettings::Ollama { .. } => LlmProvider::Ollama,
+            LlmProviderSettings::OpenaiCompatible { .. } => LlmProvider::OpenaiCompatible,
+        }
+    }
+
+    fn into_client(self) -> Result<LlmClient> {
+        Ok(match self.provider {
+            LlmProviderSettings::Ollama { think } => {
+                LlmClient::Ollama(OllamaClient::new(self.url, self.model, think, self.generation)?)
+            }
+            LlmProviderSettings::OpenaiCompatible { api_key } => {
+                LlmClient::OpenaiCompatible(OpenaiClient::new(self.url, self.model, api_key, self.generation)?)
+            }
+        })
     }
 }
 
@@ -133,7 +155,7 @@ impl Syncer {
         .await;
     }
 
-    pub async fn set_llm(&self, categorizer: Option<OllamaCategorizer>) -> Result<()> {
+    pub async fn set_llm(&self, categorizer: Option<LlmCategorizer>) -> Result<()> {
         self.llm.set_categorizer(categorizer).await
     }
 
@@ -141,16 +163,17 @@ impl Syncer {
         &self,
         settings: LlmSettings,
     ) -> Result<impl FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send> {
-        settings.validate()?;
-        let categories = llm_categories(&self.pool).await?;
-        let categorizer =
-            OllamaCategorizer::with_categories(settings.url, settings.model, settings.generation, categories)?;
+        let provider = provider_name(settings.provider());
+        let categorizer = LlmCategorizer {
+            categories: llm_categories(&self.pool).await?,
+            client: settings.into_client()?,
+        };
         let category_count = categorizer.category_count();
         let llm = Arc::clone(&self.llm);
         Ok(move || {
             Box::pin(async move {
                 llm.enable(categorizer).await;
-                tracing::info!(provider = "ollama", category_count, "llm categorization enabled");
+                tracing::info!(provider, category_count, "llm categorization enabled");
             }) as Pin<Box<dyn Future<Output = ()> + Send>>
         })
     }
@@ -286,10 +309,10 @@ mod tests {
     use anyhow::{Result, anyhow};
     use tokio_util::sync::CancellationToken;
 
-    use super::{LlmSettings, NO_TRANSACTION_SYNC_ADAPTER, Syncer};
+    use super::{LlmProviderSettings, LlmSettings, NO_TRANSACTION_SYNC_ADAPTER, Syncer};
     use crate::{
         accounts::{AccountsCreated, ItemSyncer, PlaidClientFactory, SourceTable},
-        clients::{ollama::GenerationOptions, simplefin::SimpleFinClient},
+        clients::{llm::GenerationOptions, simplefin::SimpleFinClient},
         database::dbtest,
         transactions::{ItemCounts, ItemReport, Persister, PlaidSync, SimpleFinSync, SyncAdapter, SyncReport},
         utils::future::BoxFuture,
@@ -347,6 +370,7 @@ mod tests {
                 url: "http://localhost:11434".to_owned(),
                 model: "test".to_owned(),
                 generation: GenerationOptions::default(),
+                provider: LlmProviderSettings::Ollama { think: false },
             })
             .await?;
         assert!(!syncer.llm().enabled().await);

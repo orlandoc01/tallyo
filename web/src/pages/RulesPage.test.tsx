@@ -9,6 +9,7 @@ import { absoluteRoutePath, SETTINGS_RULE_PATHS } from '../routes'
 import { mockQuery } from '../test/msw'
 import { allowAllPermissionResult } from '../test/permissions'
 import { MobileHeaderActionsHost, renderWithProviders } from '../test/renderWithProviders'
+import { addRuleRow } from '../test/ruleForm'
 import { usePermissions } from '../hooks/usePermissions'
 import { RulesPage } from './RulesPage'
 
@@ -106,7 +107,7 @@ describe('RulesPage', () => {
     await renderAndWait()
     await user.click(screen.getByRole('button', { name: /whole foods/i }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText('A split rule divides each matching transaction into parts as it syncs.')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Use one category' })).toBeInTheDocument()
     expect(within(dialog).queryByLabelText(/apply retroactively/i)).not.toBeInTheDocument()
 
     const percent = within(dialog).getByRole('spinbutton', { name: 'Percent for part 1' })
@@ -227,9 +228,11 @@ describe('RulesPage', () => {
     expect(within(dialog).getByLabelText(/merchant pattern/i)).toHaveValue(rules[0].merchantPattern ?? '')
     expect(within(dialog).getByLabelText(/original name pattern/i)).toHaveValue(rules[0].originalPattern ?? '')
     expect(within(dialog).getByLabelText(/priority/i)).toHaveValue(rules[0].priority)
-    expect(within(dialog).getByRole('heading', { name: 'Filters' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('heading', { name: 'Changes' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('switch', { name: /hide matching transactions/i })).not.toBeChecked()
+    expect(within(dialog).getByRole('heading', { name: 'When a transaction matches' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: 'Then make these changes' })).toBeInTheDocument()
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Accounts' })).toHaveTextContent('Checking (...9625)'))
+    expect(within(dialog).queryByLabelText(/amount min/i)).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('switch', { name: /hide matching transactions/i })).not.toBeInTheDocument()
   })
 
   it('submits the update mutation with changed values', async () => {
@@ -240,7 +243,8 @@ describe('RulesPage', () => {
     await user.type(merchantInput, 'Walmart')
 
     await user.click(within(dialog).getByLabelText(/apply retroactively/i))
-    await user.click(within(dialog).getByRole('switch', { name: /hide matching transactions/i }))
+    await addRuleRow(user, dialog, 'Add change', 'Hide')
+    expect(within(dialog).getByRole('switch', { name: /hide matching transactions/i })).toBeChecked()
     await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
 
     await waitFor(() =>
@@ -292,6 +296,7 @@ describe('RulesPage', () => {
 
     await user.clear(within(dialog).getByLabelText(/original name pattern/i))
     await user.type(within(dialog).getByLabelText(/original name pattern/i), 'WALMART')
+    await addRuleRow(user, dialog, 'Add condition', 'Amount')
     await user.clear(within(dialog).getByLabelText(/amount min/i))
     await user.type(within(dialog).getByLabelText(/amount min/i), '10')
     await user.clear(within(dialog).getByLabelText(/amount max/i))
@@ -327,11 +332,34 @@ describe('RulesPage', () => {
     )
   })
 
-  it('shows account checkboxes and selects accounts', async () => {
-    const { dialog } = await openRuleEditor()
-    const checkboxes = within(dialog).queryAllByRole('checkbox')
-    // The first checkbox is the "apply retroactively" one; accounts are checkbox list items
-    expect(checkboxes.length).toBeGreaterThanOrEqual(1)
+  it('opens Accounts and Tags as dropdowns that Escape closes without closing the dialog', async () => {
+    const updateRule = captureUpdateRule()
+    const { dialog, user } = await openRuleEditor()
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Accounts' }))
+    expect(within(dialog).getByRole('checkbox', { name: 'Checking (...9625)' })).toBeChecked()
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Gold Card (...1005)' }))
+    expect(within(dialog).getByRole('button', { name: 'Accounts' })).toHaveTextContent('Checking (...9625), Gold Card (...1005)')
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Select all accounts' }))
+    expect(within(dialog).getByRole('button', { name: 'Accounts' })).toHaveTextContent(/^\d+ accounts$/)
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Select all accounts' }))
+    expect(within(dialog).getByRole('button', { name: 'Accounts' })).toHaveTextContent('Any account')
+    await user.keyboard('{Escape}')
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+
+    await addRuleRow(user, dialog, 'Add change', 'Add tags')
+    expect(within(dialog).getByRole('button', { name: 'Tags' })).toHaveTextContent('Choose tags')
+    await user.click(within(dialog).getByRole('button', { name: 'Tags' }))
+    await user.click(await within(dialog).findByRole('checkbox', { name: 'Work' }))
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Travel' }))
+    expect(within(dialog).getByRole('button', { name: 'Tags' })).toHaveTextContent('Work, Travel')
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog')).toBe(dialog)
+
+    await user.click(within(dialog).getByRole('button', { name: /save changes/i }))
+    await waitFor(() => expect(updateRule()?.input).toMatchObject({ changes: { categoryId: '1', tagIds: ['tag-1', 'tag-2'] } }))
+    expect(updateRule()?.input).not.toHaveProperty('accountIds')
   })
 
   it('opens create rule modal when Add is clicked', async () => {
@@ -342,8 +370,11 @@ describe('RulesPage', () => {
 
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByRole('heading', { name: 'Create rule' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('heading', { name: 'Filters' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('heading', { name: 'Changes' })).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Merchant pattern')).toHaveValue('')
+    expect(within(dialog).getByRole('button', { name: /^Category/ })).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Original name pattern')).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Merchant name')).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Priority')).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: /close/i }))
   })
 
@@ -388,7 +419,7 @@ describe('RulesPage', () => {
 
     const dialog = screen.getByRole('dialog')
     await user.type(within(dialog).getByLabelText(/merchant pattern/i), 'Venmo')
-    await user.click(within(dialog).getByRole('switch', { name: /hide matching transactions/i }))
+    await addRuleRow(user, dialog, 'Add change', 'Hide')
     await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
 
     await waitFor(() =>
@@ -427,6 +458,7 @@ describe('RulesPage', () => {
 
     const dialog = screen.getByRole('dialog')
     await user.type(within(dialog).getByLabelText(/merchant pattern/i), 'Coffee')
+    await addRuleRow(user, dialog, 'Add change', 'Rename merchant')
     await user.type(within(dialog).getByLabelText(/^merchant name$/i), 'Coffee Shop')
     await user.click(within(dialog).getByRole('button', { name: /submit rule/i }))
 

@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import type { DndContextProps } from '@dnd-kit/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ExperimentalFlags } from '../../auth/authContextValue'
+import { EXPERIMENTAL_ALL_OFF, type ExperimentalFlags } from '../../auth/authContextValue'
 import { NavLayoutProvider } from '../../hooks/NavLayoutProvider'
 import { TestProviders } from '../../test/renderWithProviders'
 import { LayoutSection } from './LayoutSection'
@@ -20,8 +20,7 @@ vi.mock('@dnd-kit/core', async () => {
 })
 
 const STORAGE_KEY = 'nav-layout-v1'
-const ALL_OFF: ExperimentalFlags = { taxes: false, creditCardsExtended: false }
-const ALL_ON: ExperimentalFlags = { taxes: true, creditCardsExtended: true }
+const ALL_ON: ExperimentalFlags = { taxes: true, creditCardsExtended: true, coinbase: true, openaiCompatible: true }
 
 function storeLayoutWithTaxesInNavbar() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -56,7 +55,7 @@ describe('LayoutSection', () => {
 
   it('does not offer Taxes while its experiment is off', () => {
     storeLayoutWithTaxesInNavbar()
-    render(<Editor experimental={ALL_OFF} />)
+    render(<Editor experimental={EXPERIMENTAL_ALL_OFF} />)
 
     expect(screen.getByText('Net Worth')).toBeInTheDocument()
     expect(screen.queryByText('Taxes')).not.toBeInTheDocument()
@@ -75,7 +74,7 @@ describe('LayoutSection', () => {
 
   it('keeps taxes in the stored layout when reordering with the experiment off', () => {
     storeLayoutWithTaxesInNavbar()
-    render(<Editor experimental={ALL_OFF} />)
+    render(<Editor experimental={EXPERIMENTAL_ALL_OFF} />)
 
     act(() => {
       dnd.props?.onDragStart?.({ active: { id: 'net-worth' } } as never)
@@ -90,7 +89,7 @@ describe('LayoutSection', () => {
 
   it('reseeds the mounted editor when the taxes flag changes', () => {
     storeLayoutWithTaxesInNavbar()
-    const { rerender } = render(<Editor experimental={ALL_OFF} />)
+    const { rerender } = render(<Editor experimental={EXPERIMENTAL_ALL_OFF} />)
     expect(screen.queryByText('Taxes')).not.toBeInTheDocument()
     expect(screen.getByText('3/4')).toBeInTheDocument()
 
@@ -98,7 +97,7 @@ describe('LayoutSection', () => {
     expect(screen.getByText('Taxes')).toBeInTheDocument()
     expect(screen.getByText('4/4')).toBeInTheDocument()
 
-    rerender(<Editor experimental={ALL_OFF} />)
+    rerender(<Editor experimental={EXPERIMENTAL_ALL_OFF} />)
     expect(screen.queryByText('Taxes')).not.toBeInTheDocument()
     expect(screen.getByText('3/4')).toBeInTheDocument()
   })

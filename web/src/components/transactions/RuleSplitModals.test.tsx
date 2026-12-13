@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { accounts, categories, categoryGroups, rules } from '../../mocks/fixtures'
 import { captureMutation } from '../../test/msw'
 import { GraphqlTestProvider } from '../../test/renderWithProviders'
+import { addRuleRow, pickCategory, retype } from '../../test/ruleForm'
 import { CreateRuleModal } from './CreateRuleModal'
 import { EditRuleModal } from './EditRuleModal'
 
@@ -12,12 +13,6 @@ vi.mock('../../hooks/usePermissions', async () => (await import('../../test/perm
 const [, percentRule, fixedRule] = rules
 const FOOTNOTE = 'A split rule splits transactions as they sync, once they have posted. It does not change existing transactions; split those by hand.'
 const UNSPLIT_NOTE = /fewer than two parts are above zero/
-
-async function pickCategory(user: UserEvent, dialog: HTMLElement, field: string, search: string, name: RegExp) {
-  await user.click(within(dialog).getByRole('button', { name: new RegExp(`^${field}`) }))
-  await user.type(screen.getByPlaceholderText(/search categories/i), search)
-  await user.click(screen.getByRole('button', { name }))
-}
 
 function optionsDot(dialog: HTMLElement, name: string) {
   const button = within(dialog).getByRole('button', { name })
@@ -32,13 +27,8 @@ function previewStatus(dialog: HTMLElement) {
   return within(dialog).getAllByRole('status')[0]
 }
 
-async function retype(user: UserEvent, input: HTMLElement, value: string) {
-  await user.clear(input)
-  await user.type(input, value)
-}
-
 async function fillPercentSplit(user: UserEvent, dialog: HTMLElement, firstCategory: [string, RegExp]) {
-  await user.click(within(dialog).getByRole('radio', { name: 'Split' }))
+  await user.click(within(dialog).getByRole('button', { name: 'Split across categories' }))
   await user.click(within(dialog).getByRole('button', { name: 'Add part' }))
   await pickCategory(user, dialog, 'Category for part 1', ...firstCategory)
   await pickCategory(user, dialog, 'Category for the rest', 'util', /utilities/i)
@@ -54,17 +44,22 @@ describe('split rule form (desktop)', () => {
     const dialog = screen.getByRole('dialog')
 
     await user.click(within(dialog).getByRole('switch', { name: 'Apply retroactively' }))
-    expect(within(dialog).getByRole('radio', { name: 'Set category' })).toBeChecked()
-    expect(templateStatus(dialog)).toHaveClass('sr-only')
-    await user.click(within(dialog).getByRole('radio', { name: 'Split' }))
+    expect(within(dialog).queryByRole('radiogroup', { name: 'How this rule categorizes' })).not.toBeInTheDocument()
+    expect(templateStatus(dialog)).toHaveTextContent('Choose at least one change.')
+    await user.click(within(dialog).getByRole('button', { name: 'Split across categories' }))
 
-    expect(within(dialog).getByText('A split rule divides each matching transaction into parts as it syncs.')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/^A percent is a share of the transaction's amount/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/^The amount range tests the transaction's full amount\./)).not.toBeInTheDocument()
+    await addRuleRow(user, dialog, 'Add condition', 'Amount')
     expect(within(dialog).getByText(/^The amount range tests the transaction's full amount\./)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Remove amount condition' }))
+    expect(within(dialog).queryByText(/^Merchant name, tags and hide set here apply to every part\./)).not.toBeInTheDocument()
+    await addRuleRow(user, dialog, 'Add change', 'Add tags')
     expect(within(dialog).getByText(/^Merchant name, tags and hide set here apply to every part\./)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Remove tags' }))
     expect(within(dialog).queryByRole('switch', { name: 'Apply retroactively' })).not.toBeInTheDocument()
     expect(within(dialog).getByText(FOOTNOTE)).toBeInTheDocument()
     expect(templateStatus(dialog)).toHaveTextContent('A split needs at least two parts. Add one above the rest.')
-    expect(templateStatus(dialog)).not.toHaveClass('sr-only')
     expect(within(dialog).getByRole('button', { name: 'Submit rule' })).toBeDisabled()
     expect(previewStatus(dialog)).toHaveTextContent(UNSPLIT_NOTE)
 
@@ -79,6 +74,7 @@ describe('split rule form (desktop)', () => {
     expect(templateStatus(dialog)).toBeEmptyDOMElement()
     const pattern = within(dialog).getByLabelText('Merchant pattern')
     await user.clear(pattern)
+    expect(templateStatus(dialog)).toHaveTextContent('Add a merchant or original name pattern.')
     expect(within(dialog).getByRole('button', { name: 'Submit rule' })).toBeDisabled()
     await user.type(pattern, 'Whole Foods')
     expect(within(dialog).getByRole('button', { name: 'Submit rule' })).toBeEnabled()
@@ -151,18 +147,18 @@ describe('split rule form (desktop)', () => {
     const dialog = screen.getByRole('dialog')
 
     await user.click(within(dialog).getByRole('switch', { name: 'Apply retroactively' }))
-    await user.click(within(dialog).getByRole('radio', { name: 'Split' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Split across categories' }))
     await user.click(within(dialog).getByRole('button', { name: 'Add part' }))
     await user.type(within(dialog).getByRole('spinbutton', { name: 'Percent for part 1' }), '25')
-    await user.click(within(dialog).getByRole('radio', { name: 'Set category' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Use one category' }))
 
     expect(await within(dialog).findByRole('button', { name: /^Category .*Groceries/ })).toBeInTheDocument()
     expect(within(dialog).getByRole('switch', { name: 'Apply retroactively' })).toBeChecked()
     expect(within(dialog).queryByText(FOOTNOTE)).not.toBeInTheDocument()
-    await user.click(within(dialog).getByRole('radio', { name: 'Split' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Split across categories' }))
     expect(within(dialog).getByRole('spinbutton', { name: 'Percent for part 1' })).toHaveValue(25)
 
-    await user.click(within(dialog).getByRole('radio', { name: 'Set category' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Use one category' }))
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(updateRule.input).toMatchObject({ applyRetroactively: true, changes: { categoryId: '1' } }))
     expect(updateRule.input).not.toHaveProperty('split')
@@ -189,7 +185,8 @@ describe('split rule form (desktop)', () => {
     render(<EditRuleModal onClose={vi.fn()} rule={fixedRule} />, { wrapper: GraphqlTestProvider })
     const dialog = screen.getByRole('dialog')
 
-    await user.click(within(dialog).getByRole('radio', { name: 'Set category' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Use one category' }))
+    expect(templateStatus(dialog)).toHaveTextContent('Choose at least one change.')
     expect(within(dialog).getByRole('button', { name: 'Save changes' })).toBeDisabled()
     await pickCategory(user, dialog, 'Category', 'groc', /groceries/i)
     await user.click(within(dialog).getByRole('switch', { name: 'Apply retroactively' }))
@@ -229,7 +226,7 @@ describe('split rule form (desktop)', () => {
     render(<EditRuleModal onClose={vi.fn()} rule={fixedRule} />, { wrapper: GraphqlTestProvider })
     const dialog = screen.getByRole('dialog')
 
-    expect(within(dialog).getByRole('radio', { name: 'Split' })).toBeChecked()
+    expect(within(dialog).getByRole('button', { name: 'Use one category' })).toBeInTheDocument()
     expect(within(dialog).getByRole('spinbutton', { name: 'Amount for part 1' })).toHaveValue(-2400)
     expect(within(dialog).getByRole('spinbutton', { name: 'Amount for part 2' })).toHaveValue(650)
     expect(within(dialog).getByText('Rest of the amount')).toBeInTheDocument()

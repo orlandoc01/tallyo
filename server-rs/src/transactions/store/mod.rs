@@ -11,6 +11,7 @@ mod recurring;
 pub mod recurring_write;
 mod report_periods;
 mod reports;
+mod rule_match;
 pub(crate) mod rule_split;
 mod rule_values;
 mod rules;
@@ -27,6 +28,7 @@ pub use categories::*;
 pub use import::*;
 pub use recurring::*;
 pub use reports::*;
+pub use rule_match::rule_match_preview;
 pub use rule_split::rule_splits_by_rule_ids;
 pub use rules::*;
 pub use splits::{

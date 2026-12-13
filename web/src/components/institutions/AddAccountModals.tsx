@@ -1,16 +1,18 @@
+import { useAuth } from '../../auth/useAuth'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import type { CreateSimpleFinAccessTokenPayload, ExchangePublicTokenPayload } from '../../types/graphql'
 import { ActionSheet } from '../common/ActionSheet'
 import { AddAccountChooserModal } from './AddAccountChooserModal'
 import { ConnectionModal } from './ConnectionModal'
+import { LinkCoinbaseModal } from './LinkCoinbaseModal'
 import { LinkEVMWalletModal } from './LinkEVMWalletModal'
 import { LinkRealEstateModal } from './LinkRealEstateModal'
 import { ProviderChooserModal } from './ProviderChooserModal'
 
-export type LinkingStep = 'chooser' | 'add-account' | 'bank' | 'evm' | 'realestate' | null
+export type LinkingStep = 'chooser' | 'add-account' | 'bank' | 'evm' | 'coinbase' | 'realestate' | null
 
 // The link/add account modal flow: provider and account-type choosers plus the
-// bank, crypto-wallet, and real-estate link modals. Reports a confirmation
+// bank, crypto-wallet, Coinbase, and real-estate link modals. Reports a confirmation
 // message and resets the step when a flow completes.
 export function AddAccountModals({
   step,
@@ -24,6 +26,8 @@ export function AddAccountModals({
   onStepChange: (step: LinkingStep) => void
 }) {
   const isMobile = useIsMobile()
+  const { experimental } = useAuth()
+  const maybeSelectCoinbase = experimental?.coinbase ? () => onStepChange('coinbase') : undefined
 
   function finish(message: string) {
     onMessage(message)
@@ -48,6 +52,7 @@ export function AddAccountModals({
           items={[
             { label: 'Link a bank', onSelect: () => onStepChange('bank') },
             { label: 'Link a crypto wallet', onSelect: () => onStepChange('evm') },
+            ...(maybeSelectCoinbase ? [{ label: 'Link Coinbase', onSelect: maybeSelectCoinbase }] : []),
             { label: 'Add manual account', onSelect: () => { onStepChange(null); onManualAccount() } },
             { label: 'Add home', onSelect: () => onStepChange('realestate') },
           ]}
@@ -60,6 +65,7 @@ export function AddAccountModals({
         <ProviderChooserModal
           onClose={() => onStepChange(null)}
           onSelectBank={() => onStepChange('bank')}
+          onSelectCoinbase={maybeSelectCoinbase}
           onSelectEVM={() => onStepChange('evm')}
         />
       ) : null}
@@ -83,6 +89,13 @@ export function AddAccountModals({
         <LinkEVMWalletModal
           onClose={() => onStepChange(null)}
           onLinked={() => finish('Crypto wallet linked. Balance sync running in the background.')}
+        />
+      ) : null}
+
+      {step === 'coinbase' ? (
+        <LinkCoinbaseModal
+          onClose={() => onStepChange(null)}
+          onLinked={() => finish('Coinbase linked. Balance sync running in the background.')}
         />
       ) : null}
 

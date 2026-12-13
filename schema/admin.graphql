@@ -52,6 +52,10 @@ type ExperimentalConfiguration {
   taxes: Boolean!
   """Credit card details on accounts (limit, annual fee, business flag) and card statistics."""
   creditCardsExtended: Boolean!
+  """Coinbase account linking."""
+  coinbase: Boolean!
+  """OpenAI-compatible backends for LLM categorization (llama.cpp, vLLM, LM Studio, hosted providers)."""
+  openaiCompatible: Boolean!
 }
 
 type AuthorizationConfiguration {
@@ -65,14 +69,15 @@ type AuthorizationConfiguration {
 }
 
 """LLM transaction-categorization backend."""
-enum LlmProvider { OLLAMA }
+enum LlmProvider { OLLAMA OPENAI_COMPATIBLE }
 
 type LlmCategorizationConfiguration {
   enabled: Boolean!
   provider: LlmProvider!
-  """Providers selectable in this deployment."""
+  """Providers selectable in this deployment. OPENAI_COMPATIBLE is listed only while the `openaiCompatible` experimental flag is on."""
   allowedProviders: [LlmProvider!]!
   ollama: OllamaProviderConfiguration!
+  openaiCompatible: OpenaiCompatibleProviderConfiguration!
 }
 
 """Health of the background LLM categorization worker."""
@@ -94,6 +99,22 @@ type OllamaProviderConfiguration {
   """Sampling temperature. 0.0 to 2.0. Ignored by backends without sampling controls."""
   temperature: Float!
   """Output token budget per call (Ollama num_predict). 64 to 65535."""
+  maxOutputTokens: Int!
+  """HTTP timeout per call. 10 to 3600."""
+  requestTimeoutSeconds: Int!
+}
+
+type OpenaiCompatibleProviderConfiguration {
+  """API base URL including the version prefix, for example http://llama:8080/v1."""
+  url: String
+  model: String!
+  """Bearer token. Obfuscated when set."""
+  apiKey: String
+  """Transactions per /chat/completions call. 1 to 200."""
+  batchSize: Int!
+  """Sampling temperature. 0.0 to 2.0."""
+  temperature: Float!
+  """Output token budget per call (max_tokens). 64 to 65535."""
   maxOutputTokens: Int!
   """HTTP timeout per call. 10 to 3600."""
   requestTimeoutSeconds: Int!
@@ -189,6 +210,14 @@ extend type Query {
   ollamaModels(url: String!): [String!]!
     @requiresScope(scope: "write:settings")
 
+  """
+  Model names reported by the backend at `url`: Ollama GET /api/tags, OpenAI-compatible GET {url}/models.
+  Send the obfuscated `apiKey` to use the stored key; it is sent only when `url` has the same origin (scheme, host
+  and port) as the stored OpenAI-compatible URL, and the query is refused otherwise. Admin only.
+  """
+  llmModels(provider: LlmProvider!, url: String!, apiKey: String): [String!]!
+    @requiresScope(scope: "write:settings")
+
   """Background LLM categorization health. Admin only."""
   llmCategorizationStatus: LlmCategorizationStatus!
     @requiresScope(scope: "read:settings")
@@ -232,6 +261,8 @@ input LlmCategorizationConfigurationInput {
   enabled: Boolean!
   provider: LlmProvider!
   ollama: OllamaProviderConfigurationInput!
+  """Omit to keep the stored OpenAI-compatible settings."""
+  openaiCompatible: OpenaiCompatibleProviderConfigurationInput
 }
 
 input OllamaProviderConfigurationInput {
@@ -240,6 +271,21 @@ input OllamaProviderConfigurationInput {
   """Omit to keep the server default."""
   batchSize: Int
   think: Boolean
+  temperature: Float
+  maxOutputTokens: Int
+  requestTimeoutSeconds: Int
+}
+
+input OpenaiCompatibleProviderConfigurationInput {
+  url: String
+  model: String!
+  """
+  Send the obfuscated value to keep the stored key; null clears it. Keeping the stored key is refused when `url`
+  has a different origin (scheme, host and port) than the stored URL: send the key itself to use a different server.
+  """
+  apiKey: String
+  """Omit to keep the server default."""
+  batchSize: Int
   temperature: Float
   maxOutputTokens: Int
   requestTimeoutSeconds: Int
@@ -300,6 +346,8 @@ input GeneralConfigurationInput {
 input ExperimentalConfigurationInput {
   taxes: Boolean!
   creditCardsExtended: Boolean!
+  coinbase: Boolean!
+  openaiCompatible: Boolean!
 }
 
 input UpdateConfigurationInput {

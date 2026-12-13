@@ -30,7 +30,8 @@ mod types_snapshots;
 pub mod yahoo_provider;
 
 pub use adapters::{
-    DebankSyncAdapter, ManualSyncAdapter, PlaidSyncAdapter, RealEstateSyncAdapter, SimpleFinSyncAdapter,
+    CoinbaseSyncAdapter, DebankSyncAdapter, ManualSyncAdapter, PlaidSyncAdapter, RealEstateSyncAdapter,
+    SimpleFinSyncAdapter,
 };
 pub use persister::SnapshotPersister;
 pub use real_estate::{CreateRealEstate, RealEstateValuation, UpdateRealEstate, new_real_estate_snapshot};

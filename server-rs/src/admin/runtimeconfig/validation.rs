@@ -4,7 +4,13 @@ use anyhow::{Result, anyhow, bail, ensure};
 use chrono_tz::Tz;
 use url::Url;
 
-use crate::{apierror::ApiError, clients::ollama::validate_base_url, middleware::client_ip::parse_trusted_proxy_cidrs};
+use crate::{
+    apierror::ApiError,
+    clients::llm::{provider_name, validate_base_url},
+    middleware::client_ip::parse_trusted_proxy_cidrs,
+    schema::LlmProvider,
+    transactions::{LlmProviderSettings, LlmSettings},
+};
 
 use super::{EmailConfig, LlmConfig, LocaleConfig, McpConfig, Provider, Sections, SecurityConfig, WebAuthnConfig};
 
@@ -15,7 +21,6 @@ const OAUTH_ISSUER_REQUIRED: &str = "oauth auth methods require oauth_issuer_url
 const OAUTH_REDIRECT_REQUIRED: &str = "oauth auth methods require at least one frontend_redirect_uris value";
 const OAUTH_LIFETIME_REQUIRED: &str = "access_token_lifetime and refresh_token_lifetime must be greater than zero";
 const TIMEZONE_REQUIRED: &str = "timezone is required";
-const OLLAMA_URL_REQUIRED: &str = "ollama url is required when the ollama provider is enabled";
 const SMTP_HOST_REQUIRED: &str = "smtp host is required when email sign-in is enabled";
 
 pub(super) fn validate_runtime_config(config: &Sections) -> Result<()> {
@@ -124,21 +129,65 @@ impl WebAuthnConfig {
 
 impl LlmConfig {
     pub(crate) fn validate(&self, enabled: bool) -> Result<()> {
-        if !enabled {
-            return Ok(());
+        if enabled {
+            self.settings()?;
         }
-        if let Some(Provider::Unknown(provider)) = &self.provider {
-            bail!("unknown llm provider {provider:?}");
-        }
-        let url = self.ollama.url.as_deref().unwrap_or_default().trim();
-        ensure!(!url.is_empty(), ApiError::bad_input(OLLAMA_URL_REQUIRED));
-        validate_base_url(url).map_err(|error| ApiError::bad_input(error.to_string()))?;
-        self.ollama
-            .generation
-            .validate()
-            .map_err(|error| ApiError::bad_input(error.to_string()))?;
         Ok(())
     }
+
+    pub(crate) fn settings(&self) -> Result<LlmSettings> {
+        let provider = match &self.provider {
+            Some(Provider::Unknown(provider)) => bail!("unknown llm provider {provider:?}"),
+            Some(Provider::Known(provider)) => *provider,
+            None => LlmProvider::Ollama,
+        };
+        let (url, model, generation, provider_settings) = match provider {
+            LlmProvider::Ollama => (
+                &self.ollama.url,
+                &self.ollama.model,
+                &self.ollama.generation,
+                LlmProviderSettings::Ollama {
+                    think: self.ollama.think,
+                },
+            ),
+            LlmProvider::OpenaiCompatible => (
+                &self.openai_compatible.url,
+                &self.openai_compatible.model,
+                &self.openai_compatible.generation,
+                LlmProviderSettings::OpenaiCompatible {
+                    api_key: self
+                        .openai_compatible
+                        .api_key
+                        .clone()
+                        .filter(|api_key| !api_key.is_empty()),
+                },
+            ),
+        };
+        let url = url.as_deref().unwrap_or_default().trim();
+        ensure!(!url.is_empty(), ApiError::bad_input(llm_url_required(provider)));
+        validate_base_url(provider, url).map_err(|error| ApiError::bad_input(error.to_string()))?;
+        let model = model.trim();
+        ensure!(!model.is_empty(), ApiError::bad_input(llm_model_required(provider)));
+        generation
+            .validate()
+            .map_err(|error| ApiError::bad_input(error.to_string()))?;
+        Ok(LlmSettings {
+            url: url.to_owned(),
+            model: model.to_owned(),
+            generation: generation.clone(),
+            provider: provider_settings,
+        })
+    }
+}
+
+pub(crate) fn llm_url_required(provider: LlmProvider) -> String {
+    let name = provider_name(provider);
+    format!("{name} url is required when the {name} provider is enabled")
+}
+
+pub(crate) fn llm_model_required(provider: LlmProvider) -> String {
+    let name = provider_name(provider);
+    format!("{name} model is required when the {name} provider is enabled")
 }
 
 impl McpConfig {
@@ -165,11 +214,13 @@ impl McpConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        EmailConfig, McpConfig, Sections, WebAuthnConfig, validate_disable_all_auth_issuer, validate_runtime_config,
+        EmailConfig, McpConfig, Sections, WebAuthnConfig, llm_model_required, llm_url_required,
+        validate_disable_all_auth_issuer, validate_runtime_config,
     };
     use crate::{
-        admin::{LlmConfig, LocaleConfig, OllamaConfig, Provider, Section, SecurityConfig},
-        clients::ollama::{BATCH_SIZE_RANGE, GenerationOptions},
+        admin::{LlmConfig, LocaleConfig, OllamaConfig, OpenaiCompatibleConfig, Provider, Section, SecurityConfig},
+        clients::llm::{BATCH_SIZE_RANGE, GenerationOptions, invalid_base_url},
+        schema::LlmProvider,
     };
 
     #[test]
@@ -258,7 +309,15 @@ mod tests {
         );
         assert_eq!(
             LlmConfig::default().validate(true).unwrap_err().to_string(),
-            super::OLLAMA_URL_REQUIRED
+            llm_url_required(LlmProvider::Ollama)
+        );
+        assert_eq!(
+            llm_url_required(LlmProvider::Ollama),
+            "ollama url is required when the ollama provider is enabled"
+        );
+        assert_eq!(
+            llm_model_required(LlmProvider::OpenaiCompatible),
+            "openai-compatible model is required when the openai-compatible provider is enabled"
         );
         assert!(LlmConfig::default().validate(false).is_ok());
         assert_eq!(
@@ -271,9 +330,81 @@ mod tests {
             .to_string(),
             "unknown llm provider \"future-provider\""
         );
+        let openai_compatible = |openai_compatible| LlmConfig {
+            provider: Some(Provider::Known(LlmProvider::OpenaiCompatible)),
+            ollama: OllamaConfig {
+                url: Some("http://localhost:11434".to_owned()),
+                generation: GenerationOptions {
+                    batch_size: 0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            openai_compatible,
+        };
+        assert_eq!(
+            openai_compatible(OpenaiCompatibleConfig::default())
+                .validate(true)
+                .unwrap_err()
+                .to_string(),
+            llm_url_required(LlmProvider::OpenaiCompatible)
+        );
+        assert!(
+            openai_compatible(OpenaiCompatibleConfig::default())
+                .validate(false)
+                .is_ok()
+        );
+        assert_eq!(
+            openai_compatible(OpenaiCompatibleConfig {
+                url: Some("llama:8080/v1".to_owned()),
+                ..Default::default()
+            })
+            .validate(true)
+            .unwrap_err()
+            .to_string(),
+            invalid_base_url(LlmProvider::OpenaiCompatible, "llama:8080/v1")
+        );
+        assert_eq!(
+            openai_compatible(OpenaiCompatibleConfig {
+                url: Some("http://llama:8080/v1".to_owned()),
+                model: "llama3".to_owned(),
+                generation: GenerationOptions {
+                    temperature: 3.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .validate(true)
+            .unwrap_err()
+            .to_string(),
+            "temperature must be between 0.0 and 2.0"
+        );
+        assert_eq!(
+            openai_compatible(OpenaiCompatibleConfig {
+                url: Some("http://llama:8080/v1".to_owned()),
+                model: " ".to_owned(),
+                ..Default::default()
+            })
+            .validate(true)
+            .unwrap_err()
+            .to_string(),
+            llm_model_required(LlmProvider::OpenaiCompatible)
+        );
+        let settings = openai_compatible(OpenaiCompatibleConfig {
+            url: Some(" http://llama:8080/v1 ".to_owned()),
+            model: " llama3 ".to_owned(),
+            ..Default::default()
+        })
+        .settings()
+        .unwrap();
+        assert_eq!(
+            (settings.url.as_str(), settings.model.as_str()),
+            ("http://llama:8080/v1", "llama3")
+        );
         let ollama = |generation| OllamaConfig {
             url: Some("http://localhost:11434".to_owned()),
             model: "llama3".to_owned(),
+            think: false,
             generation,
         };
         assert!(

@@ -57,13 +57,10 @@ export function SettingsPage() {
     return <Navigate replace to={isMobile ? '/settings' : '/settings/general'} />
   }
 
-  if (isMobile) {
-    return <SettingsTabContent tab={activeTabMeta} />
-  }
-
+  // The content keeps its child index across the layout switch, so a breakpoint flip does not remount the tab.
   return (
-    <div className="grid grid-cols-[minmax(190px,240px)_minmax(0,1fr)] gap-3">
-      <SettingsSidebar attentionTabs={attentionTabs} tabs={visibleTabs} />
+    <div className={isMobile ? undefined : 'grid grid-cols-[minmax(190px,240px)_minmax(0,1fr)] gap-3'}>
+      {isMobile ? null : <SettingsSidebar attentionTabs={attentionTabs} tabs={visibleTabs} />}
       <SettingsTabContent tab={activeTabMeta} />
     </div>
   )

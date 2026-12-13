@@ -1,9 +1,11 @@
 import { useRef, useState, type RefObject } from 'react'
-import type { CreateRuleInput, Rule, TransactionUpdates } from '../../types/graphql'
+import type { CreateRuleInput, Rule, RuleMatchInput, TransactionUpdates } from '../../types/graphql'
 import { parseOptionalAmount } from '../../utils/amount'
 import { EMPTY_PART_OPTIONS, ruleSplitInput, ruleSplitIssue, ruleSplitTemplateFromRule, type RuleSplitPartOptions, type RuleSplitDraft, type RuleSplitValueLine } from '../../utils/ruleSplit'
 
 export type RuleMode = 'category' | 'split'
+export type RuleRecurring = 'unchanged' | 'yes' | 'no'
+export type RuleRowKey = 'merchant' | 'original' | 'amount' | 'accounts' | 'rename' | 'tags' | 'recurring' | 'hide'
 
 interface RuleFormValues {
   merchantPattern: string
@@ -15,10 +17,38 @@ interface RuleFormValues {
   merchantName: string
   tagIds: string[]
   shouldHide: boolean
+  recurring: RuleRecurring
   priority: string
 }
 
-type RuleFormInitial = RuleFormValues & { split?: Rule['split'] }
+type RuleFormInitial = Omit<RuleFormValues, 'recurring'> & { shouldBeRecurring?: Rule['shouldBeRecurring']; split?: Rule['split'] }
+
+const ROW_HAS_VALUE: Record<RuleRowKey, (values: RuleFormValues) => boolean> = {
+  merchant: (values) => values.merchantPattern.trim() !== '',
+  original: (values) => values.originalPattern.trim() !== '',
+  amount: (values) => values.amountMin.trim() !== '' || values.amountMax.trim() !== '',
+  accounts: (values) => values.accountIds.length > 0,
+  rename: (values) => values.merchantName.trim() !== '',
+  tags: (values) => values.tagIds.length > 0,
+  recurring: (values) => values.recurring !== 'unchanged',
+  hide: (values) => values.shouldHide,
+}
+
+const ROW_KEYS = Object.keys(ROW_HAS_VALUE) as RuleRowKey[]
+
+function rowsWithValue(values: RuleFormValues) {
+  return ROW_KEYS.filter((key) => ROW_HAS_VALUE[key](values))
+}
+
+function initialShownRows(values: RuleFormValues): ReadonlySet<RuleRowKey> {
+  const keys = rowsWithValue(values)
+  return new Set<RuleRowKey>(keys.length ? keys : ['merchant'])
+}
+
+function initialRecurring(shouldBeRecurring: Rule['shouldBeRecurring']): RuleRecurring {
+  if (shouldBeRecurring == null) return 'unchanged'
+  return shouldBeRecurring ? 'yes' : 'no'
+}
 
 function useRuleSplitTemplate(split: Rule['split']) {
   const [mode, setMode] = useState<RuleMode>(split?.length ? 'split' : 'category')
@@ -75,6 +105,10 @@ export interface RuleFormFieldsState extends RuleFormValues, RuleSplitDraft {
   setMerchantName: (value: string) => void
   setTagIds: (value: string[]) => void
   setShouldHide: (value: boolean) => void
+  setRecurring: (value: RuleRecurring) => void
+  shownRows: ReadonlySet<RuleRowKey>
+  addRow: (key: RuleRowKey) => void
+  removeRow: (key: RuleRowKey) => void
   setPriority: (value: string) => void
 }
 
@@ -88,8 +122,33 @@ export function useRuleFormFields(initial: RuleFormInitial): RuleFormFieldsState
   const [merchantName, setMerchantName] = useState(initial.merchantName)
   const [tagIds, setTagIds] = useState<string[]>(initial.tagIds)
   const [shouldHide, setShouldHide] = useState(initial.shouldHide)
+  const [recurring, setRecurring] = useState(() => initialRecurring(initial.shouldBeRecurring))
   const [priority, setPriority] = useState(initial.priority)
+  const [addedRows, setAddedRows] = useState(() => initialShownRows({ ...initial, recurring }))
   const template = useRuleSplitTemplate(initial.split)
+
+  const shownRows = new Set([...addedRows, ...rowsWithValue({ merchantPattern, originalPattern, amountMin, amountMax, accountIds, categoryId, merchantName, tagIds, shouldHide, recurring, priority })])
+
+  const clearRow: Record<RuleRowKey, () => void> = {
+    merchant: () => setMerchantPattern(''),
+    original: () => setOriginalPattern(''),
+    amount: () => { setAmountMin(''); setAmountMax('') },
+    accounts: () => setAccountIds([]),
+    rename: () => setMerchantName(''),
+    tags: () => setTagIds([]),
+    recurring: () => setRecurring('unchanged'),
+    hide: () => setShouldHide(false),
+  }
+
+  function addRow(key: RuleRowKey) {
+    setAddedRows((current) => new Set(current).add(key))
+    if (key === 'hide') setShouldHide(true)
+  }
+
+  function removeRow(key: RuleRowKey) {
+    setAddedRows((current) => new Set([...current].filter((shown) => shown !== key)))
+    clearRow[key]()
+  }
 
   return {
     ...template,
@@ -102,35 +161,51 @@ export function useRuleFormFields(initial: RuleFormInitial): RuleFormFieldsState
     merchantName, setMerchantName,
     tagIds, setTagIds,
     shouldHide, setShouldHide,
+    recurring, setRecurring,
+    shownRows, addRow, removeRow,
     priority, setPriority,
   }
 }
 
-// The pattern/account/amount/change fields are shared by CreateRuleInput and
-// UpdateRuleInput; only set keys that the user actually filled in.
-type SharedRuleInput = Pick<CreateRuleInput, 'merchantPattern' | 'originalPattern' | 'accountIds' | 'amountMin' | 'amountMax' | 'split'> & { changes: TransactionUpdates }
+export type RuleConditionValues = Pick<RuleFormValues, 'merchantPattern' | 'originalPattern' | 'amountMin' | 'amountMax' | 'accountIds'>
+
+export function ruleConditionsFromFields(fields: RuleConditionValues): RuleMatchInput {
+  const conditions: RuleMatchInput = {}
+  const trimmedMerchant = fields.merchantPattern.trim()
+  const trimmedOriginal = fields.originalPattern.trim()
+  if (trimmedMerchant) conditions.merchantPattern = trimmedMerchant
+  if (trimmedOriginal) conditions.originalPattern = trimmedOriginal
+  if (fields.accountIds.length) conditions.accountIds = fields.accountIds
+  const parsedMin = parseOptionalAmount(fields.amountMin)
+  const parsedMax = parseOptionalAmount(fields.amountMax)
+  if (parsedMin !== undefined) conditions.amountMin = parsedMin
+  if (parsedMax !== undefined) conditions.amountMax = parsedMax
+  return conditions
+}
+
+type SharedRuleInput = RuleMatchInput & Pick<CreateRuleInput, 'split'> & { changes: TransactionUpdates }
 
 export function ruleInputFromFields(fields: RuleFormFieldsState): SharedRuleInput {
-  const input: SharedRuleInput = { changes: {} }
+  const input: SharedRuleInput = { ...ruleConditionsFromFields(fields), changes: {} }
   if (fields.mode === 'split') input.split = ruleSplitInput(fields)
   else if (fields.categoryId) input.changes.categoryId = fields.categoryId
   if (fields.tagIds.length) input.changes.tagIds = fields.tagIds
   const trimmedMerchantName = fields.merchantName.trim()
   if (trimmedMerchantName) input.changes.merchantName = trimmedMerchantName
-  const trimmedMerchant = fields.merchantPattern.trim()
-  const trimmedOriginal = fields.originalPattern.trim()
-  if (trimmedMerchant) input.merchantPattern = trimmedMerchant
-  if (trimmedOriginal) input.originalPattern = trimmedOriginal
-  if (fields.accountIds.length) input.accountIds = fields.accountIds
-  const parsedMin = parseOptionalAmount(fields.amountMin)
-  const parsedMax = parseOptionalAmount(fields.amountMax)
-  if (parsedMin !== undefined) input.amountMin = parsedMin
-  if (parsedMax !== undefined) input.amountMax = parsedMax
+  if (fields.shouldHide) input.changes.isHidden = true
+  if (fields.recurring !== 'unchanged') input.changes.isRecurring = fields.recurring === 'yes'
   return input
 }
 
-export function canSubmitRule(fields: RuleFormFieldsState, hasRecurringAction = false) {
-  if (!fields.merchantPattern.trim() && !fields.originalPattern.trim()) return false
-  if (fields.mode === 'split') return fields.templateIssue === null
-  return !!fields.categoryId || !!fields.merchantName.trim() || fields.tagIds.length > 0 || fields.shouldHide || hasRecurringAction
+type RuleIssueFields = Pick<RuleFormFieldsState, 'merchantPattern' | 'originalPattern' | 'mode' | 'templateIssue' | 'categoryId' | 'merchantName' | 'tagIds' | 'shouldHide' | 'recurring'>
+
+export function ruleFormIssue(fields: RuleIssueFields): string | null {
+  if (!fields.merchantPattern.trim() && !fields.originalPattern.trim()) return 'Add a merchant or original name pattern.'
+  if (fields.mode === 'split') return fields.templateIssue
+  const hasChange = !!fields.categoryId || !!fields.merchantName.trim() || fields.tagIds.length > 0 || fields.shouldHide || fields.recurring !== 'unchanged'
+  return hasChange ? null : 'Choose at least one change.'
+}
+
+export function canSubmitRule(fields: RuleIssueFields) {
+  return ruleFormIssue(fields) === null
 }

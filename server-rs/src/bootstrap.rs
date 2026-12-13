@@ -7,10 +7,10 @@ use tokio::{net::TcpListener, sync::mpsc::Receiver, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    accounts::{self, AccountsCreated, EventBus, LinkService, PlaidClientFactory, SimpleFinService},
+    accounts::{self, AccountsCreated, CoinbaseService, EventBus, LinkService, PlaidClientFactory, SimpleFinService},
     admin::{self, Inviter, Manager, RuntimeTargets, Sections},
     auth,
-    clients::{debank::Debank, simplefin::SimpleFinClient, yfinance::YFinance},
+    clients::{coinbase::Coinbase, debank::Debank, simplefin::SimpleFinClient, yfinance::YFinance},
     config::{Config, MasterPassword},
     database::{open_database, run_retention_sweep, run_sqlite_optimize},
     graph::Resolver,
@@ -20,8 +20,8 @@ use crate::{
     transactions::{PlaidSync, SimpleFinSync, Syncer},
     utils::{future::BoxFuture, http::serve_until_done},
     wealth::{
-        self, DebankSyncAdapter, ManualSyncAdapter, PlaidSyncAdapter, RealEstateSyncAdapter, SimpleFinSyncAdapter,
-        WealthService, YahooPriceProvider, balancesync,
+        self, CoinbaseSyncAdapter, DebankSyncAdapter, ManualSyncAdapter, PlaidSyncAdapter, RealEstateSyncAdapter,
+        SimpleFinSyncAdapter, WealthService, YahooPriceProvider, balancesync,
     },
 };
 
@@ -49,6 +49,7 @@ struct SyncLoops {
 struct Clients {
     plaid: PlaidClientFactory,
     simplefin: SimpleFinClient,
+    coinbase: Coinbase,
     prices: YahooPriceProvider,
 }
 
@@ -86,6 +87,7 @@ impl App {
         let clients = Clients {
             plaid: PlaidClientFactory::new(pool.clone()),
             simplefin: SimpleFinClient::new()?,
+            coinbase: Coinbase::new()?,
             prices: YahooPriceProvider::new(pool.clone())?,
         };
         let events = EventBus::default();
@@ -116,6 +118,7 @@ impl App {
         let Clients {
             plaid,
             simplefin,
+            coinbase,
             prices,
         } = clients;
         let linker = Arc::new(LinkService {
@@ -127,6 +130,11 @@ impl App {
         let simplefin = Arc::new(SimpleFinService {
             pool: pool.clone(),
             client: simplefin,
+            events: events.clone(),
+        });
+        let coinbase = Arc::new(CoinbaseService {
+            pool: pool.clone(),
+            client: coinbase,
             events,
         });
         let timezone = auth.timezone_cache();
@@ -141,6 +149,7 @@ impl App {
             wealth,
             linker,
             simplefin,
+            coinbase,
             admin: Arc::new(admin),
             syncer: Arc::clone(&syncer),
             manual_snapshots,
@@ -270,6 +279,7 @@ fn wealth_adapters(
             pool.clone(),
             clients.simplefin.clone(),
         )),
+        Arc::new(CoinbaseSyncAdapter::with_client(pool.clone(), clients.coinbase.clone())),
         Arc::new(RealEstateSyncAdapter::new(pool.clone())),
         manual_snapshots,
     ])

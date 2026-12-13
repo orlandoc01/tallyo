@@ -8,7 +8,7 @@ Rust server for [Tallyo](../README.md). A single `tallyo` binary that:
 - exposes an optional MCP server for AI assistants.
 
 ```
-Plaid / SimpleFIN / DeBank / Yahoo ──► sync loops ──► SQLite (SQLCipher)
+Plaid / SimpleFIN / DeBank / Coinbase / Yahoo ──► sync loops ──► SQLite (SQLCipher)
                                                         │
                     HTTP server (GraphQL + REST + OAuth + MCP + embedded SPA)
 ```
@@ -37,7 +37,7 @@ Plaid / SimpleFIN / DeBank / Yahoo ──► sync loops ──► SQLite (SQLCip
 - [async-graphql](https://async-graphql.github.io) — schema-first GraphQL; the schema lives in [`../schema/*.graphql`](../schema) and `tools/graphql-gen` emits the Rust types and resolver traits from it
 - SQLite via [sqlx](https://github.com/launchbadge/sqlx) with bundled SQLCipher for at-rest encryption
 - Hand-rolled OAuth 2.1 provider (PKCE-only, ES256 JWTs via `jsonwebtoken` + `p256`), passkeys via `webauthn-rs-core`
-- `reqwest` clients for Plaid, SimpleFIN Bridge, DeBank, Yahoo Finance, and Ollama in `src/clients/`
+- `reqwest` clients for Plaid, SimpleFIN Bridge, DeBank, Coinbase, Yahoo Finance, and Ollama in `src/clients/`
 - [rmcp](https://github.com/modelcontextprotocol/rust-sdk) streamable-HTTP MCP server
 - sqlc for generated, typed database access (static and dynamic queries via the [`sqlc-gen-rust`](https://github.com/orlandoc01/sqlc-gen-rust) plugin)
 
@@ -74,7 +74,7 @@ server-rs/
     │   └── oauth/          #   Google, email OTP/magic link, WebAuthn), roles/scopes, JWT
     ├── handler/            # HTTP router, GraphQL handler, SPA serving, CSV import/export
     ├── middleware/         # request logging, security headers, per-IP rate limiting
-    ├── clients/            # stateless API adapters: Plaid, SimpleFIN, DeBank, Yahoo, Ollama
+    ├── clients/            # stateless API adapters: Plaid, SimpleFIN, DeBank, Coinbase, Yahoo, Ollama
     ├── database/           # SQLite open/pragmas, SQLCipher, seeds, generated SQL
     │   └── queries.rs      #   sqlc-generated (make generate)
     ├── schema/generated*   # graphql-gen output: enums, inputs, objects, resolver traits
@@ -83,7 +83,7 @@ server-rs/
     ├── transactions/       # transactions, categories, rules, spending, import, recurring
     │   └── sync/           #   Plaid/SimpleFIN sync + rules → Plaid mapping → Ollama LLM
     ├── wealth/             # assets, holdings, snapshots, net worth, Yahoo pricing
-    │   ├── adapters/       #   Plaid, SimpleFIN, DeBank, manual, real estate sync adapters
+    │   ├── adapters/       #   Plaid, SimpleFIN, DeBank, Coinbase, manual, real estate sync adapters
     │   └── balancesync/    #   scheduled balance snapshot loop
     ├── budgets/            # budget CRUD + reports
     ├── credit_cards/       # per-owner credit card statistics over CREDIT accounts
@@ -225,12 +225,12 @@ Env vars cover only what's needed before the database opens: `DB_PATH`, `DB_ENCR
 |---------|----------|
 | `authorization` | OAuth issuer URL, frontend redirect URIs, token lifetimes, dev CORS origins, master password |
 | `googleAuthn` / `emailCodeAuthn` / `passKeyAuthn` | Sign-in providers (Google OAuth, SMTP for OTP/magic links, WebAuthn relying party) |
-| `llmCategorization` | Ollama transaction categorization: enabled, URL, model, and generation options (batch size 1–200, think, temperature 0–2, max output tokens 64–65535 and at least 20 × batch size, request timeout 10–3600 s). `Query.ollamaModels(url)` backs the settings Test connection button (`GET /api/tags`) |
+| `llmCategorization` | LLM transaction categorization: enabled, provider (`OLLAMA` or `OPENAI_COMPATIBLE`), and one block per provider with URL, model, and generation options (batch size 1–200, temperature 0–2, max output tokens 64–65535 and at least 20 × batch size, request timeout 10–3600 s; `think` for Ollama, an optional bearer API key for OpenAI-compatible, whose URL includes the version prefix such as `/v1`). Only the selected provider's block is validated. `Query.llmModels(provider, url, apiKey)` backs the settings Test connection button (Ollama `GET /api/tags`, OpenAI-compatible `GET {url}/models`); it sends the saved key only to the saved URL's origin. `Query.ollamaModels(url)` remains for older clients |
 | `mcp` | MCP server enable + allowed dynamic-client redirect hosts |
 | `security` | Trusted proxy CIDRs |
 | `general` | Disable transaction tracking (hide transaction UI and skip background transaction + recurring sync polling), disable wealth tracking (hide wealth UI and skip background wealth adapter + portfolio polling) |
 | `locale` | Timezone |
-| `experimental` | Instance-wide switches for features in development, all off by default: `taxes` (tax projections) and `creditCardsExtended` (credit card details). Off hides the feature in the web app and withholds its MCP surface: the tax tools and `credit_card_stats` are absent from `tools/list` and a direct call fails as an unknown tool, and `list_accounts`, `update_account` and `create_manual_account` drop `creditCard` from their descriptions, input schemas and output and reject it as input. A switch is not an access control: GraphQL, scopes, stored data and the annual-fee roll-forward job are unaffected. Any signed-in user reads the switches through `Query.experimentalConfiguration` (`read:owners`) |
+| `experimental` | Instance-wide switches for features in development, all off by default: `taxes` (tax projections), `creditCardsExtended` (credit card details), `coinbase` (Coinbase account linking; the server gates nothing on it, and accounts already linked keep syncing when it is off) and `openaiCompatible` (OpenAI-compatible LLM categorization backends; while on, `llmCategorization.allowedProviders` lists `OPENAI_COMPATIBLE` so the web app offers it, and nothing else is gated: a saved provider keeps running and can still be saved when it is off). Off hides the feature in the web app and withholds its MCP surface: the tax tools and `credit_card_stats` are absent from `tools/list` and a direct call fails as an unknown tool, and `list_accounts`, `update_account` and `create_manual_account` drop `creditCard` from their descriptions, input schemas and output and reject it as input. A switch is not an access control: GraphQL, scopes, stored data and the annual-fee roll-forward job are unaffected. Any signed-in user reads the switches through `Query.experimentalConfiguration` (`read:owners`) |
 
 ## Authentication
 
@@ -279,7 +279,7 @@ Never hand-edit generated files: `src/database/queries.rs`, `src/schema/generate
 - `make coverage` is the bar: `cargo llvm-cov` with a minimum line-coverage threshold (`main.rs` and the generated queries are excluded from the measurement).
 - Tests live in `#[cfg(test)]` modules next to the code; larger suites sit in `tests.rs` / `tests/` siblings (`src/graph/tests`, `src/handler/tests`, `src/mcpserver/tests`, `src/database/queries_tests`).
 - Database tests open an in-memory SQLite pool through `database::dbtest`; HTTP tests drive the axum router with `tower::ServiceExt`; external APIs are stubbed with `wiremock`, and passkeys with `webauthn-authenticator-rs`'s soft passkey.
-- Shared test helpers (store fixtures, Plaid/SimpleFIN/DeBank mocks) live in `src/testutil/`.
+- Shared test helpers (store fixtures, Plaid/SimpleFIN/DeBank/Coinbase mocks) live in `src/testutil/`.
 
 ### Sandbox instance
 

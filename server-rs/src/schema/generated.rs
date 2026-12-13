@@ -154,6 +154,10 @@ pub enum AssetSourceAdapter {
     #[serde(rename = "DEBANK")]
     #[strum(serialize = "DEBANK")]
     Debank,
+    #[graphql(name = "COINBASE")]
+    #[serde(rename = "COINBASE")]
+    #[strum(serialize = "COINBASE")]
+    Coinbase,
 }
 
 #[derive(
@@ -442,6 +446,10 @@ pub enum LlmProvider {
     #[serde(rename = "OLLAMA")]
     #[strum(serialize = "OLLAMA")]
     Ollama,
+    #[graphql(name = "OPENAI_COMPATIBLE")]
+    #[serde(rename = "OPENAI_COMPATIBLE")]
+    #[strum(serialize = "OPENAI_COMPATIBLE")]
+    OpenaiCompatible,
 }
 
 #[derive(
@@ -1557,6 +1565,12 @@ pub struct ExperimentalConfigurationInput {
     #[graphql(name = "creditCardsExtended")]
     #[serde(rename = "creditCardsExtended")]
     pub credit_cards_extended: bool,
+    #[graphql(name = "coinbase")]
+    #[serde(rename = "coinbase")]
+    pub coinbase: bool,
+    #[graphql(name = "openaiCompatible")]
+    #[serde(rename = "openaiCompatible")]
+    pub openai_compatible: bool,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1602,6 +1616,27 @@ pub struct HistoricalNetWorthInput {
     #[graphql(name = "filters")]
     #[serde(rename = "filters")]
     pub filters: Option<NetWorthInput>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "LinkCoinbaseInput")]
+#[serde(deny_unknown_fields)]
+pub struct LinkCoinbaseInput {
+    #[graphql(name = "keyName")]
+    #[serde(rename = "keyName")]
+    pub key_name: String,
+    /// ECDSA P-256 private key in PEM form, or the base64 Ed25519 key. Stored server-side, never returned.
+    #[graphql(name = "privateKey")]
+    #[serde(rename = "privateKey")]
+    pub private_key: String,
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    /// Human-readable label; defaults to "Coinbase".
+    #[graphql(name = "label")]
+    #[serde(rename = "label")]
+    pub label: Option<String>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1669,6 +1704,10 @@ pub struct LlmCategorizationConfigurationInput {
     #[graphql(name = "ollama")]
     #[serde(rename = "ollama")]
     pub ollama: OllamaProviderConfigurationInput,
+    /// Omit to keep the stored OpenAI-compatible settings.
+    #[graphql(name = "openaiCompatible")]
+    #[serde(rename = "openaiCompatible")]
+    pub openai_compatible: Option<OpenaiCompatibleProviderConfigurationInput>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -1757,6 +1796,36 @@ pub struct OllamaProviderConfigurationInput {
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "OpenaiCompatibleProviderConfigurationInput")]
+#[serde(deny_unknown_fields)]
+pub struct OpenaiCompatibleProviderConfigurationInput {
+    #[graphql(name = "url")]
+    #[serde(rename = "url")]
+    pub url: Option<String>,
+    #[graphql(name = "model")]
+    #[serde(rename = "model")]
+    pub model: String,
+    /// Send the obfuscated value to keep the stored key; null clears it. Keeping the stored key is refused when `url`
+    /// has a different origin (scheme, host and port) than the stored URL: send the key itself to use a different server.
+    #[graphql(name = "apiKey")]
+    #[serde(rename = "apiKey")]
+    pub api_key: Option<String>,
+    /// Omit to keep the server default.
+    #[graphql(name = "batchSize")]
+    #[serde(rename = "batchSize")]
+    pub batch_size: Option<i32>,
+    #[graphql(name = "temperature")]
+    #[serde(rename = "temperature")]
+    pub temperature: Option<f64>,
+    #[graphql(name = "maxOutputTokens")]
+    #[serde(rename = "maxOutputTokens")]
+    pub max_output_tokens: Option<i32>,
+    #[graphql(name = "requestTimeoutSeconds")]
+    #[serde(rename = "requestTimeoutSeconds")]
+    pub request_timeout_seconds: Option<i32>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "PassKeyAuthnConfigurationInput")]
 #[serde(deny_unknown_fields)]
 pub struct PassKeyAuthnConfigurationInput {
@@ -1831,6 +1900,29 @@ pub struct ResolveBalanceReviewInput {
     #[graphql(name = "action")]
     #[serde(rename = "action")]
     pub action: BalanceReviewAction,
+}
+
+/// Conditions of a rule, as the rule form holds them. Nothing is saved.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "RuleMatchInput")]
+#[serde(deny_unknown_fields)]
+pub struct RuleMatchInput {
+    #[graphql(name = "merchantPattern")]
+    #[serde(rename = "merchantPattern")]
+    pub merchant_pattern: Option<String>,
+    #[graphql(name = "originalPattern")]
+    #[serde(rename = "originalPattern")]
+    pub original_pattern: Option<String>,
+    #[graphql(name = "accountIds")]
+    #[serde(rename = "accountIds")]
+    #[schemars(with = "Option<Vec<crate::ids::GlobalId>>")]
+    pub account_ids: Option<Vec<async_graphql::ID>>,
+    #[graphql(name = "amountMin")]
+    #[serde(rename = "amountMin")]
+    pub amount_min: Option<crate::money::Cents>,
+    #[graphql(name = "amountMax")]
+    #[serde(rename = "amountMax")]
+    pub amount_max: Option<crate::money::Cents>,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -2345,6 +2437,22 @@ pub struct UpdateCategoryInput {
     #[graphql(name = "plaidPFC2Codes")]
     #[serde(rename = "plaidPFC2Codes")]
     pub plaid_pfc2_codes: Option<Vec<String>>,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateCoinbaseKeyInput")]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCoinbaseKeyInput {
+    #[graphql(name = "connectionId")]
+    #[serde(rename = "connectionId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub connection_id: async_graphql::ID,
+    #[graphql(name = "keyName")]
+    #[serde(rename = "keyName")]
+    pub key_name: String,
+    #[graphql(name = "privateKey")]
+    #[serde(rename = "privateKey")]
+    pub private_key: String,
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]

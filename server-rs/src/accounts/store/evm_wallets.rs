@@ -2,15 +2,17 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
-use rand::RngCore;
 use sqlx::{Executor, Sqlite, SqlitePool};
 
 use crate::{
-    accounts::{Account, AccountType, ConnectionRecord, EvmWallet, SourceTable, normalize_evm_chain_ids},
+    accounts::{Account, ConnectionRecord, EvmWallet, SourceTable, normalize_evm_chain_ids},
     database::{self, queries},
 };
 
-use super::{account_by_id, connection_by_id, owner_by_id};
+use super::{
+    owner_by_id,
+    wallet_connections::{insert_wallet_connection, wallet_connection},
+};
 
 pub async fn create_evm_wallet(
     pool: &SqlitePool,
@@ -26,11 +28,7 @@ pub async fn create_evm_wallet(
     let name = if label.is_empty() { truncate_address(&address) } else { label.to_owned() };
     let wallet_label = label.to_owned();
     let chain_ids = normalize_evm_chain_ids(chain_ids).join(",");
-    let external_id = random_id();
-    let stored_name = name.clone();
-    let source_table = SourceTable::EvmWallets.to_string();
-    let account_type = AccountType::CryptoWallet.to_string();
-    let (_wallet_id, connection_id, account_id) = database::with_tx(pool, |transaction| {
+    let ids = database::with_tx(pool, |transaction| {
         Box::pin(async move {
             let wallet_id = queries::insert_evm_wallet(
                 &mut **transaction,
@@ -43,42 +41,11 @@ pub async fn create_evm_wallet(
             .await
             .context("insert evm_wallet")?
             .id;
-            let connection_id = queries::upsert_connection(
-                &mut **transaction,
-                queries::UpsertConnectionParams {
-                    source_table: &source_table,
-                    source_id: wallet_id,
-                    name: Some(&stored_name),
-                    owner_id,
-                },
-            )
-            .await
-            .context("insert connection")?
-            .id;
-            let account_id = queries::insert_linked_account(
-                &mut **transaction,
-                queries::InsertLinkedAccountParams {
-                    external_id: &external_id,
-                    connection_id: Some(connection_id),
-                    owner_id,
-                    name: &stored_name,
-                    r#type: &account_type,
-                },
-            )
-            .await
-            .context("insert evm account")?
-            .id;
-            Ok((wallet_id, connection_id, account_id))
+            insert_wallet_connection(transaction, SourceTable::EvmWallets, wallet_id, &name, owner_id).await
         })
     })
     .await?;
-    let connection = connection_by_id(pool, connection_id)
-        .await?
-        .ok_or_else(|| anyhow!("connection {connection_id} not found"))?;
-    let account = account_by_id(pool, account_id)
-        .await?
-        .ok_or_else(|| anyhow!("account {account_id} not found"))?;
-    Ok((connection, account))
+    wallet_connection(pool, ids).await
 }
 
 pub async fn evm_wallet_by_connection_id(pool: &SqlitePool, connection_id: i64) -> Result<Option<EvmWallet>> {
@@ -189,12 +156,6 @@ pub fn truncate_address(address: &str) -> String {
         return address.to_owned();
     }
     format!("{}…{}", &address[..6], &address[address.len() - 4..])
-}
-
-fn random_id() -> String {
-    let mut bytes = [0; 16];
-    rand::rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
 }
 
 #[cfg(test)]

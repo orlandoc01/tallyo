@@ -1,6 +1,8 @@
 mod accounts;
 mod admin;
 mod budgets;
+mod coinbase;
+mod coinbase_keys;
 mod configuration;
 mod credit_cards;
 mod fields;
@@ -24,12 +26,12 @@ use sqlx::SqlitePool;
 use super::{GraphSchema, Resolver, build_schema, loaders::BATCHES};
 use crate::{
     accounts::{
-        EventBus, LinkService, Owner, PlaidClientFactory, SimpleFinService, UpsertAccount,
+        CoinbaseService, EventBus, LinkService, Owner, PlaidClientFactory, SimpleFinService, UpsertAccount,
         simplefin_types::UpsertSimpleFinConnectionParams, store as accounts_store,
     },
     admin::{Manager, Service as AdminService},
     auth::{ALL_SCOPES, Identity, Scope},
-    clients::simplefin::SimpleFinClient,
+    clients::{coinbase::Coinbase, simplefin::SimpleFinClient},
     config::{Authorization, Config},
     database::dbtest,
     ids::{GlobalId, GlobalIdType},
@@ -279,6 +281,11 @@ pub(super) fn resolver(pool: SqlitePool) -> Resolver {
         simplefin: Arc::new(SimpleFinService {
             pool: pool.clone(),
             client: SimpleFinClient::unrestricted().unwrap(),
+            events: events.clone(),
+        }),
+        coinbase: Arc::new(CoinbaseService {
+            pool: pool.clone(),
+            client: Coinbase::new().unwrap(),
             events,
         }),
         admin: Arc::new(AdminService::new(pool.clone(), manager)),

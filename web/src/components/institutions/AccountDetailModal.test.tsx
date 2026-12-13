@@ -1,3 +1,4 @@
+import { EXPERIMENTAL_ALL_OFF } from '../../auth/authContextValue'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { graphql, HttpResponse } from 'msw'
@@ -284,7 +285,7 @@ describe('AccountDetailModal', () => {
   })
 
   it.each([
-    ['off', { taxes: true, creditCardsExtended: false }],
+    ['off', { ...EXPERIMENTAL_ALL_OFF, taxes: true }],
     ['not loaded', null],
   ])('hides card fields and meta rows and never sends creditCard while the experiment is %s', async (_, experimental) => {
     const user = userEvent.setup()
@@ -319,7 +320,7 @@ describe('AccountDetailModal', () => {
       return HttpResponse.json({ data: { updateAccount: { __typename: 'UpdateAccountPayload', account } } })
     }))
     render(
-      <TestProviders auth={{ experimental: { taxes: true, creditCardsExtended: false } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+      <TestProviders auth={{ experimental: { ...EXPERIMENTAL_ALL_OFF, taxes: true } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
         <AccountDetailModal account={card} onClose={vi.fn()} />
       </TestProviders>,
     )
@@ -340,7 +341,7 @@ describe('AccountDetailModal', () => {
     const card = accounts.find((item) => item.id === 'acct-4')!
     const invalidCard = { ...card, details: { ...card.details!, creditLimit: -5 } }
     render(
-      <TestProviders auth={{ experimental: { taxes: true, creditCardsExtended: false } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
+      <TestProviders auth={{ experimental: { ...EXPERIMENTAL_ALL_OFF, taxes: true } }} initialEntries={['/accounts/acct-4/info']} withGraphql>
         <AccountDetailModal account={invalidCard} onClose={vi.fn()} />
       </TestProviders>,
     )

@@ -24,12 +24,19 @@ import type { Account, EVMWallet, PlaidItem } from '../../types/graphql'
 
 vi.mock('../../hooks/usePermissions', async () => (await import('../../test/permissions')).allowAllPermissions())
 
-vi.mock('react-plaid-link', () => ({
-  usePlaidLink: ({ onSuccess, token }: { onSuccess: (publicToken: string, metadata: { institution: { institution_id: string; name: string } }) => void; token: string | null }) => ({
-    open: () => onSuccess('public-token', { institution: { institution_id: 'ins_10', name: 'American Express' } }),
-    ready: Boolean(token),
-  }),
-}))
+type PlaidOnSuccess = (publicToken: string, metadata: { institution: { institution_id: string; name: string } }) => void
+
+vi.mock('react-plaid-link', () => {
+  let onPlaidSuccess: PlaidOnSuccess
+  const open = () => onPlaidSuccess('public-token', { institution: { institution_id: 'ins_10', name: 'American Express' } })
+
+  return {
+    usePlaidLink: ({ onSuccess, token }: { onSuccess: PlaidOnSuccess; token: string | null }) => {
+      onPlaidSuccess = onSuccess
+      return { open, ready: Boolean(token) }
+    },
+  }
+})
 
 function renderAccountsPage() {
   return render(<AccountsPage />, { wrapper: InstitutionProviderWithRouter })

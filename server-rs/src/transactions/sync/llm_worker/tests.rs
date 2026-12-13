@@ -10,12 +10,12 @@ use wiremock::{
 
 use super::LlmWorker;
 use crate::{
-    clients::ollama::GenerationOptions,
+    clients::{llm::GenerationOptions, openai::OpenaiClient},
     database::{dbtest, queries},
     money::Cents,
-    testutil::transactions,
+    testutil::{llm_classification, openai_mock, transactions},
     transactions::{
-        llm::{Confidence, LlmResult, OllamaCategorizer},
+        llm::{Confidence, LlmCategorizer, LlmClient, LlmResult},
         store::llm_store,
     },
 };
@@ -144,12 +144,77 @@ async fn disabling_waits_for_reprocess_staging() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn categorizes_staged_transactions_through_an_openai_compatible_backend() -> Result<()> {
+    let pool = dbtest::open().await?;
+    let server = MockServer::start().await;
+    let category_id = queries::categories_for_llm(&pool).await?[0].id;
+    openai_mock::mount_chat_completion(&server, openai_mock::classification(category_id)).await;
+    let ids = stage_transactions(&pool, &["Coffee"]).await?;
+    let worker = openai_worker(&pool, &openai_mock::base_url(&server)).await?;
+
+    worker.drain().await;
+
+    let health = worker.health_snapshot().await.health;
+    assert_eq!(health.last_error, None);
+    assert!(health.last_success_at.is_some());
+    assert_eq!(
+        transaction_state(&pool, ids[0]).await?,
+        TransactionState {
+            category_id,
+            is_reviewed: true,
+            pfc2_categorized: false,
+            staged_for_llm: false,
+        }
+    );
+    assert_eq!(
+        openai_mock::sent_authorization(&server).await,
+        [Some(format!("Bearer {}", openai_mock::API_KEY))]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_openai_compatible_connection_check_records_the_error() -> Result<()> {
+    let pool = dbtest::open().await?;
+    let server = MockServer::start().await;
+    openai_mock::mount_chat_completion(&server, ResponseTemplate::new(401)).await;
+    let worker = openai_worker(&pool, &openai_mock::base_url(&server)).await?;
+
+    worker.drain().await;
+
+    let snapshot = worker.health_snapshot().await;
+    assert!(snapshot.enabled);
+    assert_eq!(
+        snapshot.health.last_error.as_deref(),
+        Some("llm connection check: openai-compatible returned 401")
+    );
+    assert_eq!(snapshot.health.last_success_at, None);
+    Ok(())
+}
+
+async fn openai_worker(pool: &sqlx::SqlitePool, base_url: &str) -> Result<Arc<LlmWorker>> {
+    let worker = Arc::new(LlmWorker::new(pool.clone()));
+    worker
+        .enable(LlmCategorizer {
+            client: LlmClient::OpenaiCompatible(OpenaiClient::new(
+                base_url,
+                "test",
+                Some(openai_mock::API_KEY.to_owned()),
+                GenerationOptions::default(),
+            )?),
+            categories: llm_store::categories_for_llm(pool).await?,
+        })
+        .await;
+    Ok(worker)
+}
+
 pub(super) async fn categorizer(
     pool: &sqlx::SqlitePool,
     base_url: &str,
     options: GenerationOptions,
-) -> Result<OllamaCategorizer> {
-    OllamaCategorizer::new(pool, base_url, "test", options).await
+) -> Result<LlmCategorizer> {
+    LlmCategorizer::new(pool, base_url, "test", options).await
 }
 
 pub(super) async fn configured_worker(
@@ -183,9 +248,7 @@ pub(super) async fn mount_generate(server: &MockServer, response: ResponseTempla
 }
 
 pub(super) fn classification(category_id: i64) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "response": format!("{{\"classifications\":[{{\"transaction_index\":1,\"category_id\":{category_id},\"confidence\":\"high\"}}]}}"),
-    }))
+    ResponseTemplate::new(200).set_body_json(json!({"response": llm_classification(category_id)}))
 }
 
 #[derive(Debug, PartialEq, sqlx::FromRow)]

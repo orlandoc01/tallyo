@@ -28,7 +28,7 @@ import { useQueryParamState } from '../hooks/useQueryParamState'
 import type { Account, Connection, ConnectionProvider, PlaidItem } from '../types/graphql'
 
 const MANUAL_CARD_TITLE = 'Manual accounts'
-const PROVIDER_ORDER: Record<NonNullable<ConnectionProvider['__typename']>, number> = { PlaidItem: 0, SimpleFinConnection: 1, EVMWallet: 2 }
+const PROVIDER_ORDER: Record<NonNullable<ConnectionProvider['__typename']>, number> = { PlaidItem: 0, SimpleFinConnection: 1, EVMWallet: 2, CoinbaseConnection: 3 }
 
 function providerRank(connection: Connection) {
   const typename = connection.provider?.__typename
@@ -140,6 +140,7 @@ export function AccountsPage() {
           items={visibleInstitutions}
           onAccountClick={openAccount}
           onAddManualAccount={canWriteAccounts ? (connectionId, institutionName) => setManualAccountInfo({ connectionId, institutionName }) : undefined}
+          onCoinbaseKeyReplaced={canWriteAccounts ? () => setMessage('Coinbase API key replaced.') : undefined}
           onDeleteConnection={canWriteAccounts ? handleDeleteConnection : undefined}
           onDisconnect={canWriteAccounts ? (connection: Connection) => handleConnectionActiveChange(connection, false) : undefined}
           onReconnect={canWriteAccounts ? (connection: Connection) => handleConnectionActiveChange(connection, true) : undefined}

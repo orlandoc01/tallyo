@@ -242,6 +242,12 @@ describe('AssetEditModal', () => {
     expect(screen.getByText('sec-vffvx')).toBeTruthy()
   })
 
+  it('labels a Coinbase adapter source', () => {
+    renderModal({ ...securityAsset, adapterSources: [{ sourceAdapter: 'COINBASE', sourceId: 'coinbase:VFFVX' }] }, { activeTab: 'tracking' })
+    expect(screen.getByText('Coinbase')).toBeTruthy()
+    expect(screen.getByText('coinbase:VFFVX')).toBeTruthy()
+  })
+
   it('merges the current asset into another same-type asset', async () => {
     const onClose = vi.fn()
     const onUpdate = vi.fn()

@@ -91,6 +91,7 @@ ORDER BY ra.rule_id, o.name, a.name;
 
 -- Used by transactions/db rule create/update to collect transaction ids for retroactive
 -- application; mirrors AutoRuleResult's instr()-based matching.
+-- RuleMatchPreviewTransactions repeats this predicate: change the two together.
 -- name: RetroactiveRuleTransactionIDs :many
 SELECT t.id
 FROM transactions t
@@ -106,6 +107,29 @@ WHERE
   -- :if @account_ids
   AND t.account_id IN (sqlc.slice('account_ids'))
 ;
+
+-- Used by the ruleMatchPreview query: the newest posted, unstaged matches at or after the cutoff,
+-- each row carrying the count of all of them. Shares RetroactiveRuleTransactionIDs' predicate:
+-- change the two together.
+-- name: RuleMatchPreviewTransactions :many
+SELECT t.id, COUNT(*) OVER () AS total_count
+FROM transactions t
+WHERE
+  t.is_split = 0
+  AND t.parent_id IS NULL
+  AND (
+    instr(lower(coalesce(t.merchant_name, t.original_name, '')), @merchant_pattern) > 0 -- :if @merchant_pattern
+    OR instr(lower(coalesce(t.original_name, '')), @original_pattern) > 0 -- :if @original_pattern
+  )
+  AND t.amount_cents >= @amount_min -- :if @amount_min
+  AND t.amount_cents <= @amount_max -- :if @amount_max
+  AND t.pending = 0
+  AND t.staged_for_llm = 0
+  AND t.datetime >= @cutoff
+  -- :if @account_ids
+  AND t.account_id IN (sqlc.slice('account_ids'))
+ORDER BY t.datetime DESC, t.id DESC
+LIMIT 4;
 
 -- Used by createRule/updateRule to replace a rule's split template; the line tags cascade.
 -- name: DeleteRuleSplitLines :exec

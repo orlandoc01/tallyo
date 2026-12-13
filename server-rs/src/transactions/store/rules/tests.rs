@@ -147,3 +147,49 @@ async fn manages_rules_filters_relations_and_retroactive_updates() -> Result<()>
     assert!(!delete_rule(&pool, rule.id).await?);
     Ok(())
 }
+
+#[tokio::test]
+async fn retroactive_pass_ignores_pattern_case() -> Result<()> {
+    let pool = crate::database::dbtest::open().await?;
+    let account_id = account(&pool, "rule-account").await?;
+    let transaction_id = transaction(
+        &pool,
+        "COFFEE purchase",
+        account_id,
+        0,
+        Cents(250),
+        "2026-01-01T12:00:00Z".parse()?,
+    )
+    .await?;
+    let (_, updated) = create_rule(
+        &pool,
+        CreateRuleInput {
+            merchant_pattern: Some("CoFfEe".into()),
+            original_pattern: None,
+            changes: TransactionUpdates {
+                merchant_name: Some("Cafe".into()),
+                notes: None,
+                is_recurring: None,
+                is_hidden: None,
+                category_id: None,
+                tag_ids: None,
+            },
+            account_ids: None,
+            amount_min: None,
+            amount_max: None,
+            priority: None,
+            apply_retroactively: Some(true),
+            split: None,
+        },
+    )
+    .await?;
+    assert_eq!(updated, 1);
+    assert_eq!(
+        super::super::transaction_by_id(&pool, transaction_id)
+            .await?
+            .unwrap()
+            .merchant_name,
+        Some("Cafe".into())
+    );
+    Ok(())
+}

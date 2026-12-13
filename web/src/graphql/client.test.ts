@@ -234,12 +234,12 @@ describe('graphql client', () => {
     expect(client).toBeDefined()
   })
 
-  it('invalidates the LLM health status after a configuration save', () => {
+  it('invalidates the configuration and the LLM health status after a configuration save', () => {
     const { cache, invalidated } = invalidationCache()
 
     adminMutationUpdaters.updateConfiguration({ updateConfiguration: { configuration: {} } }, { input: {} }, cache)
 
-    expect(invalidated).toEqual(['llmCategorizationStatus'])
+    expect(invalidated).toEqual(['configuration', 'llmCategorizationStatus'])
   })
 
   it('invalidates wealth resolution roots after resolving a balance review', () => {
@@ -276,6 +276,18 @@ describe('graphql client', () => {
 
     expect(updateInvalidated).toEqual([...WEALTH_RESOLUTION_ROOTS])
     expect(unlinkInvalidated).toEqual([...WEALTH_RESOLUTION_ROOTS])
+  })
+
+  it('upserts or invalidates after a Coinbase link', () => {
+    const coinbase = connection('conn-coinbase', true, { __typename: 'CoinbaseConnection', keyName: 'organizations/org-test/apiKeys/key-test' })
+    const linked = invalidationCache()
+    const linkedEmpty = invalidationCache()
+
+    wealthMutationUpdaters.linkCoinbase({ linkCoinbase: { connection: coinbase, account: account('account-1') } }, {}, linked.cache)
+    wealthMutationUpdaters.linkCoinbase({}, {}, linkedEmpty.cache)
+
+    expect(linked.invalidated).toEqual([...WEALTH_RESOLUTION_ROOTS])
+    expect(linkedEmpty.invalidated).toEqual(['accounts', 'connections', ...WEALTH_RESOLUTION_ROOTS])
   })
 
   it('removes deleted transactions from cached transaction connections', () => {

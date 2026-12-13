@@ -126,8 +126,18 @@ type SimpleFinAccessToken implements Node {
 }
 type SimpleFinAccessTokenList { items: [SimpleFinAccessToken!]! }
 
+"""A linked Coinbase account. Every Coinbase balance syncs into one tallyo account. The key is write-only."""
+type CoinbaseConnection {
+  """API key name: organizations/{org}/apiKeys/{id}, or the bare key ID (a UUID)."""
+  keyName: String!
+  """Time of the last successful balance sync."""
+  lastSyncedAt: DateTime
+  """Message from the last failed balance sync; null when the last sync succeeded."""
+  syncError: String
+}
+
 """A Plaid item or other data provider."""
-union ConnectionProvider = PlaidItem | EVMWallet | SimpleFinConnection
+union ConnectionProvider = PlaidItem | EVMWallet | SimpleFinConnection | CoinbaseConnection
 
 """
 A generic connection abstraction over any data provider (Plaid, Debank, etc.).
@@ -324,6 +334,28 @@ type LinkEVMWalletPayload {
   account: Account!
 }
 
+# Coinbase
+
+input LinkCoinbaseInput {
+  keyName: String!
+  """ECDSA P-256 private key in PEM form, or the base64 Ed25519 key. Stored server-side, never returned."""
+  privateKey: String!
+  ownerId: ID!
+  """Human-readable label; defaults to "Coinbase"."""
+  label: String
+}
+type LinkCoinbasePayload {
+  connection: Connection!
+  account: Account!
+}
+
+input UpdateCoinbaseKeyInput {
+  connectionId: ID!
+  keyName: String!
+  privateKey: String!
+}
+type UpdateCoinbaseKeyPayload { connection: Connection! }
+
 # Plaid link flow
 
 input CreateLinkTokenInput {
@@ -382,6 +414,13 @@ extend type Mutation {
   linkEVMWallet(input: LinkEVMWalletInput!): LinkEVMWalletPayload!
     @requiresScope(scope: "write:accounts")
   unlinkEVMWallet(id: ID!): Boolean!
+    @requiresScope(scope: "write:accounts")
+
+  """Link a Coinbase account with a view-only CDP API key."""
+  linkCoinbase(input: LinkCoinbaseInput!): LinkCoinbasePayload!
+    @requiresScope(scope: "write:accounts")
+  """Replace the API key of a linked Coinbase account, keeping the account and its snapshot history."""
+  updateCoinbaseKey(input: UpdateCoinbaseKeyInput!): UpdateCoinbaseKeyPayload!
     @requiresScope(scope: "write:accounts")
 
   """Step 1 of Plaid Link: create a link_token for the frontend to initialize the Plaid Link UI."""

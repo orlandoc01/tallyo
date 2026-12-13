@@ -6,7 +6,9 @@ export function nullIfBlank(value: string) {
   return value.trim() === '' ? null : value.trim()
 }
 
-export function numberInRange(value: string, min: number, max: number) {
+export type NumberRange = { min: number; max: number; step?: number }
+
+export function numberInRange(value: string, { min, max, step = 1 }: NumberRange) {
   const parsed = Number(value)
-  return value.trim() !== '' && Number.isFinite(parsed) && parsed >= min && parsed <= max
+  return value.trim() !== '' && Number.isFinite(parsed) && parsed >= min && parsed <= max && (!Number.isInteger(step) || Number.isInteger(parsed))
 }

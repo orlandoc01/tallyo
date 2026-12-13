@@ -70,13 +70,7 @@ pub async fn delete_account_snapshot(pool: &SqlitePool, account_id: i64, snapsho
 }
 
 async fn ensure_no_pending_review(executor: &mut SqliteConnection, account_id: i64) -> Result<()> {
-    let pending = queries::in_review_balance_review_exists(
-        &mut *executor,
-        queries::InReviewBalanceReviewExistsParams { account_id },
-    )
-    .await
-    .context("check pending balance review")?
-    .found;
+    let pending = super::reviews::in_review_balance_review_exists(&mut *executor, account_id).await?;
     ensure!(!pending, ApiError::bad_input(PENDING_REVIEW_MESSAGE));
     Ok(())
 }

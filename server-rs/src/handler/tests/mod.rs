@@ -13,10 +13,10 @@ use tower::ServiceExt;
 
 use super::{Config, router, web::serve};
 use crate::{
-    accounts::{EventBus, LinkService, PlaidClientFactory, SimpleFinService},
+    accounts::{CoinbaseService, EventBus, LinkService, PlaidClientFactory, SimpleFinService},
     admin::{Manager, McpConfig, Patch, SectionPatch, Service as AdminService, store as admin_store},
     auth::{ALL_SCOPES, AuthSettings, Config as AuthConfig, Scope, Service},
-    clients::simplefin::SimpleFinClient,
+    clients::{coinbase::Coinbase, simplefin::SimpleFinClient},
     config::{Authorization, Config as AppConfig},
     database::dbtest,
     graph::Resolver,
@@ -140,6 +140,11 @@ fn resolver(pool: SqlitePool) -> Resolver {
         simplefin: Arc::new(SimpleFinService {
             pool: pool.clone(),
             client: SimpleFinClient::unrestricted().unwrap(),
+            events: events.clone(),
+        }),
+        coinbase: Arc::new(CoinbaseService {
+            pool: pool.clone(),
+            client: Coinbase::new().unwrap(),
             events,
         }),
         admin: Arc::new(AdminService::new(pool.clone(), manager)),

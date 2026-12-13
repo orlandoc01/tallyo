@@ -21,7 +21,7 @@ use crate::{
             upsert_account,
         },
     },
-    clients::{ollama::GenerationOptions, simplefin::SimpleFinClient},
+    clients::{llm::GenerationOptions, simplefin::SimpleFinClient},
     database::dbtest,
     money::Cents,
     testutil::transactions,
@@ -32,7 +32,7 @@ use crate::{
         wait_for,
     },
     transactions::{
-        llm::OllamaCategorizer,
+        llm::LlmCategorizer,
         store::{llm_store, plaid_sync},
     },
 };
@@ -274,7 +274,7 @@ async fn retries_a_plaid_pagination_mutation_from_the_persisted_cursor() -> Resu
     let syncer = plaid_syncer(&pool, &server).await?;
     syncer
         .set_llm(Some(
-            OllamaCategorizer::new(&pool, "http://localhost", "model", GenerationOptions::default()).await?,
+            LlmCategorizer::new(&pool, "http://localhost", "model", GenerationOptions::default()).await?,
         ))
         .await?;
 
@@ -706,7 +706,7 @@ async fn categorizes_staged_transactions_with_ollama() -> Result<()> {
 
     syncer
         .set_llm(Some(
-            OllamaCategorizer::new(&pool, server.uri(), "model", GenerationOptions::default()).await?,
+            LlmCategorizer::new(&pool, server.uri(), "model", GenerationOptions::default()).await?,
         ))
         .await?;
     wait_for("the staged transaction to be categorized", async || {
@@ -759,7 +759,7 @@ async fn disabling_llm_clears_staged_transactions() -> Result<()> {
 
     syncer
         .set_llm(Some(
-            OllamaCategorizer::new(&pool, "http://localhost", "model", GenerationOptions::default()).await?,
+            LlmCategorizer::new(&pool, "http://localhost", "model", GenerationOptions::default()).await?,
         ))
         .await?;
     syncer.set_llm(None).await?;

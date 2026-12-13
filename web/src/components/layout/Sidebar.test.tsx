@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { AuthContextValue } from '../../auth/authContextValue'
+import { EXPERIMENTAL_ALL_OFF, type AuthContextValue } from '../../auth/authContextValue'
 import { renderWithProviders } from '../../test/renderWithProviders'
 import { Sidebar } from './Sidebar'
 
@@ -25,7 +25,7 @@ describe('Sidebar', () => {
   })
 
   it.each([
-    ['off', { taxes: false, creditCardsExtended: true }],
+    ['off', { ...EXPERIMENTAL_ALL_OFF, creditCardsExtended: true }],
     ['not loaded', null],
   ])('hides Taxes while its experiment is %s', (_, experimental) => {
     renderSidebar(undefined, {}, { experimental })

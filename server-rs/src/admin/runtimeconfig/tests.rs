@@ -282,6 +282,7 @@ async fn prepares_commits_and_disables_llm_runtime_configuration() {
             model: "test".to_owned(),
             ..Default::default()
         },
+        ..Default::default()
     };
     manager
         .update_sections(Patch {

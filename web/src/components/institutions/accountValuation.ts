@@ -37,7 +37,7 @@ export function formatSnapshotDay(date: string) {
 
 export type SnapshotTone = 'sync' | 'manual' | 'flagged'
 
-const SOURCE_LABELS: Record<string, string> = { PlaidItem: 'Plaid sync', SimpleFinConnection: 'SimpleFIN sync', EVMWallet: 'Wallet sync' }
+const SOURCE_LABELS: Record<string, string> = { PlaidItem: 'Plaid sync', SimpleFinConnection: 'SimpleFIN sync', EVMWallet: 'Wallet sync', CoinbaseConnection: 'Coinbase sync' }
 
 export function snapshotSource(account: Account, snapshot: AccountSnapshot): { label: string; tone: SnapshotTone } {
   if (snapshot.flagged) return { label: 'Flagged', tone: 'flagged' }

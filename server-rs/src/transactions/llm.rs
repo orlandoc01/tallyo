@@ -5,18 +5,40 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    clients::ollama::{GenerationOptions, OllamaClient},
+    clients::{llm::GenerationOptions, ollama::OllamaClient, openai::OpenaiClient},
     money::Cents,
     schema::CategoryKind,
 };
 
 #[derive(Clone)]
-pub struct OllamaCategorizer {
-    client: OllamaClient,
-    categories: Vec<CategoryRef>,
+pub enum LlmClient {
+    Ollama(OllamaClient),
+    OpenaiCompatible(OpenaiClient),
 }
 
-impl OllamaCategorizer {
+impl LlmClient {
+    fn options(&self) -> &GenerationOptions {
+        match self {
+            Self::Ollama(client) => &client.options,
+            Self::OpenaiCompatible(client) => &client.options,
+        }
+    }
+
+    async fn generate(&self, system: &str, prompt: &str, schema: &Value) -> Result<String> {
+        match self {
+            Self::Ollama(client) => client.generate(system, prompt, schema).await,
+            Self::OpenaiCompatible(client) => client.generate(system, prompt, schema).await,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct LlmCategorizer {
+    pub(crate) client: LlmClient,
+    pub(crate) categories: Vec<CategoryRef>,
+}
+
+impl LlmCategorizer {
     #[cfg(test)]
     pub(crate) async fn new(
         pool: &sqlx::SqlitePool,
@@ -24,28 +46,14 @@ impl OllamaCategorizer {
         model: impl Into<String>,
         options: GenerationOptions,
     ) -> Result<Self> {
-        Self::with_categories(
-            base_url,
-            model,
-            options,
-            crate::transactions::store::llm_store::categories_for_llm(pool).await?,
-        )
-    }
-
-    pub(crate) fn with_categories(
-        base_url: impl Into<String>,
-        model: impl Into<String>,
-        options: GenerationOptions,
-        categories: Vec<CategoryRef>,
-    ) -> Result<Self> {
         Ok(Self {
-            client: OllamaClient::new(base_url, model, options)?,
-            categories,
+            client: LlmClient::Ollama(OllamaClient::new(base_url, model, false, options)?),
+            categories: crate::transactions::store::llm_store::categories_for_llm(pool).await?,
         })
     }
 
     pub(crate) fn batch_size(&self) -> usize {
-        self.client.options.batch_size
+        self.client.options().batch_size
     }
 
     pub(crate) fn category_count(&self) -> usize {
@@ -77,6 +85,7 @@ impl OllamaCategorizer {
             "type": "object",
             "properties": { "ok": { "type": "boolean" } },
             "required": ["ok"],
+            "additionalProperties": false,
         });
         self.client.generate("", r#"Reply with {"ok": true}."#, &schema).await?;
         Ok(())

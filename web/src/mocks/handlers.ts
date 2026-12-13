@@ -11,6 +11,7 @@ import {
   categoryGroups,
   rules,
   tags,
+  coinbaseConnection,
   connections,
   evmChains,
   owners,
@@ -28,12 +29,13 @@ import {
   persistAccountSnapshot,
 } from './fixtures'
 import { api } from './graphqlLink'
+import { stubRuleMatchPreview } from './ruleMatchStub'
 import { createStubRule, deleteStubRule, updateStubRule } from './ruleStub'
 import { findTransaction, isLedgerPart, isSplitOriginal, splitTransaction, unsplitTransaction, updateLedgerPart, withSplitParts } from './splitLedger'
 import { taxHandlers } from './taxHandlers'
 import { stubClassifierBreakdown, stubNetWorthAssetsUSD, stubNetWorthHistory } from './netWorthFixtures'
 import { cashFlowPeriodsForFilter, spendingReportForFilter, type ReportFilter } from './reportFixtures'
-import type { Account, AccountSnapshot, AccountSnapshotInput, AccountSnapshotsInput, AddUserInput, AnalysisInput, Asset, AssetsInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput, CashFlowPeriod, ChangeAccountSnapshotInput, CopyBudgetsInput, CreateAssetInput, CreateCategoryGroupInput, CreateCategoryInput, CreateManualAccountInput, CreateOwnerInput, CreatePlaidCredentialInput, CreateRuleInput, CreateSimpleFinAccessTokenInput, CreateTagInput, CreateTransactionInput, LinkEVMWalletInput, LinkRealEstateInput, MergeAssetInput, ReorderCategoriesInput, RulesInput, SetBudgetInput, SpendingByCategoryReport, SplitTransactionInput, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateCategoryGroupInput, UpdateCategoryInput, UpdateConnectionInput, UpdatePlaidCredentialInput, UpdateRuleInput, UpdateTagInput, UpdateTransactionInput, UpdateUserInput, User, UpdateConfigurationInput } from '../types/graphql'
+import type { Account, AccountSnapshot, AccountSnapshotInput, AccountSnapshotsInput, AddUserInput, AnalysisInput, Asset, AssetsInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput, CashFlowPeriod, ChangeAccountSnapshotInput, CopyBudgetsInput, CreateAssetInput, CreateCategoryGroupInput, CreateCategoryInput, CreateManualAccountInput, CreateOwnerInput, CreatePlaidCredentialInput, CreateRuleInput, CreateSimpleFinAccessTokenInput, CreateTagInput, CreateTransactionInput, LinkCoinbaseInput, LinkEVMWalletInput, LinkRealEstateInput, MergeAssetInput, ReorderCategoriesInput, RuleMatchInput, RulesInput, SetBudgetInput, SpendingByCategoryReport, SplitTransactionInput, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateCategoryGroupInput, UpdateCategoryInput, UpdateCoinbaseKeyInput, UpdateConnectionInput, UpdatePlaidCredentialInput, UpdateRuleInput, UpdateTagInput, UpdateTransactionInput, UpdateUserInput, User, UpdateConfigurationInput } from '../types/graphql'
 
 const base = import.meta.env.BASE_URL
 
@@ -218,7 +220,7 @@ export const configuration = {
   syncOff: false,
   locale: { __typename: 'Locale', timezone: 'America/New_York' },
   general: { __typename: 'GeneralConfiguration', disableTransactionTracking: false, disableWealthTracking: false, hideOwners: false },
-  experimental: { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true },
+  experimental: { __typename: 'ExperimentalConfiguration', taxes: true, creditCardsExtended: true, coinbase: true, openaiCompatible: true },
   authorization: {
     __typename: 'AuthorizationConfiguration',
     masterPassword: '********',
@@ -233,8 +235,9 @@ export const configuration = {
     __typename: 'LlmCategorizationConfiguration',
     enabled: true,
     provider: 'OLLAMA',
-    allowedProviders: ['OLLAMA'],
+    allowedProviders: ['OLLAMA', 'OPENAI_COMPATIBLE'],
     ollama: { __typename: 'OllamaProviderConfiguration', url: 'http://ollama:11434', model: 'llama3', batchSize: 5, think: false, temperature: 0.1, maxOutputTokens: 2048, requestTimeoutSeconds: 300 },
+    openaiCompatible: { __typename: 'OpenaiCompatibleProviderConfiguration', url: null, model: '', apiKey: null, batchSize: 5, temperature: 0.1, maxOutputTokens: 2048, requestTimeoutSeconds: 300 },
   },
   googleAuthn: { __typename: 'GoogleAuthnConfiguration', enabled: true, googleClientId: 'stub-google-client', googleClientSecret: '********' },
   passKeyAuthn: { __typename: 'PassKeyAuthnConfiguration', enabled: true, webauthnRpId: 'localhost', webauthnRpName: 'Tallyo', webauthnRpOrigins: ['http://localhost:5173'] },
@@ -345,11 +348,14 @@ export const handlers = [
   api.query('Configuration', () => HttpResponse.json({ data: { configuration } })),
   api.query('GeneralConfiguration', () => HttpResponse.json({ data: { generalConfiguration: configuration.general, experimentalConfiguration: configuration.experimental } })),
   api.query('InstanceTimezone', () => HttpResponse.json({ data: { instanceTimezone: configuration.locale.timezone } })),
-  api.query('OllamaModels', () => HttpResponse.json({ data: { ollamaModels: ['llama3', 'qwen2.5:7b-instruct'] } })),
+  api.query('LlmModels', () => HttpResponse.json({ data: { llmModels: ['llama3', 'qwen2.5:7b-instruct'] } })),
   api.query('LlmCategorizationStatus', () => HttpResponse.json({ data: { llmCategorizationStatus: llmCategorizationStatus(true) } })),
   api.mutation('UpdateConfiguration', ({ variables }) => {
     const { experimental } = variables.input as UpdateConfigurationInput
-    if (experimental) configuration.experimental = { __typename: 'ExperimentalConfiguration', ...experimental }
+    if (experimental) {
+      configuration.experimental = { __typename: 'ExperimentalConfiguration', ...experimental }
+      configuration.llmCategorization.allowedProviders = experimental.openaiCompatible ? ['OLLAMA', 'OPENAI_COMPATIBLE'] : ['OLLAMA']
+    }
     return HttpResponse.json({ data: { updateConfiguration: { __typename: 'UpdateConfigurationPayload', configuration } } })
   }),
   api.mutation('ResolveBalanceReview', () => HttpResponse.json({ data: { resolveBalanceReview: { __typename: 'ResolveBalanceReviewPayload', success: true } } })),
@@ -568,6 +574,7 @@ export const handlers = [
     if (isLedgerPart(variables.id as string)) return HttpResponse.json({ errors: [{ message: 'a part of a split cannot be deleted on its own' }] })
     return HttpResponse.json({ data: { deleteTransaction: { __typename: 'DeleteTransactionPayload', success: true } } })
   }),
+  api.query('RuleMatchPreview', ({ variables }) => HttpResponse.json({ data: { ruleMatchPreview: stubRuleMatchPreview(variables.input as RuleMatchInput) } })),
   api.mutation('CreateRule', ({ variables }) => {
     const result = createStubRule(variables.input as CreateRuleInput)
     if ('error' in result) return HttpResponse.json({ errors: [{ message: result.error }] })
@@ -844,6 +851,19 @@ export const handlers = [
     const account = { ...accounts[0], id: `evm-${input.address.toLowerCase()}`, connection: { __typename: 'Connection', id: 'conn-evm', isActive: true, provider: { __typename: 'EVMWallet', address: input.address, chainIds: input.chainIds } }, owner, name: 'EVM Wallet', type: 'CRYPTO_WALLET', subtype: null, mask: null, manual: false }
 
     return HttpResponse.json({ data: { linkEVMWallet: { __typename: 'LinkEVMWalletPayload', connection: account.connection, account } } })
+  }),
+  api.mutation('LinkCoinbase', ({ variables }) => {
+    const input = variables.input as LinkCoinbaseInput
+    const owner = owners.find((item) => item.id === input.ownerId) ?? owners[0]
+    const connection = { ...coinbaseConnection, id: 'conn-coinbase-linked', name: input.label ?? 'Coinbase', owner, provider: { ...coinbaseConnection.provider, keyName: input.keyName, lastSyncedAt: null } }
+    const account = { ...accounts[0], id: 'acct-coinbase-linked', connection, owner, name: connection.name, type: 'CRYPTO_WALLET', subtype: null, mask: null, manual: false }
+    return HttpResponse.json({ data: { linkCoinbase: { __typename: 'LinkCoinbasePayload', connection, account } } })
+  }),
+  api.mutation('UpdateCoinbaseKey', ({ variables }) => {
+    const input = variables.input as UpdateCoinbaseKeyInput
+    const connection = connections.find((conn) => conn.id === input.connectionId) ?? { ...coinbaseConnection, id: input.connectionId }
+    const provider = connection.provider?.__typename === 'CoinbaseConnection' ? { ...connection.provider, keyName: input.keyName, syncError: null } : connection.provider
+    return HttpResponse.json({ data: { updateCoinbaseKey: { __typename: 'UpdateCoinbaseKeyPayload', connection: { ...connection, provider } } } })
   }),
   api.query('BudgetReport', ({ variables }) => {
     const input = variables.input as BudgetReportInput

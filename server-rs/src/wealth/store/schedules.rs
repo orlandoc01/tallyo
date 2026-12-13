@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
@@ -22,7 +22,13 @@ pub async fn balance_sync_schedule_due(pool: &SqlitePool, id: SyncerId, now: Dat
     .map(|schedule| schedule.map(|schedule| schedule.balance_sync_cron))
 }
 
-pub async fn balance_sync_schedule_cron(pool: &SqlitePool, id: SyncerId) -> Result<Option<String>> {
+pub async fn required_balance_sync_schedule_cron(pool: &SqlitePool, id: SyncerId) -> Result<String> {
+    balance_sync_schedule_cron(pool, id)
+        .await?
+        .ok_or_else(|| anyhow!("balance sync schedule {id} not found"))
+}
+
+async fn balance_sync_schedule_cron(pool: &SqlitePool, id: SyncerId) -> Result<Option<String>> {
     let id = id.to_string();
     queries::balance_sync_schedule_due_opt(
         pool,

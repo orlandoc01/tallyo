@@ -217,6 +217,7 @@ pub async fn delete_connection(pool: &SqlitePool, connection_id: i64) -> Result<
         SourceTable::PlaidItems => ProviderDelete::PlaidItem(connection.source_id),
         SourceTable::EvmWallets => ProviderDelete::EvmWallet(connection.source_id),
         SourceTable::SimpleFinConnections => ProviderDelete::SimpleFinConnection(connection.source_id),
+        SourceTable::CoinbaseConnections => ProviderDelete::CoinbaseConnection(connection.source_id),
         SourceTable::Assets => {
             return Err(ApiError::bad_input("unsupported connection provider \"assets\"").into());
         }
@@ -250,6 +251,14 @@ pub async fn delete_connection(pool: &SqlitePool, connection_id: i64) -> Result<
                     .await
                     .context("delete simplefin connection")?;
                 }
+                ProviderDelete::CoinbaseConnection(id) => {
+                    queries::delete_coinbase_connection(
+                        &mut **transaction,
+                        queries::DeleteCoinbaseConnectionParams { id },
+                    )
+                    .await
+                    .context("delete coinbase connection")?;
+                }
             }
             queries::delete_connection_by_id(
                 &mut **transaction,
@@ -268,6 +277,7 @@ enum ProviderDelete {
     PlaidItem(i64),
     EvmWallet(i64),
     SimpleFinConnection(i64),
+    CoinbaseConnection(i64),
 }
 
 #[cfg(test)]

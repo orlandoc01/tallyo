@@ -9,7 +9,7 @@ use crate::{
 };
 
 use super::{
-    query::{local_id, local_ids},
+    query::{local_id, local_ids, normalized_lower, option_slice},
     rule_split::{RULE_SPLIT_RETROACTIVE, RULE_SPLIT_WITH_CATEGORY, TemplateLine, template_from_input},
 };
 
@@ -146,8 +146,8 @@ pub(super) async fn apply_retroactively(executor: &mut sqlx::SqliteConnection, v
     if !values.apply_retroactively {
         return Ok(0);
     }
-    let merchant_pattern = (!values.merchant_pattern.is_empty()).then(|| values.merchant_pattern.to_ascii_lowercase());
-    let original_pattern = (!values.original_pattern.is_empty()).then(|| values.original_pattern.to_ascii_lowercase());
+    let merchant_pattern = normalized_lower(Some(&values.merchant_pattern));
+    let original_pattern = normalized_lower(Some(&values.original_pattern));
     let ids = queries::retroactive_rule_transaction_ids(
         &mut *executor,
         queries::RetroactiveRuleTransactionIDsParams {
@@ -155,7 +155,7 @@ pub(super) async fn apply_retroactively(executor: &mut sqlx::SqliteConnection, v
             original_pattern: original_pattern.as_deref(),
             amount_min: values.amount_min.map(|amount| amount.0),
             amount_max: values.amount_max.map(|amount| amount.0),
-            account_ids: (!values.account_ids.is_empty()).then_some(values.account_ids.as_slice()),
+            account_ids: option_slice(&values.account_ids),
         },
     )
     .await?

@@ -1,18 +1,24 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
+use url::Url;
 
 use super::Resolver;
 use crate::{
     admin::{
-        AuthConfig, EmailConfig, ExperimentalConfig, GeneralConfig, GoogleConfig, LlmConfig, LocaleConfig, McpConfig,
-        OllamaConfig, Patch, Provider, Section, SectionPatch, SecurityConfig, SetupCompleteConfig, WebAuthnConfig,
+        AuthConfig, EmailConfig, ExperimentalConfig, ExperimentalFeature, GeneralConfig, GoogleConfig, LlmConfig,
+        LocaleConfig, McpConfig, OllamaConfig, OpenaiCompatibleConfig, Patch, Provider, Section, SectionPatch,
+        SecurityConfig, SetupCompleteConfig, WebAuthnConfig,
     },
     apierror::ApiError,
-    clients::ollama::{self, GenerationOptions},
+    clients::{
+        llm::{GenerationOptions, validate_base_url},
+        ollama, openai,
+    },
     config::Config,
     schema::{
         AuthorizationConfiguration, Configuration, EmailCodeAuthnConfiguration, ExperimentalConfiguration,
-        GeneralConfiguration, GoogleAuthnConfiguration, LlmCategorizationConfiguration, LlmCategorizationStatus,
-        LlmProvider, Locale, McpConfiguration, OllamaProviderConfiguration, OllamaProviderConfigurationInput,
+        GeneralConfiguration, GoogleAuthnConfiguration, LlmCategorizationConfiguration,
+        LlmCategorizationConfigurationInput, LlmCategorizationStatus, LlmProvider, Locale, McpConfiguration,
+        OllamaProviderConfiguration, OpenaiCompatibleProviderConfiguration, OpenaiCompatibleProviderConfigurationInput,
         PassKeyAuthnConfiguration, SecurityConfiguration, UpdateConfigurationInput, UpdateConfigurationPayload,
     },
     transactions::LlmHealthSnapshot,
@@ -20,6 +26,8 @@ use crate::{
 };
 
 pub(crate) const OBFUSCATED_SECRET: &str = "********";
+pub(super) const STORED_API_KEY_OTHER_SERVER: &str =
+    "The saved API key is only sent to the saved server. Re-enter the API key to use a different server.";
 
 impl From<LlmHealthSnapshot> for LlmCategorizationStatus {
     fn from(LlmHealthSnapshot { enabled, health }: LlmHealthSnapshot) -> Self {
@@ -49,7 +57,7 @@ impl Resolver {
             general: general_configuration(&sections.general),
             experimental: experimental_configuration(&sections.experimental),
             authorization: authorization_configuration(&sections.auth, config),
-            llm_categorization: llm_categorization_configuration(&sections.llm),
+            llm_categorization: llm_categorization_configuration(&sections.llm, &sections.experimental.fields),
             google_authn: google_configuration(&sections.google),
             pass_key_authn: webauthn_configuration(&sections.webauthn),
             email_code_authn: email_configuration(&sections.email),
@@ -76,12 +84,33 @@ impl Resolver {
             .map_err(|error| ApiError::bad_input(format!("{error:#}")).into())
     }
 
+    pub async fn llm_models(&self, provider: LlmProvider, url: &str, api_key: Option<String>) -> Result<Vec<String>> {
+        match provider {
+            LlmProvider::Ollama => self.ollama_models(url).await,
+            LlmProvider::OpenaiCompatible => {
+                validate_base_url(provider, url.trim()).map_err(|error| ApiError::bad_input(error.to_string()))?;
+                let api_key = resolve_api_key(
+                    api_key,
+                    Some(url),
+                    &self.admin.manager.sections().llm.fields.openai_compatible,
+                )?;
+                openai::list_models(url, api_key.as_deref().filter(|api_key| !api_key.is_empty()))
+                    .await
+                    .map_err(|error| ApiError::bad_input(format!("{error:#}")).into())
+            }
+        }
+    }
+
     pub async fn llm_categorization_status(&self) -> LlmCategorizationStatus {
         self.syncer.llm_health().await.into()
     }
 
     pub async fn update_configuration(&self, input: UpdateConfigurationInput) -> Result<UpdateConfigurationPayload> {
         let current = self.admin.manager.sections();
+        let llm = input
+            .llm_categorization
+            .map(|llm| llm_patch(llm, &current.llm.fields.openai_compatible))
+            .transpose()?;
         let patch = Patch {
             locale: input.locale.map(|locale| SectionPatch {
                 enabled: false,
@@ -102,6 +131,8 @@ impl Resolver {
                 fields: ExperimentalConfig {
                     taxes: experimental.taxes,
                     credit_cards_extended: experimental.credit_cards_extended,
+                    coinbase: experimental.coinbase,
+                    openai_compatible: experimental.openai_compatible,
                 },
             }),
             setup_complete: input.setup_complete.filter(|complete| *complete).map(|_| SectionPatch {
@@ -119,17 +150,7 @@ impl Resolver {
                     refresh_token_lifetime: auth.refresh_token_lifetime,
                 },
             }),
-            llm: input.llm_categorization.map(|llm| SectionPatch {
-                enabled: llm.enabled,
-                fields: LlmConfig {
-                    provider: Some(Provider::Known(LlmProvider::Ollama)),
-                    ollama: OllamaConfig {
-                        generation: generation_options(&llm.ollama),
-                        url: llm.ollama.url,
-                        model: llm.ollama.model,
-                    },
-                },
-            }),
+            llm,
             google: input.google_authn.map(|google| SectionPatch {
                 enabled: google.enabled,
                 fields: GoogleConfig {
@@ -216,37 +237,142 @@ fn experimental_configuration(section: &Section<ExperimentalConfig>) -> Experime
     ExperimentalConfiguration {
         taxes: section.fields.taxes,
         credit_cards_extended: section.fields.credit_cards_extended,
+        coinbase: section.fields.coinbase,
+        openai_compatible: section.fields.openai_compatible,
     }
 }
 
-fn llm_categorization_configuration(section: &Section<LlmConfig>) -> LlmCategorizationConfiguration {
+fn llm_categorization_configuration(
+    section: &Section<LlmConfig>,
+    experimental: &ExperimentalConfig,
+) -> LlmCategorizationConfiguration {
     let generation = &section.fields.ollama.generation;
+    let openai_compatible = &section.fields.openai_compatible;
     LlmCategorizationConfiguration {
         enabled: section.enabled,
-        provider: LlmProvider::Ollama,
-        allowed_providers: vec![LlmProvider::Ollama],
+        provider: match section.fields.provider {
+            Some(Provider::Known(provider)) => provider,
+            Some(Provider::Unknown(_)) | None => LlmProvider::Ollama,
+        },
+        allowed_providers: [LlmProvider::Ollama]
+            .into_iter()
+            .chain(
+                experimental
+                    .allows(ExperimentalFeature::OpenaiCompatible)
+                    .then_some(LlmProvider::OpenaiCompatible),
+            )
+            .collect(),
         ollama: OllamaProviderConfiguration {
             url: nonempty(section.fields.ollama.url.as_deref()),
             model: section.fields.ollama.model.clone(),
             batch_size: graphql_int(generation.batch_size),
-            think: generation.think,
+            think: section.fields.ollama.think,
             temperature: generation.temperature,
             max_output_tokens: graphql_int(generation.max_output_tokens),
             request_timeout_seconds: graphql_int(generation.request_timeout_seconds),
         },
+        openai_compatible: OpenaiCompatibleProviderConfiguration {
+            url: nonempty(openai_compatible.url.as_deref()),
+            model: openai_compatible.model.clone(),
+            api_key: secret_value(openai_compatible.api_key.as_deref()),
+            batch_size: graphql_int(openai_compatible.generation.batch_size),
+            temperature: openai_compatible.generation.temperature,
+            max_output_tokens: graphql_int(openai_compatible.generation.max_output_tokens),
+            request_timeout_seconds: graphql_int(openai_compatible.generation.request_timeout_seconds),
+        },
     }
 }
 
-fn generation_options(input: &OllamaProviderConfigurationInput) -> GenerationOptions {
-    let defaults = GenerationOptions::default();
-    GenerationOptions {
-        batch_size: input.batch_size.map_or(defaults.batch_size, unsigned),
-        think: input.think.unwrap_or(defaults.think),
-        temperature: input.temperature.unwrap_or(defaults.temperature),
-        max_output_tokens: input.max_output_tokens.map_or(defaults.max_output_tokens, unsigned),
-        request_timeout_seconds: input
-            .request_timeout_seconds
-            .map_or(defaults.request_timeout_seconds, unsigned),
+fn llm_patch(
+    llm: LlmCategorizationConfigurationInput,
+    stored: &OpenaiCompatibleConfig,
+) -> Result<SectionPatch<LlmConfig>> {
+    Ok(SectionPatch {
+        enabled: llm.enabled,
+        fields: LlmConfig {
+            provider: Some(Provider::Known(llm.provider)),
+            ollama: OllamaConfig {
+                url: llm.ollama.url,
+                model: llm.ollama.model,
+                think: llm.ollama.think.unwrap_or_default(),
+                generation: GenerationInput {
+                    batch_size: llm.ollama.batch_size,
+                    temperature: llm.ollama.temperature,
+                    max_output_tokens: llm.ollama.max_output_tokens,
+                    request_timeout_seconds: llm.ollama.request_timeout_seconds,
+                }
+                .into(),
+            },
+            openai_compatible: llm
+                .openai_compatible
+                .map(|input| openai_compatible_config(input, stored))
+                .transpose()?
+                .unwrap_or_else(|| stored.clone()),
+        },
+    })
+}
+
+fn openai_compatible_config(
+    input: OpenaiCompatibleProviderConfigurationInput,
+    stored: &OpenaiCompatibleConfig,
+) -> Result<OpenaiCompatibleConfig> {
+    Ok(OpenaiCompatibleConfig {
+        api_key: resolve_api_key(input.api_key, input.url.as_deref(), stored)?,
+        url: input.url,
+        model: input.model,
+        generation: GenerationInput {
+            batch_size: input.batch_size,
+            temperature: input.temperature,
+            max_output_tokens: input.max_output_tokens,
+            request_timeout_seconds: input.request_timeout_seconds,
+        }
+        .into(),
+    })
+}
+
+pub(super) fn resolve_api_key(
+    api_key: Option<String>,
+    url: Option<&str>,
+    stored: &OpenaiCompatibleConfig,
+) -> Result<Option<String>> {
+    match api_key {
+        Some(api_key) if api_key == OBFUSCATED_SECRET => {
+            let key_is_stored = stored.api_key.as_deref().is_some_and(|api_key| !api_key.is_empty());
+            let url = url.map(str::trim).filter(|url| !url.is_empty());
+            ensure!(
+                !key_is_stored || url.is_none_or(|url| same_origin(url, stored.url.as_deref())),
+                ApiError::bad_input(STORED_API_KEY_OTHER_SERVER)
+            );
+            Ok(stored.api_key.clone())
+        }
+        api_key => Ok(api_key),
+    }
+}
+
+fn same_origin(url: &str, stored_url: Option<&str>) -> bool {
+    let origin = |url: &str| Url::parse(url.trim()).ok().map(|url| url.origin());
+    let stored_origin = stored_url.and_then(origin);
+    stored_origin.is_some() && stored_origin == origin(url)
+}
+
+struct GenerationInput {
+    batch_size: Option<i32>,
+    temperature: Option<f64>,
+    max_output_tokens: Option<i32>,
+    request_timeout_seconds: Option<i32>,
+}
+
+impl From<GenerationInput> for GenerationOptions {
+    fn from(input: GenerationInput) -> Self {
+        let defaults = Self::default();
+        Self {
+            batch_size: input.batch_size.map_or(defaults.batch_size, unsigned),
+            temperature: input.temperature.unwrap_or(defaults.temperature),
+            max_output_tokens: input.max_output_tokens.map_or(defaults.max_output_tokens, unsigned),
+            request_timeout_seconds: input
+                .request_timeout_seconds
+                .map_or(defaults.request_timeout_seconds, unsigned),
+        }
     }
 }
 

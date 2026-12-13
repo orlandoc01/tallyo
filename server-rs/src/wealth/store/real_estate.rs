@@ -1,5 +1,4 @@
 use anyhow::{Context, Result, anyhow};
-use rand::RngCore;
 use sqlx::{Executor, Sqlite, SqlitePool};
 
 use crate::{
@@ -8,6 +7,7 @@ use crate::{
         store::{account_by_id, connection_by_id, owner_by_id},
     },
     database::{self, queries},
+    utils::random::hex_id,
     wealth::{CreateRealEstate, RealEstate, RealEstateDetails, UpdateRealEstate},
 };
 
@@ -26,7 +26,7 @@ pub async fn create_real_estate(pool: &SqlitePool, input: CreateRealEstate) -> R
         return Err(anyhow!("unknown owner id {}", input.owner_id));
     }
     let name = default_name(&input.label, &input.details);
-    let external_id = random_id();
+    let external_id = hex_id();
     let additional = details_json(&input.details)?;
     let (connection_id, account_id) = database::with_tx(pool, |transaction| {
         Box::pin(async move {
@@ -277,10 +277,4 @@ fn default_name(label: &str, details: &RealEstateDetails) -> String {
 fn details_json(details: &RealEstateDetails) -> Result<Option<String>> {
     let json = serde_json::to_string(&real_estate_additional(details))?;
     Ok((json != "{}").then_some(json))
-}
-
-fn random_id() -> String {
-    let mut bytes = [0_u8; 16];
-    rand::rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
 }
