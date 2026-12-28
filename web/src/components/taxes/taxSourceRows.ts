@@ -26,11 +26,11 @@ function itemGroupLabels(code: string): Record<TaxItemGroup, string> {
   }
 }
 
-function plainNumber(amount: number) {
+export function plainNumber(amount: number) {
   return String(roundCents(amount))
 }
 
-function nonNegative(value: number | undefined, max = Infinity) {
+export function nonNegative(value: number | undefined, max = Infinity) {
   return value !== undefined && value >= 0 && value <= max ? value : undefined
 }
 

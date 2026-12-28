@@ -1,13 +1,17 @@
 use serde::Serialize;
 
-use super::projections::{LeanOwner, encode, map_owner};
+use super::{
+    projections::{LeanOwner, encode, map_owner},
+    projections_tax_deductions::{LeanTaxDeduction, map_tax_deduction},
+};
 use crate::{
     ids::GlobalIdType,
     money::Cents,
     schema::{
-        FederalTaxComputation, FederalTaxRates, FilingStatus, PayrollTaxComputation, StateTaxComputation,
-        StateTaxRates, TaxBracket, TaxComputation, TaxDividend, TaxEstimate, TaxIncomeComputation, TaxItem,
-        TaxItemGroup, TaxPayStub, TaxProfile, TaxRates, TaxTotals,
+        DeductionMethod, FederalTaxComputation, FederalTaxRates, FilingStatus, ItemizedDeductionCategory,
+        ItemizedDeductionComputation, PayrollTaxComputation, StateTaxComputation, StateTaxRates, TaxBracket,
+        TaxComputation, TaxDeductionGroup, TaxDividend, TaxEstimate, TaxIncomeComputation, TaxItem, TaxItemGroup,
+        TaxPayStub, TaxProfile, TaxRates, TaxTotals,
     },
 };
 
@@ -81,9 +85,28 @@ mirror!(LeanTaxIncomeComputation from TaxIncomeComputation {
     gross_income: Cents,
 });
 
+mirror!(LeanItemizedDeductionCategory from ItemizedDeductionCategory {
+    group: TaxDeductionGroup,
+    entered: Cents,
+    limit_adjustment: Cents,
+    allowed: Cents,
+});
+
+mirror!(LeanItemizedDeductionComputation from ItemizedDeductionComputation {
+    state_withheld: Cents,
+    state_disability_insurance: Cents,
+    state_estimated_payments: Cents,
+    categories: [LeanItemizedDeductionCategory],
+    salt_cap: Cents,
+    total: Cents,
+});
+
 mirror!(LeanFederalTaxComputation from FederalTaxComputation {
     agi: Cents,
     standard_deduction: Cents,
+    deduction_method: DeductionMethod,
+    deduction: Cents,
+    itemized: LeanItemizedDeductionComputation,
     taxable_income: Cents,
     ordinary_taxable_income: Cents,
     preferential_taxable_income: Cents,
@@ -158,6 +181,12 @@ mirror!(LeanFederalTaxRates from FederalTaxRates {
     foreign_tax_credit_de_minimis: Cents,
     income_brackets: [LeanTaxBracket],
     preferential_brackets: [LeanTaxBracket],
+    salt_deduction_cap: Cents,
+    salt_phase_down_threshold: Cents,
+    salt_phase_down_rate: f64,
+    salt_deduction_floor: Cents,
+    charitable_floor_rate: f64,
+    medical_floor_rate: f64,
 });
 
 mirror!(LeanStateTaxRates from StateTaxRates {
@@ -190,6 +219,7 @@ pub(super) struct LeanTaxProfile {
     pub(super) resident_state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) partner: Option<LeanOwner>,
+    pub(super) deduction_method: DeductionMethod,
 }
 
 pub(super) fn map_tax_profile(profile: TaxProfile) -> LeanTaxProfile {
@@ -200,6 +230,7 @@ pub(super) fn map_tax_profile(profile: TaxProfile) -> LeanTaxProfile {
         filing_status: profile.filing_status,
         resident_state: profile.resident_state,
         partner: profile.partner.map(map_owner),
+        deduction_method: profile.deduction_method,
     }
 }
 
@@ -297,6 +328,7 @@ pub(super) struct LeanTaxEstimate {
     pub(super) pay_stubs: Vec<LeanTaxPayStub>,
     pub(super) dividends: Vec<LeanTaxDividend>,
     pub(super) items: Vec<LeanTaxItem>,
+    pub(super) deductions: Vec<LeanTaxDeduction>,
     pub(super) supported: bool,
     pub(super) has_source_data: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -311,6 +343,7 @@ pub(super) fn map_tax_estimate(estimate: TaxEstimate) -> LeanTaxEstimate {
         pay_stubs: estimate.pay_stubs.into_iter().map(map_tax_pay_stub).collect(),
         dividends: estimate.dividends.into_iter().map(map_tax_dividend).collect(),
         items: estimate.items.into_iter().map(map_tax_item).collect(),
+        deductions: estimate.deductions.into_iter().map(map_tax_deduction).collect(),
         supported: estimate.supported,
         has_source_data: estimate.has_source_data,
         rates: estimate.rates.map(Into::into),
@@ -329,6 +362,20 @@ pub(super) struct LeanTaxEstimatePayload {
 pub(super) struct LeanTaxProfilePayload {
     pub(super) profile: LeanTaxProfile,
     pub(super) affected_profiles: Vec<LeanTaxProfile>,
+}
+
+pub(super) fn map_tax_profiles(profiles: Vec<TaxProfile>) -> Vec<LeanTaxProfile> {
+    profiles.into_iter().map(map_tax_profile).collect()
+}
+
+pub(super) fn map_tax_profile_payload(
+    profile: TaxProfile,
+    affected_profiles: Vec<TaxProfile>,
+) -> LeanTaxProfilePayload {
+    LeanTaxProfilePayload {
+        profile: map_tax_profile(profile),
+        affected_profiles: map_tax_profiles(affected_profiles),
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]

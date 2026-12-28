@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 
 const BASE_URL: &str = "https://api.debank.com";
 const TIMEOUT_SECONDS: u64 = 15;
+// Without a User-Agent DeBank often answers with another wallet's data; only this value was measured clean.
+const USER_AGENT: &str = "Go-http-client/2.0";
 const NONCE_CHARS: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXTZabcdefghiklmnopqrstuvwxyz";
 const NONCE_LENGTH: usize = 40;
 
@@ -264,6 +266,7 @@ impl Debank {
         Ok(Self {
             http: Client::builder()
                 .timeout(Duration::from_secs(TIMEOUT_SECONDS))
+                .user_agent(USER_AGENT)
                 .build()
                 .context("build DeBank HTTP client")?,
             base_url: base_url.into().trim_end_matches('/').to_owned(),
@@ -411,7 +414,7 @@ mod tests {
     use super::{DEBANK_CHAINS, Debank, NONCE_CHARS, compute_sign, debank_nonce, xor_hex_bytes};
     use wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{header_exists, method, path, query_param},
+        matchers::{header, header_exists, method, path, query_param},
     };
 
     #[test]
@@ -448,6 +451,7 @@ mod tests {
             .and(query_param("user_addr", "0xabc"))
             .and(header_exists("x-api-nonce"))
             .and(header_exists("x-api-sign"))
+            .and(header("user-agent", "Go-http-client/2.0"))
             .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"data":[{"id":null,"symbol":null,"optimized_symbol":null,"display_symbol":null,"name":null,"price":2000,"amount":1.5,"usd_value":0,"extra":{"kept":true}}]}"#))
             .mount(&server)
             .await;

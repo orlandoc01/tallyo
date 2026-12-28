@@ -408,7 +408,16 @@ describe('TaxesPage tabs', () => {
     renderTaxesPage('/taxes/rates/federal')
     await waitForEstimate()
     expect(screen.getByText('Standard deduction (single)')).toBeInTheDocument()
-    expect(screen.getAllByText('manual')).toHaveLength(11)
+    expect(screen.getAllByText('manual')).toHaveLength(17)
+    expect(screen.getByText('SALT deduction cap (single)')).toBeInTheDocument()
+    expect(screen.getByText('$40,400')).toBeInTheDocument()
+    expect(screen.getByText('SALT phase-down threshold (single)')).toBeInTheDocument()
+    expect(screen.getByText('SALT phase-down rate (single)')).toBeInTheDocument()
+    expect(screen.getByText('SALT deduction floor (single)')).toBeInTheDocument()
+    expect(screen.getByText('Charitable gift floor')).toBeInTheDocument()
+    expect(screen.getByText('0.5% of AGI')).toBeInTheDocument()
+    expect(screen.getByText('Medical expense floor')).toBeInTheDocument()
+    expect(screen.getByText('7.5% of AGI')).toBeInTheDocument()
     expect(screen.getByText('LTCG / qualified dividend brackets')).toBeInTheDocument()
     expect(screen.getAllByText('and up')).toHaveLength(2)
     expect(screen.getByText('$192,979')).toBeInTheDocument()
@@ -459,6 +468,8 @@ describe('TaxesPage filing status', () => {
     const mirror = taxEstimates.get(taxEstimateKey('owner-2', YEAR))!
     expect(mirror.profile).toMatchObject({ filingStatus: 'MARRIED_FILING_JOINTLY', residentState: 'CA', partner: { id: 'owner-1' } })
     mirror.payStubs.push(samStub)
+    mirror.deductions.push({ ...sampleEstimate().deductions[0], id: 'tax-deduction-9', owner: owners[1], name: 'Vehicle fee' })
+    taxEstimates.get(taxEstimateKey('owner-1', YEAR))!.computation!.federal.deductionMethod = 'ITEMIZED'
 
     await user.click(screen.getByRole('tab', { name: 'Rates' }))
     expect(await screen.findByText('Standard deduction (MFJ)')).toBeInTheDocument()
@@ -474,6 +485,9 @@ describe('TaxesPage filing status', () => {
     expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['SInitech', 'AAcme Corp', 'AGlobex'])
     expect(screen.getAllByRole('img', { name: 'alex' })).toHaveLength(2)
     expect(screen.getAllByRole('img', { name: 'sam' })).toHaveLength(1)
+
+    await user.click(screen.getByRole('tab', { name: 'Federal' }))
+    expect((await screen.findAllByRole('button', { name: /^Edit .+ (fee|tax|interest|bank)$/ })).map((button) => button.getAttribute('aria-label'))).toEqual(['Edit Vehicle fee', 'Edit County property tax', 'Edit Home loan interest', 'Edit Food bank'])
   })
 
   it('refreshes a spouse viewed before the pairing, in both directions', async () => {
@@ -652,6 +666,64 @@ describe('TaxesPage inline source editing', () => {
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Edit Box 12D — 401(k) elective deferrals' })[0]).not.toHaveAttribute('aria-disabled'))
     await user.click(screen.getAllByRole('button', { name: 'Edit Box 12D — 401(k) elective deferrals' })[0])
     expect(screen.getByLabelText('Amount')).toHaveValue('20500')
+  })
+})
+
+describe('TaxesPage deduction', () => {
+  it('shows Deduction with the switch in place of the standard deduction line, and follows the server after a change', async () => {
+    const user = userEvent.setup()
+    renderTaxesPage('/taxes/federal')
+    await waitForEstimate()
+    expect(screen.getByText('Deduction')).toBeInTheDocument()
+    expect(screen.queryByText('Standard deduction')).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Standard' })).toBeChecked()
+    expect(screen.getByText('Itemizing would deduct $15,550 more')).toBeInTheDocument()
+    expect(screen.queryByText('Food bank')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Itemized' }))
+    expect(await screen.findByText('Food bank')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Itemized' })).toBeChecked()
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Standard' })).not.toHaveAttribute('aria-disabled'))
+    expect(screen.getByText('-$31,649.50')).toBeInTheDocument()
+    expect(screen.getByText('$15,550 more than standard')).toBeInTheDocument()
+  })
+
+  it('adds, moves and removes a line through the stub', async () => {
+    const user = userEvent.setup()
+    const estimate = sampleEstimate()
+    Object.assign(estimate.profile, { deductionMethod: 'ITEMIZED' })
+    Object.assign(estimate.computation!.federal, { deductionMethod: 'ITEMIZED', deduction: 31649.5 })
+    setEstimate(estimate)
+    renderTaxesPage('/taxes/federal')
+    await waitForEstimate()
+    await user.click(screen.getByRole('button', { name: 'Add line item' }))
+    await user.selectOptions(screen.getByLabelText('Category'), 'Medical and dental')
+    await user.type(screen.getByLabelText('Amount'), '420{Enter}')
+    const added = await screen.findByRole('button', { name: 'Edit Medical and dental' })
+    expect(within(added.parentElement!).getByText('Medical')).toBeInTheDocument()
+    await user.click(added)
+    await user.selectOptions(screen.getByLabelText('Category'), 'Other deductions')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(within(screen.getByRole('button', { name: 'Edit Medical and dental' }).parentElement!).getByText('Other')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Remove Medical and dental' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Medical and dental' })).not.toBeInTheDocument())
+    expect(screen.getByText('Food bank')).toBeInTheDocument()
+  })
+
+  it('reports a failed change in the page alert and keeps the server method', async () => {
+    const user = userEvent.setup()
+    mockGraphqlError('SetTaxDeductionMethod', 'profile is locked', { kind: 'mutation' })
+    renderTaxesPage('/taxes/federal')
+    await waitForEstimate()
+    await user.click(screen.getByRole('radio', { name: 'Itemized' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Deduction method: .*profile is locked/)
+    expect(screen.getByRole('radio', { name: 'Standard' })).toBeChecked()
+  })
+
+  it('shows a read-only session the method as the label, without the switch', async () => {
+    renderTaxesPage('/taxes/federal?owner_id=owner-1', READ_ONLY)
+    await waitForEstimate()
+    expect(screen.getByText('Standard deduction')).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Deduction method' })).not.toBeInTheDocument()
   })
 })
 

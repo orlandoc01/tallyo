@@ -111,6 +111,9 @@ const INVESTMENT_TYPE_PFC2: &[(&str, &str)] = &[
     ("cancel", "TRANSFER_IN:TRANSFER_IN_OTHER_TRANSFER_IN"),
 ];
 
+// Plaid signs these by the security leg; the money moves the other way across the account boundary.
+const SIGN_FLIPPED_TYPE_SUBTYPES: &[(&str, &str)] = &[("buy", "contribution"), ("sell", "distribution")];
+
 impl PlaidSync {
     pub(super) async fn investment_events(
         &self,
@@ -207,7 +210,7 @@ pub(super) fn investment_transaction_from_plaid(
     Ok(SyncedTransaction {
         external_id: transaction.investment_transaction_id.clone(),
         account_id: transaction.account_id.clone(),
-        amount: Cents::from_dollars_checked(transaction.amount)?,
+        amount: investment_amount(transaction)?,
         datetime,
         posted_datetime: datetime,
         merchant_name: Some(derive_investment_merchant_name(
@@ -224,6 +227,12 @@ pub(super) fn investment_transaction_from_plaid(
         hidden_by_account: hidden.contains(&transaction.account_id),
         stage_for_llm: false,
     })
+}
+
+fn investment_amount(transaction: &InvestmentTransaction) -> Result<Cents> {
+    let amount = Cents::from_dollars_checked(transaction.amount)?;
+    let type_subtype = (transaction.transaction_type.as_str(), transaction.subtype.as_str());
+    Ok(if SIGN_FLIPPED_TYPE_SUBTYPES.contains(&type_subtype) { -amount } else { amount })
 }
 
 pub(super) fn filter_out_investment_accounts(
@@ -375,6 +384,30 @@ mod tests {
                 .as_deref()
                 .is_some_and(|raw| raw.contains("itx-1"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn flips_the_sign_of_contribution_buys_and_distribution_sells() -> Result<()> {
+        let cases = [
+            ("buy", "contribution", 100.0, -10_000),
+            ("sell", "distribution", -100.0, 10_000),
+            ("cash", "contribution", -100.0, -10_000),
+            ("buy", "buy", 100.0, 10_000),
+            ("buy", "dividend reinvestment", 100.0, 10_000),
+            ("sell", "sell", -100.0, -10_000),
+        ];
+        for (transaction_type, subtype, amount, expected_cents) in cases {
+            let transaction = investment_transaction("itx", "invest", None, transaction_type, subtype, amount);
+            let synced = investment_transaction_from_plaid(&transaction, &HashMap::new(), None, None, &HashSet::new())?;
+            assert_eq!(synced.amount.0, expected_cents, "{transaction_type}/{subtype}");
+            assert!(
+                synced
+                    .raw_provider_json
+                    .as_deref()
+                    .is_some_and(|raw| raw.contains(&format!("\"amount\":{amount:?}")))
+            );
+        }
         Ok(())
     }
 

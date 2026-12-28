@@ -8,10 +8,12 @@ mod projections_plaid;
 mod projections_rules;
 mod projections_snapshots;
 mod projections_spending;
+mod projections_tax_deductions;
 mod projections_taxes;
 mod projections_transactions;
 mod tools;
 mod tools_snapshots;
+mod tools_tax_deductions;
 mod tools_taxes;
 
 use std::{any::Any, panic::AssertUnwindSafe, sync::Arc, time::Duration};

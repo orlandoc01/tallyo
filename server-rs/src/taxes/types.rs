@@ -1,8 +1,8 @@
 use crate::{
     money::Cents,
     schema::{
-        TaxDividend, TaxItem, TaxItemGroup, TaxPayStub, UpdateTaxDividendInput, UpdateTaxItemInput,
-        UpdateTaxPayStubInput,
+        DeductionMethod, TaxDeduction, TaxDeductionGroup, TaxDividend, TaxItem, TaxItemGroup, TaxPayStub,
+        UpdateTaxDeductionInput, UpdateTaxDividendInput, UpdateTaxItemInput, UpdateTaxPayStubInput,
     },
 };
 
@@ -11,6 +11,8 @@ pub(super) struct TaxInputs<'a> {
     pub(super) pay_stubs: &'a [TaxPayStub],
     pub(super) dividends: &'a [TaxDividend],
     pub(super) items: &'a [TaxItem],
+    pub(super) deductions: &'a [TaxDeduction],
+    pub(super) deduction_method: DeductionMethod,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +43,13 @@ pub(super) struct DividendFields {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ItemFields {
     pub(super) group: TaxItemGroup,
+    pub(super) name: String,
+    pub(super) amount: Cents,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct DeductionFields {
+    pub(super) group: TaxDeductionGroup,
     pub(super) name: String,
     pub(super) amount: Cents,
 }
@@ -79,6 +88,16 @@ impl DividendFields {
 
 impl ItemFields {
     pub(super) fn overlay(self, input: UpdateTaxItemInput) -> Self {
+        Self {
+            group: input.group.unwrap_or(self.group),
+            name: input.name.unwrap_or(self.name),
+            amount: input.amount.unwrap_or(self.amount),
+        }
+    }
+}
+
+impl DeductionFields {
+    pub(super) fn overlay(self, input: UpdateTaxDeductionInput) -> Self {
         Self {
             group: input.group.unwrap_or(self.group),
             name: input.name.unwrap_or(self.name),

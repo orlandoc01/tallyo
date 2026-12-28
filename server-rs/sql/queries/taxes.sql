@@ -32,6 +32,13 @@ LEFT JOIN owners partner ON partner.id = p.partner_owner_id
 WHERE p.owner_id IN (sqlc.slice('owner_ids')) -- :if @owner_ids
 ORDER BY p.year DESC, o.name, p.id;
 
+-- Used by GraphQL mutations setTaxDeductionMethod and setTaxProfile.
+-- name: SetTaxProfileDeductionMethod :exec
+UPDATE tax_profiles
+SET deduction_method = @deduction_method,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = @id;
+
 -- name: DeleteTaxProfile :execrows
 DELETE FROM tax_profiles WHERE id = @id;
 
@@ -154,3 +161,32 @@ ORDER BY i.id;
 
 -- name: DeleteTaxItem :execrows
 DELETE FROM tax_items WHERE id = @id;
+
+-- name: CreateTaxDeduction :one
+INSERT INTO tax_deductions (profile_id, deduction_group, name, amount_cents)
+VALUES (@profile_id, @deduction_group, @name, @amount_cents)
+RETURNING id;
+
+-- name: UpdateTaxDeduction :exec
+UPDATE tax_deductions
+SET deduction_group = @deduction_group,
+    name = @name,
+    amount_cents = @amount_cents,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = @id;
+
+-- name: TaxDeductionByID :one
+SELECT sqlc.embed(d), p.owner_id, o.name AS owner_name
+FROM tax_deductions d
+JOIN tax_profiles p ON p.id = d.profile_id
+JOIN owners o ON o.id = p.owner_id
+WHERE d.id = @id;
+
+-- name: ListTaxDeductions :many
+SELECT sqlc.embed(d)
+FROM tax_deductions d
+WHERE d.profile_id = @profile_id
+ORDER BY d.id;
+
+-- name: DeleteTaxDeduction :execrows
+DELETE FROM tax_deductions WHERE id = @id;

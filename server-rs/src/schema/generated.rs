@@ -330,6 +330,33 @@ pub enum ConnectivityStatus {
     strum_macros::EnumString,
     strum_macros::EnumIter,
 )]
+#[graphql(name = "DeductionMethod")]
+pub enum DeductionMethod {
+    #[graphql(name = "STANDARD")]
+    #[serde(rename = "STANDARD")]
+    #[strum(serialize = "STANDARD")]
+    Standard,
+    #[graphql(name = "ITEMIZED")]
+    #[serde(rename = "ITEMIZED")]
+    #[strum(serialize = "ITEMIZED")]
+    Itemized,
+}
+
+#[derive(
+    async_graphql::Enum,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    strum_macros::Display,
+    strum_macros::EnumString,
+    strum_macros::EnumIter,
+)]
 #[graphql(name = "FilingStatus")]
 pub enum FilingStatus {
     #[graphql(name = "SINGLE")]
@@ -731,6 +758,45 @@ pub enum SortDirection {
     #[serde(rename = "DESC")]
     #[strum(serialize = "DESC")]
     Desc,
+}
+
+#[derive(
+    async_graphql::Enum,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    strum_macros::Display,
+    strum_macros::EnumString,
+    strum_macros::EnumIter,
+)]
+#[graphql(name = "TaxDeductionGroup")]
+pub enum TaxDeductionGroup {
+    #[graphql(name = "STATE_LOCAL_TAX")]
+    #[serde(rename = "STATE_LOCAL_TAX")]
+    #[strum(serialize = "STATE_LOCAL_TAX")]
+    StateLocalTax,
+    #[graphql(name = "MORTGAGE_INTEREST")]
+    #[serde(rename = "MORTGAGE_INTEREST")]
+    #[strum(serialize = "MORTGAGE_INTEREST")]
+    MortgageInterest,
+    #[graphql(name = "CHARITABLE_GIFT")]
+    #[serde(rename = "CHARITABLE_GIFT")]
+    #[strum(serialize = "CHARITABLE_GIFT")]
+    CharitableGift,
+    #[graphql(name = "MEDICAL_EXPENSE")]
+    #[serde(rename = "MEDICAL_EXPENSE")]
+    #[strum(serialize = "MEDICAL_EXPENSE")]
+    MedicalExpense,
+    #[graphql(name = "OTHER")]
+    #[serde(rename = "OTHER")]
+    #[strum(serialize = "OTHER")]
+    Other,
 }
 
 /// Manual line-item buckets. Gains are entered net; negative = loss.
@@ -1246,6 +1312,28 @@ pub struct CreateTagInput {
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxDeductionInput")]
+#[serde(deny_unknown_fields)]
+pub struct CreateTaxDeductionInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "group")]
+    #[serde(rename = "group")]
+    pub group: TaxDeductionGroup,
+    #[graphql(name = "name")]
+    #[serde(rename = "name")]
+    pub name: String,
+    #[graphql(name = "amount")]
+    #[serde(rename = "amount")]
+    pub amount: crate::money::Cents,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "CreateTaxDividendInput")]
 #[serde(deny_unknown_fields)]
 pub struct CreateTaxDividendInput {
@@ -1466,6 +1554,16 @@ pub struct DeletePlaidCredentialInput {
 }
 
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "DeleteTaxDeductionInput")]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTaxDeductionInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+}
+
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "DeleteTaxDividendInput")]
 #[serde(deny_unknown_fields)]
 pub struct DeleteTaxDividendInput {
@@ -1495,9 +1593,9 @@ pub struct DeleteTaxPayStubInput {
     pub id: async_graphql::ID,
 }
 
-/// Deletes the profile and every pay stub, dividend, and item under it. A
+/// Deletes the profile and every pay stub, dividend, item and deduction under it. A
 /// partner's profile is kept, with its partner cleared and its filingStatus
-/// reset to SINGLE; its residentState is kept.
+/// reset to SINGLE; its residentState and deductionMethod are kept.
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "DeleteTaxProfileInput")]
 #[serde(deny_unknown_fields)]
@@ -2010,8 +2108,27 @@ pub struct SetBudgetInput {
     pub amount: crate::money::Cents,
 }
 
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "SetTaxDeductionMethodInput")]
+#[serde(deny_unknown_fields)]
+pub struct SetTaxDeductionMethodInput {
+    #[graphql(name = "ownerId")]
+    #[serde(rename = "ownerId")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub owner_id: async_graphql::ID,
+    #[graphql(name = "year")]
+    #[serde(rename = "year")]
+    pub year: i32,
+    #[graphql(name = "method")]
+    #[serde(rename = "method")]
+    pub method: DeductionMethod,
+}
+
 /// Creates or replaces the profile for the owner and year. Every field is
-/// replaced, the partner link included; pay stubs, dividends and items are kept.
+/// replaced, the partner link included; pay stubs, dividends, items and
+/// deductions are kept. deductionMethod is not part of this input and is kept on
+/// an existing profile; see partnerOwnerId for a created profile and for the
+/// mirror.
 #[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[graphql(name = "SetTaxProfileInput")]
 #[serde(deny_unknown_fields)]
@@ -2037,11 +2154,14 @@ pub struct SetTaxProfileInput {
     ///
     /// When set, the partner's profile for the same year is created or updated to
     /// mirror this one: same filingStatus, same residentState, partner = ownerId.
+    /// A mirror that is created or re-pointed also takes this profile's
+    /// deductionMethod; a profile created by the call takes an existing partner's
+    /// method instead.
     ///
     /// When omitted or null, the profile has no partner. In either case, any owner
     /// who was partnered with ownerId or with partnerOwnerId for the year and is
     /// not part of the new pairing has its partner cleared and its filingStatus
-    /// reset to SINGLE; its residentState is kept.
+    /// reset to SINGLE; its residentState and deductionMethod are kept.
     #[graphql(name = "partnerOwnerId")]
     #[serde(rename = "partnerOwnerId")]
     #[schemars(with = "Option<crate::ids::GlobalId>")]
@@ -2626,6 +2746,26 @@ pub struct UpdateTagInput {
     #[graphql(name = "color")]
     #[serde(rename = "color")]
     pub color: String,
+}
+
+/// Only supplied fields change.
+#[derive(async_graphql::InputObject, serde::Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxDeductionInput")]
+#[serde(deny_unknown_fields)]
+pub struct UpdateTaxDeductionInput {
+    #[graphql(name = "id")]
+    #[serde(rename = "id")]
+    #[schemars(with = "crate::ids::GlobalId")]
+    pub id: async_graphql::ID,
+    #[graphql(name = "group")]
+    #[serde(rename = "group")]
+    pub group: Option<TaxDeductionGroup>,
+    #[graphql(name = "name")]
+    #[serde(rename = "name")]
+    pub name: Option<String>,
+    #[graphql(name = "amount")]
+    #[serde(rename = "amount")]
+    pub amount: Option<crate::money::Cents>,
 }
 
 /// Only supplied fields change. institution cannot be cleared.

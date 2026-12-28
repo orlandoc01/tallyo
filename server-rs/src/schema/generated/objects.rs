@@ -53,6 +53,7 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Mutation", "deleteBudget", "write:budgets"),
     ("Mutation", "copyBudgets", "write:budgets"),
     ("Mutation", "setTaxProfile", "write:taxes"),
+    ("Mutation", "setTaxDeductionMethod", "write:taxes"),
     ("Mutation", "deleteTaxProfile", "write:taxes"),
     ("Mutation", "createTaxPayStub", "write:taxes"),
     ("Mutation", "updateTaxPayStub", "write:taxes"),
@@ -63,6 +64,9 @@ pub const SCOPES: &[(&str, &str, &str)] = &[
     ("Mutation", "createTaxItem", "write:taxes"),
     ("Mutation", "updateTaxItem", "write:taxes"),
     ("Mutation", "deleteTaxItem", "write:taxes"),
+    ("Mutation", "createTaxDeduction", "write:taxes"),
+    ("Mutation", "updateTaxDeduction", "write:taxes"),
+    ("Mutation", "deleteTaxDeduction", "write:taxes"),
     ("Mutation", "createCategoryGroup", "write:categories"),
     ("Mutation", "updateCategoryGroup", "write:categories"),
     ("Mutation", "deleteCategoryGroup", "write:categories"),
@@ -152,6 +156,7 @@ pub enum Node {
     TaxPayStub(TaxPayStub),
     TaxDividend(TaxDividend),
     TaxItem(TaxItem),
+    TaxDeduction(TaxDeduction),
     Category(Category),
     CategoryGroup(CategoryGroup),
     Tag(Tag),
@@ -1176,6 +1181,13 @@ pub struct CreateTagPayload {
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "CreateTaxDeductionPayload")]
+pub struct CreateTaxDeductionPayload {
+    #[graphql(name = "deduction")]
+    pub deduction: TaxDeduction,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "CreateTaxDividendPayload")]
 pub struct CreateTaxDividendPayload {
     #[graphql(name = "dividend")]
@@ -1290,6 +1302,13 @@ pub struct DeleteRulePayload {
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
 #[graphql(name = "DeleteTagPayload")]
 pub struct DeleteTagPayload {
+    #[graphql(name = "success")]
+    pub success: bool,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
+#[graphql(name = "DeleteTaxDeductionPayload")]
+pub struct DeleteTaxDeductionPayload {
     #[graphql(name = "success")]
     pub success: bool,
 }
@@ -1411,6 +1430,14 @@ pub struct FederalTaxComputation {
     pub agi: crate::money::Cents,
     #[graphql(name = "standardDeduction")]
     pub standard_deduction: crate::money::Cents,
+    /// The profile's method, or both owners' shared method on a joint estimate.
+    #[graphql(name = "deductionMethod")]
+    pub deduction_method: DeductionMethod,
+    /// What was subtracted from agi: standardDeduction, or itemized.total when deductionMethod is ITEMIZED.
+    #[graphql(name = "deduction")]
+    pub deduction: crate::money::Cents,
+    #[graphql(name = "itemized")]
+    pub itemized: ItemizedDeductionComputation,
     #[graphql(name = "taxableIncome")]
     pub taxable_income: crate::money::Cents,
     #[graphql(name = "ordinaryTaxableIncome")]
@@ -1490,6 +1517,24 @@ pub struct FederalTaxRates {
     /// Qualified dividend / long-term capital gain brackets, stacked on ordinary income.
     #[graphql(name = "preferentialBrackets")]
     pub preferential_brackets: Vec<TaxBracket>,
+    /// Most state and local tax that can be deducted, before the phase-down.
+    #[graphql(name = "saltDeductionCap")]
+    pub salt_deduction_cap: crate::money::Cents,
+    /// AGI above which the cap shrinks.
+    #[graphql(name = "saltPhaseDownThreshold")]
+    pub salt_phase_down_threshold: crate::money::Cents,
+    /// Cap lost per dollar of AGI over the threshold: the effective rate for the filing status, half the statutory 30% for married filing separately.
+    #[graphql(name = "saltPhaseDownRate")]
+    pub salt_phase_down_rate: f64,
+    /// The cap never shrinks below this.
+    #[graphql(name = "saltDeductionFloor")]
+    pub salt_deduction_floor: crate::money::Cents,
+    /// Charitable gifts count only above this fraction of AGI.
+    #[graphql(name = "charitableFloorRate")]
+    pub charitable_floor_rate: f64,
+    /// Medical expenses count only above this fraction of AGI.
+    #[graphql(name = "medicalFloorRate")]
+    pub medical_floor_rate: f64,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq, Default)]
@@ -1602,6 +1647,47 @@ pub struct InstitutionCardCount {
     pub institution_name: Option<String>,
     #[graphql(name = "count")]
     pub count: i32,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "ItemizedDeductionCategory")]
+pub struct ItemizedDeductionCategory {
+    #[graphql(name = "group")]
+    pub group: TaxDeductionGroup,
+    /// Lines in the group, plus the three derived amounts for STATE_LOCAL_TAX.
+    #[graphql(name = "entered")]
+    pub entered: crate::money::Cents,
+    /// Zero or negative: what the cap or floor takes away.
+    #[graphql(name = "limitAdjustment")]
+    pub limit_adjustment: crate::money::Cents,
+    /// entered + limitAdjustment.
+    #[graphql(name = "allowed")]
+    pub allowed: crate::money::Cents,
+}
+
+/// Schedule A as the server reads it. Computed whichever method is selected, so
+/// a client can compare total with the standard deduction.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "ItemizedDeductionComputation")]
+pub struct ItemizedDeductionComputation {
+    /// State income tax withheld on pay stubs, counted as state and local tax.
+    #[graphql(name = "stateWithheld")]
+    pub state_withheld: crate::money::Cents,
+    /// State disability insurance withheld on pay stubs, counted as state and local tax.
+    #[graphql(name = "stateDisabilityInsurance")]
+    pub state_disability_insurance: crate::money::Cents,
+    /// Sum of STATE_ESTIMATED_PAYMENT items, floored at 0, counted as state and local tax.
+    #[graphql(name = "stateEstimatedPayments")]
+    pub state_estimated_payments: crate::money::Cents,
+    /// Always all five groups, in the order STATE_LOCAL_TAX, MORTGAGE_INTEREST, CHARITABLE_GIFT, MEDICAL_EXPENSE, OTHER.
+    #[graphql(name = "categories")]
+    pub categories: Vec<ItemizedDeductionCategory>,
+    /// saltDeductionCap after the phase-down for this AGI.
+    #[graphql(name = "saltCap")]
+    pub salt_cap: crate::money::Cents,
+    /// Sum of the categories' allowed amounts.
+    #[graphql(name = "total")]
+    pub total: crate::money::Cents,
 }
 
 /// One account's balance inside a liability category, as of the report's date.
@@ -2219,6 +2305,16 @@ pub struct SetBudgetPayload {
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "SetTaxDeductionMethodPayload")]
+pub struct SetTaxDeductionMethodPayload {
+    #[graphql(name = "profile")]
+    pub profile: TaxProfile,
+    /// The partner's profile when the profile has one; empty otherwise.
+    #[graphql(name = "affectedProfiles")]
+    pub affected_profiles: Vec<TaxProfile>,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "SetTaxProfilePayload")]
 pub struct SetTaxProfilePayload {
     #[graphql(name = "profile")]
@@ -2473,6 +2569,38 @@ pub struct TaxComputation {
     pub totals: TaxTotals,
 }
 
+/// A manual itemized-deduction (Schedule A) line: an amount paid, never negative.
+/// STATE_LOCAL_TAX lines hold state and local income, property and other taxes
+/// paid beyond what pay stubs and state estimated payments already supply.
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "TaxDeduction")]
+#[graphql(complex)]
+pub struct TaxDeduction {
+    #[graphql(skip)]
+    pub id: i64,
+    /// The owner whose profile the line was entered under.
+    #[graphql(name = "owner")]
+    pub owner: Owner,
+    #[graphql(name = "group")]
+    pub group: TaxDeductionGroup,
+    #[graphql(name = "name")]
+    pub name: String,
+    #[graphql(name = "amount")]
+    pub amount: crate::money::Cents,
+    #[graphql(name = "updatedAt")]
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[async_graphql::ComplexObject]
+impl TaxDeduction {
+    #[graphql(name = "id")]
+    async fn id(&self) -> async_graphql::ID {
+        crate::ids::GlobalId::new(crate::ids::GlobalIdType::TaxDeduction, self.id)
+            .encoded_string()
+            .into()
+    }
+}
+
 /// Dividends from one fund at one institution for the year (1099-DIV).
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
 #[graphql(name = "TaxDividend")]
@@ -2519,12 +2647,12 @@ impl TaxDividend {
 /// Everything the Taxes page needs for one owner and year.
 ///
 /// When the profile is MARRIED_FILING_JOINTLY with a partner, the estimate is
-/// joint: payStubs, dividends and items hold both owners' sources (each record's
-/// owner says whose it is) and computation is the single joint computation over
-/// all of them. The Social Security wage base still applies per owner and the
-/// elective deferral limit per pay stub. Because paired profiles share filingStatus
-/// and residentState, supported, rates and computation are identical whichever
-/// of the two owners is requested.
+/// joint: payStubs, dividends, items and deductions hold both owners' sources
+/// (each record's owner says whose it is) and computation is the single joint
+/// computation over all of them. The Social Security wage base still applies per
+/// owner and the elective deferral limit per pay stub. Because paired profiles
+/// share filingStatus, residentState and deductionMethod, supported, rates and
+/// computation are identical whichever of the two owners is requested.
 ///
 /// Every other case, including MARRIED_FILING_SEPARATELY with a partner and
 /// MARRIED_FILING_JOINTLY without one, covers only the requested owner's sources.
@@ -2543,6 +2671,9 @@ pub struct TaxEstimate {
     /// In insertion order; on a joint estimate the profile owner's first, then the partner's.
     #[graphql(name = "items")]
     pub items: Vec<TaxItem>,
+    /// In insertion order; on a joint estimate the profile owner's first, then the partner's.
+    #[graphql(name = "deductions")]
+    pub deductions: Vec<TaxDeduction>,
     /// False when no rate table exists for the profile's year, filing status and
     /// resident state. rates and computation are then null.
     #[graphql(name = "supported")]
@@ -2734,11 +2865,21 @@ pub struct TaxProfile {
     /// MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY, and optional even then.
     /// The partner's profile for the same year always mirrors it: same
     /// filingStatus and residentState, with its partner pointing back at this
-    /// profile's owner. Deleting the partner's profile (deleteTaxProfile) or the
-    /// partner owner (deleteOwner) un-pairs this profile: partner is cleared and
-    /// filingStatus is reset to SINGLE; residentState is kept.
+    /// profile's owner. A mirror created or re-pointed by setTaxProfile also takes
+    /// the deductionMethod of the profile being set; a profile created by the call
+    /// takes an existing partner's method instead. Deleting the partner's profile
+    /// (deleteTaxProfile) or the partner owner (deleteOwner) un-pairs this profile:
+    /// partner is cleared and filingStatus is reset to SINGLE; residentState and
+    /// deductionMethod are kept.
     #[graphql(name = "partner")]
     pub partner: Option<Owner>,
+    /// Which federal deduction the estimate uses. STANDARD on a new profile, unless
+    /// setTaxProfile creates it with an existing partner, whose method it takes;
+    /// changed by setTaxDeductionMethod, or by setTaxProfile when it makes this
+    /// profile the mirror of one with another method. Paired profiles always hold
+    /// the same method.
+    #[graphql(name = "deductionMethod")]
+    pub deduction_method: DeductionMethod,
     #[graphql(name = "updatedAt")]
     pub updated_at: chrono::DateTime<chrono::Utc>,
 }
@@ -3001,6 +3142,13 @@ pub struct UpdateRulePayload {
 pub struct UpdateTagPayload {
     #[graphql(name = "tag")]
     pub tag: Tag,
+}
+
+#[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]
+#[graphql(name = "UpdateTaxDeductionPayload")]
+pub struct UpdateTaxDeductionPayload {
+    #[graphql(name = "deduction")]
+    pub deduction: TaxDeduction,
 }
 
 #[derive(async_graphql::SimpleObject, Clone, Debug, PartialEq)]

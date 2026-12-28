@@ -4,6 +4,23 @@ All notable changes to Tallyo. The format follows [Keep a Changelog](https://kee
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-28
+
+### Added
+- [EXPERIMENTAL] **Itemized deductions on the tax estimate (behind the `taxes` flag).** A tax profile stores a federal deduction method, `STANDARD` by default, set with the new `setTaxDeductionMethod` mutation (`write:taxes`). Paired profiles share one method: setting it on one spouse sets it on the other, for both married statuses. `setTaxProfile` keeps the method of an existing profile and gives it to a mirror profile it creates or re-points; a profile that the call itself creates takes the method of a partner who already has a profile; un-pairing leaves both methods alone. Schedule A amounts are a new `TaxDeduction` type in five `TaxDeductionGroup` values (`STATE_LOCAL_TAX`, `MORTGAGE_INTEREST`, `CHARITABLE_GIFT`, `MEDICAL_EXPENSE`, `OTHER`), written with `createTaxDeduction`, `updateTaxDeduction` and `deleteTaxDeduction` (`write:taxes`), listed in `TaxEstimate.deductions` and resolvable through `node(id:)`; amounts are never negative, and the lines are deleted with their profile. State tax withheld, SDI withheld and state estimated payments already entered count as state and local tax without being entered again. `FederalTaxComputation` gains `deductionMethod`, `deduction` (what was subtracted from AGI) and `itemized` (`stateWithheld`, `stateDisabilityInsurance`, `stateEstimatedPayments`, the five categories with their entered amount, limit adjustment and allowed amount, the state-and-local-tax cap for this AGI, and the total); `itemized` is computed for either method, and `ITEMIZED` is used even when it is smaller than the standard deduction. `FederalTaxRates` gains `saltDeductionCap`, `saltPhaseDownThreshold`, `saltPhaseDownRate`, `saltDeductionFloor`, `charitableFloorRate` and `medicalFloorRate`: for 2026 a $40,400 cap on state and local tax, reduced by 30% of AGI over $505,000 but not below $10,000 (for married filing separately $20,200, 15%, $252,500 and $5,000), charitable gifts counted above 0.5% of AGI, and medical expenses above 7.5% of AGI. MCP: `set_tax_deduction_method`, `create_tax_deduction` and `update_tax_deduction` tools, `delete_tax_entry` accepts a deduction ID, and the profile, estimate and rates outputs carry the new fields. Migration 0015 adds `tax_profiles.deduction_method` (every existing profile is `STANDARD`) and the `tax_deductions` table. Not modelled: California itemized deductions (state tax still uses the California standard deduction when the federal method is Itemized); the percentage-of-AGI ceilings on charitable gifts and their carryovers; the mortgage debt limit (the amount entered is taken as deductible); the overall limitation on itemized deductions for filers in the 37% bracket; the charitable deduction for non-itemizers (charity lines have no effect while Standard is selected); and the sales-tax election and the limit on foreign real property taxes. AGI stands in wherever a rule calls for modified AGI or the contribution base.
+- [EXPERIMENTAL] Taxes › Federal: the Standard deduction line becomes a Deduction row with a Standard / Itemized switch and Schedule A line items under it.
+
+### Changed
+- DeBank wallet sync waits 35 seconds between its repeated requests, up from 5. A wrong DeBank answer is repeated for 16 to 32 seconds, so a second request 5 seconds later could get the same wrong answer and agree with it. A wallet sync takes roughly 4 to 8 minutes where it took about one.
+
+### Fixed
+- The first Plaid credential can be added from Settings › Connections › Plaid: the empty list now shows "+ Store credentials". Before, the button appeared only once a credential existed, so an install that skipped the data provider step in setup could not add one from the web app. The SimpleFIN tab had the same gap for "+ Create access token". Thanks to @jamesychen for the report in #17.
+- DeBank wallet sync sends a `User-Agent` header. Since 0.3.0 it sent none, and DeBank often answered with another address's data, which was stored as the wallet's snapshot. Snapshots already stored with wrong data are not repaired.
+- A Plaid investment transaction of type `buy` and subtype `contribution` (money entering a retirement account, reported as the purchase it funds) is stored as money in, and `sell`/`distribution` as money out. Plaid signs both by the purchase or sale, so a 401(k) contribution showed as money out and lowered income when filed under an income category. Only these two type and subtype pairs change; every other investment transaction keeps Plaid's sign, and the stored raw Plaid payload is untouched. Migration 0014 corrects rows synced before the fix, together with the parts of any that were split.
+
+### Security
+- `es-toolkit` 1.54.0 (GHSA-mc5p-3gj7-h877).
+
 ## [0.6.0] - 2026-12-13
 
 ### Added
@@ -213,7 +230,8 @@ Parity with 0.2.x was verified against a copy of a production database, the full
 
 First public release.
 
-[Unreleased]: https://github.com/orlandoc01/tallyo/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/orlandoc01/tallyo/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/orlandoc01/tallyo/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/orlandoc01/tallyo/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/orlandoc01/tallyo/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/orlandoc01/tallyo/compare/v0.4.0...v0.5.0

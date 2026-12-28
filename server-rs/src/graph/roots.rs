@@ -17,11 +17,12 @@ use crate::{
         CreateInviteLinkPayload, CreateLinkTokenInput, CreateLinkTokenPayload, CreateManualAccountInput,
         CreateManualAccountPayload, CreateOwnerInput, CreatePlaidCredentialInput, CreatePlaidCredentialPayload,
         CreateRuleInput, CreateRulePayload, CreateSimpleFinAccessTokenInput, CreateSimpleFinAccessTokenPayload,
-        CreateTagInput, CreateTagPayload, CreateTaxDividendInput, CreateTaxDividendPayload, CreateTaxItemInput,
-        CreateTaxItemPayload, CreateTaxPayStubInput, CreateTaxPayStubPayload, CreateTransactionInput,
-        CreateTransactionPayload, CreditCardStatsInput, CreditCardStatsList, DeleteBudgetInput, DeleteBudgetPayload,
-        DeleteCategoryGroupPayload, DeleteCategoryPayload, DeleteConnectionInput, DeleteConnectionPayload,
-        DeletePlaidCredentialInput, DeletePlaidCredentialPayload, DeleteRulePayload, DeleteTagPayload,
+        CreateTagInput, CreateTagPayload, CreateTaxDeductionInput, CreateTaxDeductionPayload, CreateTaxDividendInput,
+        CreateTaxDividendPayload, CreateTaxItemInput, CreateTaxItemPayload, CreateTaxPayStubInput,
+        CreateTaxPayStubPayload, CreateTransactionInput, CreateTransactionPayload, CreditCardStatsInput,
+        CreditCardStatsList, DeleteBudgetInput, DeleteBudgetPayload, DeleteCategoryGroupPayload, DeleteCategoryPayload,
+        DeleteConnectionInput, DeleteConnectionPayload, DeletePlaidCredentialInput, DeletePlaidCredentialPayload,
+        DeleteRulePayload, DeleteTagPayload, DeleteTaxDeductionInput, DeleteTaxDeductionPayload,
         DeleteTaxDividendInput, DeleteTaxDividendPayload, DeleteTaxItemInput, DeleteTaxItemPayload,
         DeleteTaxPayStubInput, DeleteTaxPayStubPayload, DeleteTaxProfileInput, DeleteTaxProfilePayload,
         DeleteTransactionPayload, EvmChainList, ExchangePublicTokenInput, ExchangePublicTokenPayload,
@@ -33,18 +34,19 @@ use crate::{
         RemoveManualAccountPayload, RemoveUserInput, RemoveUserPayload, ReorderCategoriesInput,
         ReorderCategoriesPayload, ReprocessUncategorizedTransactionsPayload, ResolveBalanceReviewInput,
         ResolveBalanceReviewPayload, RuleList, RuleMatchInput, RuleMatchPreview, RulesInput, SetBudgetInput,
-        SetBudgetPayload, SetTaxProfileInput, SetTaxProfilePayload, SimpleFinAccessToken, SimpleFinAccessTokenList,
-        SpendingByCategoryReport, SpendingFilter, SplitTransactionInput, SplitTransactionPayload, TagList, TaxEstimate,
-        TaxEstimateInput, TaxProfileList, TaxProfilesInput, TaxRates, TaxRatesInput, Transaction,
-        TransactionConnection, TransactionsFilter, TransactionsInput, TransactionsStagedForCategorization,
-        TransactionsSummary, UpdateAccountInput, UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload,
-        UpdateCategoryGroupInput, UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload,
-        UpdateCoinbaseKeyInput, UpdateCoinbaseKeyPayload, UpdateConfigurationInput, UpdateConfigurationPayload,
-        UpdateConnectionInput, UpdateConnectionPayload, UpdatePlaidCredentialInput, UpdatePlaidCredentialPayload,
-        UpdateRealEstateInput, UpdateRealEstatePayload, UpdateRuleInput, UpdateRulePayload, UpdateTagInput,
-        UpdateTagPayload, UpdateTaxDividendInput, UpdateTaxDividendPayload, UpdateTaxItemInput, UpdateTaxItemPayload,
-        UpdateTaxPayStubInput, UpdateTaxPayStubPayload, UpdateTransactionInput, UpdateTransactionPayload,
-        UpdateUserInput, UpdateUserPayload, UserList,
+        SetBudgetPayload, SetTaxDeductionMethodInput, SetTaxDeductionMethodPayload, SetTaxProfileInput,
+        SetTaxProfilePayload, SimpleFinAccessToken, SimpleFinAccessTokenList, SpendingByCategoryReport, SpendingFilter,
+        SplitTransactionInput, SplitTransactionPayload, TagList, TaxEstimate, TaxEstimateInput, TaxProfileList,
+        TaxProfilesInput, TaxRates, TaxRatesInput, Transaction, TransactionConnection, TransactionsFilter,
+        TransactionsInput, TransactionsStagedForCategorization, TransactionsSummary, UpdateAccountInput,
+        UpdateAccountPayload, UpdateAssetInput, UpdateAssetPayload, UpdateCategoryGroupInput,
+        UpdateCategoryGroupPayload, UpdateCategoryInput, UpdateCategoryPayload, UpdateCoinbaseKeyInput,
+        UpdateCoinbaseKeyPayload, UpdateConfigurationInput, UpdateConfigurationPayload, UpdateConnectionInput,
+        UpdateConnectionPayload, UpdatePlaidCredentialInput, UpdatePlaidCredentialPayload, UpdateRealEstateInput,
+        UpdateRealEstatePayload, UpdateRuleInput, UpdateRulePayload, UpdateTagInput, UpdateTagPayload,
+        UpdateTaxDeductionInput, UpdateTaxDeductionPayload, UpdateTaxDividendInput, UpdateTaxDividendPayload,
+        UpdateTaxItemInput, UpdateTaxItemPayload, UpdateTaxPayStubInput, UpdateTaxPayStubPayload,
+        UpdateTransactionInput, UpdateTransactionPayload, UpdateUserInput, UpdateUserPayload, UserList,
     },
 };
 
@@ -179,6 +181,7 @@ delegate!(MutationResolvers for Mutation {
     resolve_balance_review(input: ResolveBalanceReviewInput) -> ResolveBalanceReviewPayload => |resolver| resolver.resolve_balance_review(input);
     change_account_snapshot(input: ChangeAccountSnapshotInput) -> ChangeAccountSnapshotPayload => |resolver| resolver.change_account_snapshot(input);
     set_tax_profile(input: SetTaxProfileInput) -> SetTaxProfilePayload => |resolver| resolver.set_tax_profile(input);
+    set_tax_deduction_method(input: SetTaxDeductionMethodInput) -> SetTaxDeductionMethodPayload => |resolver| resolver.set_tax_deduction_method(input);
     delete_tax_profile(input: DeleteTaxProfileInput) -> DeleteTaxProfilePayload => |resolver| resolver.delete_tax_profile(input);
     create_tax_pay_stub(input: CreateTaxPayStubInput) -> CreateTaxPayStubPayload => |resolver| resolver.create_tax_pay_stub(input);
     update_tax_pay_stub(input: UpdateTaxPayStubInput) -> UpdateTaxPayStubPayload => |resolver| resolver.update_tax_pay_stub(input);
@@ -189,4 +192,7 @@ delegate!(MutationResolvers for Mutation {
     create_tax_item(input: CreateTaxItemInput) -> CreateTaxItemPayload => |resolver| resolver.create_tax_item(input);
     update_tax_item(input: UpdateTaxItemInput) -> UpdateTaxItemPayload => |resolver| resolver.update_tax_item(input);
     delete_tax_item(input: DeleteTaxItemInput) -> DeleteTaxItemPayload => |resolver| resolver.delete_tax_item(input);
+    create_tax_deduction(input: CreateTaxDeductionInput) -> CreateTaxDeductionPayload => |resolver| resolver.create_tax_deduction(input);
+    update_tax_deduction(input: UpdateTaxDeductionInput) -> UpdateTaxDeductionPayload => |resolver| resolver.update_tax_deduction(input);
+    delete_tax_deduction(input: DeleteTaxDeductionInput) -> DeleteTaxDeductionPayload => |resolver| resolver.delete_tax_deduction(input);
 });

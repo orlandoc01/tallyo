@@ -7,6 +7,8 @@ mod backup;
 mod connection;
 pub mod dbtest;
 mod encrypt;
+#[cfg(test)]
+mod migration_tests;
 mod periodic;
 #[allow(dead_code)]
 pub mod queries;

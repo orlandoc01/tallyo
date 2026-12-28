@@ -93,6 +93,7 @@ impl Resolver {
             GlobalIdType::TaxPayStub => taxes::pay_stub_by_id(pool, local).await?.map(Node::TaxPayStub),
             GlobalIdType::TaxDividend => taxes_store::dividend_by_id(pool, local).await?.map(Node::TaxDividend),
             GlobalIdType::TaxItem => taxes_store::item_by_id(pool, local).await?.map(Node::TaxItem),
+            GlobalIdType::TaxDeduction => taxes_store::deduction_by_id(pool, local).await?.map(Node::TaxDeduction),
         })
     }
 }
@@ -117,7 +118,9 @@ const fn node_scope_query(typ: GlobalIdType) -> &'static str {
         GlobalIdType::Transaction => "transaction",
         GlobalIdType::User => "users",
         GlobalIdType::TaxProfile => "taxProfiles",
-        GlobalIdType::TaxPayStub | GlobalIdType::TaxDividend | GlobalIdType::TaxItem => "taxEstimate",
+        GlobalIdType::TaxPayStub | GlobalIdType::TaxDividend | GlobalIdType::TaxItem | GlobalIdType::TaxDeduction => {
+            "taxEstimate"
+        }
     }
 }
 

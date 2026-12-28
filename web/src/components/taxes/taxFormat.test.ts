@@ -35,7 +35,7 @@ describe('taxFormat', () => {
 
   it('names the filing partner in the caption only when there is one', () => {
     const owner = { __typename: 'Owner' as const, id: 'owner-1', name: 'alex' }
-    const profile = { __typename: 'TaxProfile' as const, id: 'p', owner, year: 2026, filingStatus: 'MARRIED_FILING_SEPARATELY' as const, residentState: 'CA', partner: null, updatedAt: '' }
+    const profile = { __typename: 'TaxProfile' as const, id: 'p', owner, year: 2026, filingStatus: 'MARRIED_FILING_SEPARATELY' as const, residentState: 'CA', partner: null, deductionMethod: 'STANDARD' as const, updatedAt: '' }
     expect(taxCaption({ profile })).toBe('Year to date · alex · Married filing separately · CA')
     expect(taxCaption({ profile: { ...profile, partner: { ...owner, id: 'owner-2', name: 'sam' } } })).toBe('Year to date · alex · Married filing separately with sam · CA')
   })

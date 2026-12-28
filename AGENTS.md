@@ -15,7 +15,7 @@ This repository contains two independently documented subsystems:
 - wealth.graphql — assets, holdings, snapshots, net worth, manual holdings/liabilities, wealth-owned Account extensions
 - budgets.graphql — budgets and budget reports
 - credit_cards.graphql — per-owner credit card statistics (open cards per institution, limits, upcoming annual fees)
-- taxes.graphql — per-owner tax profiles, manual pay stubs / dividends / line items, rate tables, and the computed estimate
+- taxes.graphql — per-owner tax profiles, manual pay stubs / dividends / line items / itemized deductions, rate tables, and the computed estimate
 - portfolio.graphql — portfolio analysis views (composition, Morningstar category/group, sectors)
 - admin.graphql — users, roles, runtime configuration
 

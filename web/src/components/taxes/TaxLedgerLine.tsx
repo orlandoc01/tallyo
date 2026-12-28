@@ -1,8 +1,9 @@
 import clsx from 'clsx'
 import { useRef, useState } from 'react'
-import { TextField } from '../common/FormControls'
+import { SelectField, TextField } from '../common/FormControls'
 import { OwnerDot } from '../common/OwnerDot'
 import { RemoveButton } from '../common/RemoveButton'
+import { Tag } from '../common/Tag'
 import { outsideButtons } from '../common/rowClick'
 import { maskMoneyText, parseAmount, TONE_CLASS, type LedgerCell } from './taxFormat'
 import type { InlineEditChanges, InlineEditSpec, LedgerLineRow, MutationPromise } from './taxLedgerRows'
@@ -13,11 +14,11 @@ function rowClass(row: LedgerLineRow) {
 }
 
 function labelClass(row: LedgerLineRow) {
-  return clsx('truncate', row.indent && !row.total ? 'text-text-2' : 'text-text-1')
+  return clsx('truncate', row.muted ? 'text-text-muted' : row.indent && !row.total ? 'text-text-2' : 'text-text-1')
 }
 
-function CellText({ cell, masked }: { cell: LedgerCell | null; masked: boolean }) {
-  return <span className={clsx('text-right tabular-nums', cell?.tone && TONE_CLASS[cell.tone])}>{cell ? maskMoneyText(cell.value, masked) : undefined}</span>
+function CellText({ cell, masked, muted }: { cell: LedgerCell | null; masked: boolean; muted?: boolean }) {
+  return <span className={clsx('text-right tabular-nums', muted && 'text-text-muted', cell?.tone && TONE_CLASS[cell.tone])}>{cell ? maskMoneyText(cell.value, masked) : undefined}</span>
 }
 
 function OwnerMark({ owner }: { owner?: string }) {
@@ -39,11 +40,13 @@ export function LedgerLine({ gridTemplate, masked, removing, row, saving = false
   return (
     <div aria-busy={saving || undefined} className={clsx(rowClass(row), open && 'cursor-pointer hover:bg-raised')} onClick={open ? outsideButtons(open) : undefined} style={{ gridTemplateColumns: gridTemplate }}>
       <div className={clsx('flex min-w-0 items-center gap-2', row.indent && 'pl-[26px]')}>
-        {onEdit ? <button aria-disabled={saving || undefined} aria-label={`Edit ${row.label}`} className={clsx(labelClass(row), 'text-left')} onClick={open} ref={triggerRef} type="button">{row.label}</button> : <span className={labelClass(row)}>{row.label}</span>}
+        {row.chip ? <Tag className="w-[72px] shrink-0 justify-center">{row.chip}</Tag> : null}
+        {onEdit ? <button aria-disabled={saving || undefined} aria-label={`Edit ${row.label}`} className={clsx(labelClass(row), 'text-left')} onClick={open} ref={triggerRef} type="button">{row.label}</button> : <span className={labelClass(row)}>{row.muted ? maskMoneyText(row.label, masked) : row.label}</span>}
         <OwnerMark owner={row.owner} />
+        {row.note ? <span className="shrink-0 text-[11px] text-text-muted">{row.note}</span> : null}
         {row.tag === 'manual' ? <span className="rounded border border-brand-600/50 bg-brand-600/[0.12] px-[5px] text-[10px] font-semibold uppercase leading-4 tracking-[0.5px] text-accent">manual</span> : null}
       </div>
-      {row.cells.map((cell, index) => <CellText cell={cell} key={index} masked={masked} />)}
+      {row.cells.map((cell, index) => <CellText cell={cell} key={index} masked={masked} muted={row.muted} />)}
       <div className="flex items-center">
         {onRemove ? <RemoveButton className="-ml-2" disabled={removing} label={`Remove ${row.label}`} onClick={onRemove} reveal /> : null}
       </div>
@@ -61,6 +64,7 @@ function editChanges(edit: InlineEditSpec, draft: EditDraft): InlineEditChanges 
   const name = draft.label?.trim()
   return {
     label: edit.label !== undefined && name && name !== edit.label ? name : undefined,
+    select: edit.select && draft.select !== edit.select.value ? draft.select : undefined,
     cells: edit.cells.map((live, index) => changedAmount(live, draft.cells[index])),
   }
 }
@@ -108,6 +112,7 @@ export function LedgerEditLine({ columns, edit, gridTemplate, initialDraft, labe
       style={{ gridTemplateColumns: gridTemplate }}
     >
       <div className={clsx('flex min-w-0 items-center gap-2', row.indent && 'pl-[26px]')}>
+        {edit.select ? <SelectField className="shrink-0" hideLabel label={edit.select.label} onChange={(select) => setDraft((current) => ({ ...current, select }))} options={edit.select.options} value={draft.select ?? edit.select.value} variant="inline" /> : null}
         {labelEditable ? <TextField autoFocus className="min-w-0 flex-1" hideLabel label={labelColumn} onChange={(label) => setDraft((current) => ({ ...current, label }))} value={draft.label ?? edit.label} variant="inline" /> : <span className={labelClass(row)}>{row.label}</span>}
         <OwnerMark owner={row.owner} />
       </div>

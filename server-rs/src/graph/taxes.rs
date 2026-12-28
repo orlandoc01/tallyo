@@ -7,11 +7,13 @@ use super::{
 use crate::{
     ids::GlobalIdType,
     schema::{
-        CreateTaxDividendInput, CreateTaxDividendPayload, CreateTaxItemInput, CreateTaxItemPayload,
-        CreateTaxPayStubInput, CreateTaxPayStubPayload, DeleteTaxDividendInput, DeleteTaxDividendPayload,
+        CreateTaxDeductionInput, CreateTaxDeductionPayload, CreateTaxDividendInput, CreateTaxDividendPayload,
+        CreateTaxItemInput, CreateTaxItemPayload, CreateTaxPayStubInput, CreateTaxPayStubPayload,
+        DeleteTaxDeductionInput, DeleteTaxDeductionPayload, DeleteTaxDividendInput, DeleteTaxDividendPayload,
         DeleteTaxItemInput, DeleteTaxItemPayload, DeleteTaxPayStubInput, DeleteTaxPayStubPayload,
-        DeleteTaxProfileInput, DeleteTaxProfilePayload, SetTaxProfileInput, SetTaxProfilePayload, TaxEstimate,
-        TaxEstimateInput, TaxProfileList, TaxProfilesInput, TaxRates, TaxRatesInput, UpdateTaxDividendInput,
+        DeleteTaxProfileInput, DeleteTaxProfilePayload, SetTaxDeductionMethodInput, SetTaxDeductionMethodPayload,
+        SetTaxProfileInput, SetTaxProfilePayload, TaxEstimate, TaxEstimateInput, TaxProfileList, TaxProfilesInput,
+        TaxRates, TaxRatesInput, UpdateTaxDeductionInput, UpdateTaxDeductionPayload, UpdateTaxDividendInput,
         UpdateTaxDividendPayload, UpdateTaxItemInput, UpdateTaxItemPayload, UpdateTaxPayStubInput,
         UpdateTaxPayStubPayload,
     },
@@ -44,6 +46,14 @@ impl Resolver {
             .map(|id| local_id(id, GlobalIdType::Owner))
             .transpose()?;
         taxes::set_tax_profile(&self.pool, owner_id, partner_owner_id, input).await
+    }
+
+    pub async fn set_tax_deduction_method(
+        &self,
+        input: SetTaxDeductionMethodInput,
+    ) -> Result<SetTaxDeductionMethodPayload> {
+        let owner_id = local_id(&input.owner_id, GlobalIdType::Owner)?;
+        taxes::set_tax_deduction_method(&self.pool, owner_id, input).await
     }
 
     pub async fn delete_tax_profile(&self, input: DeleteTaxProfileInput) -> Result<DeleteTaxProfilePayload> {
@@ -111,6 +121,27 @@ impl Resolver {
         let id = local_id(&input.id, GlobalIdType::TaxItem)?;
         Ok(DeleteTaxItemPayload {
             success: taxes::delete_tax_item(&self.pool, id).await?,
+        })
+    }
+
+    pub async fn create_tax_deduction(&self, input: CreateTaxDeductionInput) -> Result<CreateTaxDeductionPayload> {
+        let owner_id = local_id(&input.owner_id, GlobalIdType::Owner)?;
+        Ok(CreateTaxDeductionPayload {
+            deduction: taxes::create_tax_deduction(&self.pool, owner_id, input).await?,
+        })
+    }
+
+    pub async fn update_tax_deduction(&self, input: UpdateTaxDeductionInput) -> Result<UpdateTaxDeductionPayload> {
+        let id = local_id(&input.id, GlobalIdType::TaxDeduction)?;
+        Ok(UpdateTaxDeductionPayload {
+            deduction: taxes::update_tax_deduction(&self.pool, id, input).await?,
+        })
+    }
+
+    pub async fn delete_tax_deduction(&self, input: DeleteTaxDeductionInput) -> Result<DeleteTaxDeductionPayload> {
+        let id = local_id(&input.id, GlobalIdType::TaxDeduction)?;
+        Ok(DeleteTaxDeductionPayload {
+            success: taxes::delete_tax_deduction(&self.pool, id).await?,
         })
     }
 }

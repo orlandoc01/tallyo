@@ -104,3 +104,35 @@ fn california_head_of_household_standard_deduction_matches_married_filing_jointl
         assert_eq!(head.standard_deduction, joint.standard_deduction, "{}", fixture.year);
     }
 }
+
+/// 26 U.S.C. 164(b)(6)-(7), 170(b)(1)(I) and 213(a) for tax year 2026; married filing separately halves the
+/// state-and-local-tax figures, the phase-down rate included.
+#[test]
+fn itemized_deduction_constants_by_filing_status() {
+    for (filing_status, cap, threshold, floor, phase_down_rate) in [
+        (FilingStatus::Single, 40_400, 505_000, 10_000, 0.30),
+        (FilingStatus::MarriedFilingJointly, 40_400, 505_000, 10_000, 0.30),
+        (FilingStatus::MarriedFilingSeparately, 20_200, 252_500, 5_000, 0.15),
+        (FilingStatus::HeadOfHousehold, 40_400, 505_000, 10_000, 0.30),
+    ] {
+        let federal = rates(2026, filing_status, "CA").unwrap().federal;
+        assert_eq!(
+            (
+                federal.salt_deduction_cap,
+                federal.salt_phase_down_threshold,
+                federal.salt_deduction_floor
+            ),
+            (dollars(cap), dollars(threshold), dollars(floor)),
+            "{filing_status}"
+        );
+        assert_eq!(
+            (
+                federal.salt_phase_down_rate,
+                federal.charitable_floor_rate,
+                federal.medical_floor_rate
+            ),
+            (phase_down_rate, 0.005, 0.075),
+            "{filing_status}"
+        );
+    }
+}

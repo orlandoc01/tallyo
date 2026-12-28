@@ -13,6 +13,7 @@ interface SegmentedControlOption<T extends string> {
 
 export function SegmentedControl<T extends string>({
   ariaLabel,
+  busy = false,
   disabled = false,
   fullWidth = false,
   options,
@@ -22,6 +23,8 @@ export function SegmentedControl<T extends string>({
   onChange,
 }: {
   ariaLabel: string
+  /** Looks disabled and ignores clicks, but stays focusable so keyboard focus survives a save. */
+  busy?: boolean
   disabled?: boolean
   fullWidth?: boolean | 'always'
   options: ReadonlyArray<SegmentedControlOption<T>>
@@ -36,10 +39,11 @@ export function SegmentedControl<T extends string>({
       {options.map((option) => (
         <button
           aria-checked={tabs ? undefined : value === option.value}
+          aria-disabled={busy || undefined}
           aria-label={option.ariaLabel}
           aria-selected={tabs ? value === option.value : undefined}
           className={clsx(
-            'inline-flex flex-1 items-center justify-center gap-2 border-l border-border-strong font-medium transition first:border-l-0 disabled:cursor-not-allowed disabled:opacity-50',
+            'inline-flex flex-1 items-center justify-center gap-2 border-l border-border-strong font-medium transition first:border-l-0 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
             fullWidth !== 'always' && 'lg:flex-none',
             SEGMENT_HEIGHT_CLASS[size],
             option.iconOnly ? (size === 'sm' ? 'w-7 px-0' : 'w-10 px-0 lg:w-8') : size === 'sm' ? 'px-2.5' : 'px-3',
@@ -47,7 +51,7 @@ export function SegmentedControl<T extends string>({
           )}
           disabled={disabled}
           key={option.value}
-          onClick={() => onChange(option.value)}
+          onClick={() => { if (!busy) onChange(option.value) }}
           role={tabs ? 'tab' : 'radio'}
           title={option.title}
           type="button"

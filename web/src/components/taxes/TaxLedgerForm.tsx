@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useSaveAction } from '../../hooks/useSaveAction'
-import { TextField } from '../common/FormControls'
+import { SelectField, TextField } from '../common/FormControls'
 import { escapeCancels } from './escapeCancels'
 import { TaxFormActions } from './TaxFormActions'
 import { parseAmount } from './taxFormat'
@@ -10,11 +10,12 @@ function parseValues(fields: InlineField[], raw: Record<string, string>): Inline
   const values: InlineFormValues = { text: {}, amount: {} }
   for (const field of fields) {
     const value = raw[field.key]?.trim() ?? ''
-    if (field.kind === 'text') {
+    if (field.kind !== 'amount') {
       if (!value && !field.optional) return null
       values.text[field.key] = value
     } else {
       const amount = parseAmount(value)
+      if (amount !== null && field.min !== undefined && amount < field.min) return null
       if (amount !== null) values.amount[field.key] = amount
       else if (value || !field.optional) return null
     }
@@ -30,10 +31,10 @@ export function TaxLedgerForm({ columnCount, columns, form, gridTemplate, hidden
   hidden?: boolean
   onDone: () => void
 }) {
-  const [raw, setRaw] = useState<Record<string, string>>(() => Object.fromEntries(form.fields.map((field) => [field.key, ''])))
+  const [raw, setRaw] = useState<Record<string, string>>(() => Object.fromEntries(form.fields.map((field) => [field.key, field.kind === 'select' ? field.options[0].value : ''])))
   const { error, save, saving } = useSaveAction()
   const parsed = parseValues(form.fields, raw)
-  const textFields = form.fields.filter((field) => field.kind === 'text')
+  const textFields = form.fields.filter((field) => field.kind !== 'amount')
   const columnOf = (field: InlineField) => field.column === undefined ? -1 : columns.indexOf(field.column)
   const amountFields = form.fields.filter((field) => field.kind === 'amount')
   const columnFields = amountFields.filter((field) => columnOf(field) >= 0)
@@ -45,7 +46,11 @@ export function TaxLedgerForm({ columnCount, columns, form, gridTemplate, hidden
     void save(() => form.onSubmit(parsed), onDone)
   }
 
-  const input = (field: InlineField, autoFocus = false, hideLabel = true) => (
+  const setValue = (field: InlineField) => (value: string) => setRaw((current) => ({ ...current, [field.key]: value }))
+
+  const input = (field: InlineField, autoFocus = false, hideLabel = true) => field.kind === 'select' ? (
+    <SelectField autoFocus={autoFocus} className="shrink-0" hideLabel={hideLabel} key={field.key} label={field.label} onChange={setValue(field)} options={field.options} value={raw[field.key]} variant="inline" />
+  ) : (
     <TextField
       autoFocus={autoFocus}
       controlClassName={field.kind === 'amount' ? 'text-right' : undefined}
@@ -53,7 +58,7 @@ export function TaxLedgerForm({ columnCount, columns, form, gridTemplate, hidden
       inputMode={field.kind === 'amount' ? 'decimal' : undefined}
       key={field.key}
       label={field.label}
-      onChange={(value) => setRaw((current) => ({ ...current, [field.key]: value }))}
+      onChange={setValue(field)}
       placeholder={field.placeholder ?? field.label}
       value={raw[field.key]}
       variant="inline"

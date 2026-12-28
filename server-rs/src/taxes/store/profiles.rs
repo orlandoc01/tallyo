@@ -1,11 +1,11 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use sqlx::{Executor, Sqlite};
 
 use super::{affected, profile_key};
 use crate::{
     accounts::Owner,
     database::queries,
-    schema::{FilingStatus, TaxProfile},
+    schema::{DeductionMethod, FilingStatus, TaxProfile},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +94,21 @@ pub(in crate::taxes) async fn unpair_partners(
     .collect())
 }
 
+pub(in crate::taxes) async fn set_deduction_method(
+    executor: impl Executor<'_, Database = Sqlite>,
+    id: i64,
+    method: DeductionMethod,
+) -> Result<()> {
+    Ok(queries::set_tax_profile_deduction_method(
+        executor,
+        queries::SetTaxProfileDeductionMethodParams {
+            deduction_method: &method.to_string(),
+            id,
+        },
+    )
+    .await?)
+}
+
 fn profile(row: queries::TaxProfiles, owner_name: String, partner_name: Option<String>) -> Result<TaxProfile> {
     let (year, filing_status) = profile_key(row.year, &row.filing_status)?;
     Ok(TaxProfile {
@@ -109,6 +124,10 @@ fn profile(row: queries::TaxProfiles, owner_name: String, partner_name: Option<S
             .partner_owner_id
             .zip(partner_name)
             .map(|(id, name)| Owner { id, name }),
+        deduction_method: row
+            .deduction_method
+            .parse()
+            .with_context(|| format!("tax profile deduction method {:?}", row.deduction_method))?,
         updated_at: row.updated_at.into(),
     })
 }

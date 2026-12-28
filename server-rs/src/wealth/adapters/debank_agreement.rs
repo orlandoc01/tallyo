@@ -9,7 +9,8 @@ use crate::clients::debank::{Project, TokenBalance};
 use super::debank::{NEW_ASSET_DUST_THRESHOLD_USD, WALLET_SYNC_CANCELED, project_item_key, token_value_usd};
 
 pub(super) const MAX_FETCHES_PER_REQUEST: usize = 8;
-pub(super) const FETCH_RETRY_PAUSE: Duration = Duration::from_secs(5);
+// DeBank repeats one wrong answer for up to 32 seconds; a shorter pause fetches the same wrong answer twice.
+pub(super) const FETCH_RETRY_PAUSE: Duration = Duration::from_secs(35);
 pub(super) const NO_AGREEMENT: &str = "DeBank responses did not agree";
 const MEASURE_RELATIVE_TOLERANCE: f64 = 0.02;
 const AGREEMENTS_FOR_SIGNIFICANT_RESPONSE: usize = 1;

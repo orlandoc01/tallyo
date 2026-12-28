@@ -1,6 +1,7 @@
 # =============================================================================
 # Taxes domain — per-owner, per-year federal + state tax estimate built
-# from manually entered pay stubs, dividends, and other line items.
+# from manually entered pay stubs, dividends, other line items, and itemized
+# deductions.
 # Rates are versioned constants compiled into the server; the server computes
 # the estimate so the web app and MCP see the same numbers.
 # =============================================================================
@@ -26,6 +27,19 @@ enum TaxItemGroup {
   STATE_ESTIMATED_PAYMENT
 }
 
+enum DeductionMethod {
+  STANDARD
+  ITEMIZED
+}
+
+enum TaxDeductionGroup {
+  STATE_LOCAL_TAX
+  MORTGAGE_INTEREST
+  CHARITABLE_GIFT
+  MEDICAL_EXPENSE
+  OTHER
+}
+
 # -----------------------------------------------------------------------------
 # Core Types — stored inputs
 # -----------------------------------------------------------------------------
@@ -43,11 +57,22 @@ type TaxProfile implements Node {
   MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY, and optional even then.
   The partner's profile for the same year always mirrors it: same
   filingStatus and residentState, with its partner pointing back at this
-  profile's owner. Deleting the partner's profile (deleteTaxProfile) or the
-  partner owner (deleteOwner) un-pairs this profile: partner is cleared and
-  filingStatus is reset to SINGLE; residentState is kept.
+  profile's owner. A mirror created or re-pointed by setTaxProfile also takes
+  the deductionMethod of the profile being set; a profile created by the call
+  takes an existing partner's method instead. Deleting the partner's profile
+  (deleteTaxProfile) or the partner owner (deleteOwner) un-pairs this profile:
+  partner is cleared and filingStatus is reset to SINGLE; residentState and
+  deductionMethod are kept.
   """
   partner: Owner
+  """
+  Which federal deduction the estimate uses. STANDARD on a new profile, unless
+  setTaxProfile creates it with an existing partner, whose method it takes;
+  changed by setTaxDeductionMethod, or by setTaxProfile when it makes this
+  profile the mirror of one with another method. Paired profiles always hold
+  the same method.
+  """
+  deductionMethod: DeductionMethod!
   updatedAt: DateTime!
 }
 type TaxProfileList { items: [TaxProfile!]! }
@@ -123,6 +148,21 @@ type TaxItem implements Node {
   updatedAt: DateTime!
 }
 
+"""
+A manual itemized-deduction (Schedule A) line: an amount paid, never negative.
+STATE_LOCAL_TAX lines hold state and local income, property and other taxes
+paid beyond what pay stubs and state estimated payments already supply.
+"""
+type TaxDeduction implements Node {
+  id: ID!
+  """The owner whose profile the line was entered under."""
+  owner: Owner!
+  group: TaxDeductionGroup!
+  name: String!
+  amount: Money!
+  updatedAt: DateTime!
+}
+
 # -----------------------------------------------------------------------------
 # Core Types — rates
 # -----------------------------------------------------------------------------
@@ -152,6 +192,18 @@ type FederalTaxRates {
   incomeBrackets: [TaxBracket!]!
   """Qualified dividend / long-term capital gain brackets, stacked on ordinary income."""
   preferentialBrackets: [TaxBracket!]!
+  """Most state and local tax that can be deducted, before the phase-down."""
+  saltDeductionCap: Money!
+  """AGI above which the cap shrinks."""
+  saltPhaseDownThreshold: Money!
+  """Cap lost per dollar of AGI over the threshold: the effective rate for the filing status, half the statutory 30% for married filing separately."""
+  saltPhaseDownRate: Float!
+  """The cap never shrinks below this."""
+  saltDeductionFloor: Money!
+  """Charitable gifts count only above this fraction of AGI."""
+  charitableFloorRate: Float!
+  """Medical expenses count only above this fraction of AGI."""
+  medicalFloorRate: Float!
 }
 
 type StateTaxRates {
@@ -228,9 +280,43 @@ type TaxIncomeComputation {
   grossIncome: Money!
 }
 
+type ItemizedDeductionCategory {
+  group: TaxDeductionGroup!
+  """Lines in the group, plus the three derived amounts for STATE_LOCAL_TAX."""
+  entered: Money!
+  """Zero or negative: what the cap or floor takes away."""
+  limitAdjustment: Money!
+  """entered + limitAdjustment."""
+  allowed: Money!
+}
+
+"""
+Schedule A as the server reads it. Computed whichever method is selected, so
+a client can compare total with the standard deduction.
+"""
+type ItemizedDeductionComputation {
+  """State income tax withheld on pay stubs, counted as state and local tax."""
+  stateWithheld: Money!
+  """State disability insurance withheld on pay stubs, counted as state and local tax."""
+  stateDisabilityInsurance: Money!
+  """Sum of STATE_ESTIMATED_PAYMENT items, floored at 0, counted as state and local tax."""
+  stateEstimatedPayments: Money!
+  """Always all five groups, in the order STATE_LOCAL_TAX, MORTGAGE_INTEREST, CHARITABLE_GIFT, MEDICAL_EXPENSE, OTHER."""
+  categories: [ItemizedDeductionCategory!]!
+  """saltDeductionCap after the phase-down for this AGI."""
+  saltCap: Money!
+  """Sum of the categories' allowed amounts."""
+  total: Money!
+}
+
 type FederalTaxComputation {
   agi: Money!
   standardDeduction: Money!
+  """The profile's method, or both owners' shared method on a joint estimate."""
+  deductionMethod: DeductionMethod!
+  """What was subtracted from agi: standardDeduction, or itemized.total when deductionMethod is ITEMIZED."""
+  deduction: Money!
+  itemized: ItemizedDeductionComputation!
   taxableIncome: Money!
   ordinaryTaxableIncome: Money!
   preferentialTaxableIncome: Money!
@@ -326,12 +412,12 @@ type TaxComputation {
 Everything the Taxes page needs for one owner and year.
 
 When the profile is MARRIED_FILING_JOINTLY with a partner, the estimate is
-joint: payStubs, dividends and items hold both owners' sources (each record's
-owner says whose it is) and computation is the single joint computation over
-all of them. The Social Security wage base still applies per owner and the
-elective deferral limit per pay stub. Because paired profiles share filingStatus
-and residentState, supported, rates and computation are identical whichever
-of the two owners is requested.
+joint: payStubs, dividends, items and deductions hold both owners' sources
+(each record's owner says whose it is) and computation is the single joint
+computation over all of them. The Social Security wage base still applies per
+owner and the elective deferral limit per pay stub. Because paired profiles
+share filingStatus, residentState and deductionMethod, supported, rates and
+computation are identical whichever of the two owners is requested.
 
 Every other case, including MARRIED_FILING_SEPARATELY with a partner and
 MARRIED_FILING_JOINTLY without one, covers only the requested owner's sources.
@@ -345,6 +431,8 @@ type TaxEstimate {
   dividends: [TaxDividend!]!
   """In insertion order; on a joint estimate the profile owner's first, then the partner's."""
   items: [TaxItem!]!
+  """In insertion order; on a joint estimate the profile owner's first, then the partner's."""
+  deductions: [TaxDeduction!]!
   """
   False when no rate table exists for the profile's year, filing status and
   resident state. rates and computation are then null.
@@ -404,7 +492,10 @@ extend type Query {
 
 """
 Creates or replaces the profile for the owner and year. Every field is
-replaced, the partner link included; pay stubs, dividends and items are kept.
+replaced, the partner link included; pay stubs, dividends, items and
+deductions are kept. deductionMethod is not part of this input and is kept on
+an existing profile; see partnerOwnerId for a created profile and for the
+mirror.
 """
 input SetTaxProfileInput {
   ownerId: ID!
@@ -420,11 +511,14 @@ input SetTaxProfileInput {
 
   When set, the partner's profile for the same year is created or updated to
   mirror this one: same filingStatus, same residentState, partner = ownerId.
+  A mirror that is created or re-pointed also takes this profile's
+  deductionMethod; a profile created by the call takes an existing partner's
+  method instead.
 
   When omitted or null, the profile has no partner. In either case, any owner
   who was partnered with ownerId or with partnerOwnerId for the year and is
   not part of the new pairing has its partner cleared and its filingStatus
-  reset to SINGLE; its residentState is kept.
+  reset to SINGLE; its residentState and deductionMethod are kept.
   """
   partnerOwnerId: ID
 }
@@ -437,10 +531,21 @@ type SetTaxProfilePayload {
   affectedProfiles: [TaxProfile!]!
 }
 
+input SetTaxDeductionMethodInput {
+  ownerId: ID!
+  year: Int!
+  method: DeductionMethod!
+}
+type SetTaxDeductionMethodPayload {
+  profile: TaxProfile!
+  """The partner's profile when the profile has one; empty otherwise."""
+  affectedProfiles: [TaxProfile!]!
+}
+
 """
-Deletes the profile and every pay stub, dividend, and item under it. A
+Deletes the profile and every pay stub, dividend, item and deduction under it. A
 partner's profile is kept, with its partner cleared and its filingStatus
-reset to SINGLE; its residentState is kept.
+reset to SINGLE; its residentState and deductionMethod are kept.
 """
 input DeleteTaxProfileInput { id: ID! }
 type DeleteTaxProfilePayload {
@@ -549,12 +654,37 @@ type UpdateTaxItemPayload { item: TaxItem! }
 input DeleteTaxItemInput { id: ID! }
 type DeleteTaxItemPayload { success: Boolean! }
 
+input CreateTaxDeductionInput {
+  ownerId: ID!
+  year: Int!
+  group: TaxDeductionGroup!
+  name: String!
+  amount: Money!
+}
+type CreateTaxDeductionPayload { deduction: TaxDeduction! }
+
+"""Only supplied fields change."""
+input UpdateTaxDeductionInput {
+  id: ID!
+  group: TaxDeductionGroup
+  name: String
+  amount: Money
+}
+type UpdateTaxDeductionPayload { deduction: TaxDeduction! }
+
+input DeleteTaxDeductionInput { id: ID! }
+type DeleteTaxDeductionPayload { success: Boolean! }
+
 # -----------------------------------------------------------------------------
 # Mutations
 # -----------------------------------------------------------------------------
 
 extend type Mutation {
   setTaxProfile(input: SetTaxProfileInput!): SetTaxProfilePayload!
+    @requiresScope(scope: "write:taxes")
+
+  """Errors when the owner has no profile for the year."""
+  setTaxDeductionMethod(input: SetTaxDeductionMethodInput!): SetTaxDeductionMethodPayload!
     @requiresScope(scope: "write:taxes")
 
   deleteTaxProfile(input: DeleteTaxProfileInput!): DeleteTaxProfilePayload!
@@ -585,5 +715,14 @@ extend type Mutation {
     @requiresScope(scope: "write:taxes")
 
   deleteTaxItem(input: DeleteTaxItemInput!): DeleteTaxItemPayload!
+    @requiresScope(scope: "write:taxes")
+
+  createTaxDeduction(input: CreateTaxDeductionInput!): CreateTaxDeductionPayload!
+    @requiresScope(scope: "write:taxes")
+
+  updateTaxDeduction(input: UpdateTaxDeductionInput!): UpdateTaxDeductionPayload!
+    @requiresScope(scope: "write:taxes")
+
+  deleteTaxDeduction(input: DeleteTaxDeductionInput!): DeleteTaxDeductionPayload!
     @requiresScope(scope: "write:taxes")
 }

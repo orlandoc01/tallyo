@@ -1,5 +1,5 @@
 import { HttpResponse } from 'msw'
-import type { CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput, DeleteTaxDividendInput, DeleteTaxItemInput, DeleteTaxPayStubInput, Owner, SetTaxProfileInput, TaxDividend, TaxEstimate, TaxEstimateInput, TaxItem, TaxPayStub, TaxProfile, UpdateTaxDividendInput, UpdateTaxItemInput, UpdateTaxPayStubInput } from '../types/graphql'
+import type { CreateTaxDeductionInput, CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput, DeductionMethod, DeleteTaxDeductionInput, DeleteTaxDividendInput, DeleteTaxItemInput, DeleteTaxPayStubInput, Owner, SetTaxDeductionMethodInput, SetTaxProfileInput, TaxDeduction, TaxDividend, TaxEstimate, TaxEstimateInput, TaxItem, TaxPayStub, TaxProfile, UpdateTaxDeductionInput, UpdateTaxDividendInput, UpdateTaxItemInput, UpdateTaxPayStubInput } from '../types/graphql'
 import { owners } from './fixtures'
 import { api } from './graphqlLink'
 import { emptyComputation, isSupportedProfile, ratesFor, sampleRates, round2, taxEstimateKey, taxEstimates } from './taxFixtures'
@@ -22,36 +22,48 @@ function jointView(estimate: TaxEstimate): TaxEstimate {
     payStubs: [...estimate.payStubs, ...partner.payStubs],
     dividends: [...estimate.dividends, ...partner.dividends],
     items: [...estimate.items, ...partner.items],
+    deductions: [...estimate.deductions, ...partner.deductions],
     hasSourceData: estimate.hasSourceData || partner.hasSourceData,
     computation: estimate.hasSourceData ? estimate.computation : partner.computation,
   }
 }
 
+const MAX_AMOUNT = 1_000_000_000
+
 type ProfileFields = Pick<TaxProfile, 'filingStatus' | 'residentState' | 'partner'>
 
-function upsertProfile(owner: Owner, year: number, fields: ProfileFields) {
+// ponytail: the method changes only which stored figure `deduction` reports; tax is not recomputed.
+function setDeductionMethod(estimate: TaxEstimate, method: DeductionMethod) {
+  estimate.profile.deductionMethod = method
+  const federal = estimate.computation?.federal
+  if (federal) Object.assign(federal, { deductionMethod: method, deduction: method === 'ITEMIZED' ? federal.itemized.total : federal.standardDeduction })
+  return estimate.profile
+}
+
+function upsertProfile(owner: Owner, year: number, fields: ProfileFields, method: DeductionMethod) {
   const existing = estimateFor(owner.id, year)
   const supported = isSupportedProfile(year, fields.residentState)
   const estimate: TaxEstimate = {
     __typename: 'TaxEstimate',
-    profile: { __typename: 'TaxProfile', id: existing?.profile.id ?? `tax-profile-${nextId++}`, owner, year, ...fields, updatedAt: NOW },
+    profile: { __typename: 'TaxProfile', id: existing?.profile.id ?? `tax-profile-${nextId++}`, owner, year, ...fields, deductionMethod: method, updatedAt: NOW },
     payStubs: existing?.payStubs ?? [],
     dividends: existing?.dividends ?? [],
     items: existing?.items ?? [],
+    deductions: existing?.deductions ?? [],
     supported,
     hasSourceData: existing?.hasSourceData ?? false,
     rates: supported ? ratesFor(fields.filingStatus) : null,
     computation: supported ? (existing?.computation ?? emptyComputation(fields.residentState)) : null,
   }
   taxEstimates.set(taxEstimateKey(owner.id, year), estimate)
-  return estimate.profile
+  return setDeductionMethod(estimate, method)
 }
 
 function unpairFormerPartners(year: number, pairing: string[]) {
   return [...taxEstimates.values()]
     .map((estimate) => estimate.profile)
     .filter((profile) => profile.year === year && profile.partner && pairing.includes(profile.partner.id) && !pairing.includes(profile.owner.id))
-    .map((profile) => upsertProfile(profile.owner, year, { filingStatus: 'SINGLE', residentState: profile.residentState, partner: null }))
+    .map((profile) => upsertProfile(profile.owner, year, { filingStatus: 'SINGLE', residentState: profile.residentState, partner: null }, profile.deductionMethod))
 }
 
 function isMarried(filingStatus: TaxProfile['filingStatus']) {
@@ -78,6 +90,14 @@ function touch(estimate: TaxEstimate) {
 }
 
 type GraphqlBody = { data?: Record<string, unknown>; errors?: Array<{ message: string }> }
+
+function findDeduction(id: string) {
+  for (const { deductions } of taxEstimates.values()) {
+    const index = deductions.findIndex((deduction) => deduction.id === id)
+    if (index >= 0) return { deductions, index }
+  }
+  return null
+}
 
 function withErrors(handler: () => Record<string, unknown>) {
   try {
@@ -146,9 +166,16 @@ export const taxHandlers = [
     if (input.partnerOwnerId && (!isMarried(input.filingStatus) || !partner || partner.id === owner.id)) throw new Error('partnerOwnerId requires a married filing status and another existing owner')
     const fields = { filingStatus: input.filingStatus, residentState }
     const unpaired = unpairFormerPartners(input.year, partner ? [owner.id, partner.id] : [owner.id])
-    const profile = upsertProfile(owner, input.year, { ...fields, partner })
-    const mirror = partner ? [upsertProfile(partner, input.year, { ...fields, partner: owner })] : []
+    const method = (estimateFor(owner.id, input.year) ?? (partner && estimateFor(partner.id, input.year)))?.profile.deductionMethod ?? 'STANDARD'
+    const profile = upsertProfile(owner, input.year, { ...fields, partner }, method)
+    const mirror = partner ? [upsertProfile(partner, input.year, { ...fields, partner: owner }, method)] : []
     return { setTaxProfile: { __typename: 'SetTaxProfilePayload', profile, affectedProfiles: [...mirror, ...unpaired] } }
+  })),
+  api.mutation('SetTaxDeductionMethod', ({ variables }) => withErrors(() => {
+    const input = variables.input as SetTaxDeductionMethodInput
+    const profile = setDeductionMethod(requireEstimate(input.ownerId, input.year), input.method)
+    const partner = profile.partner ? estimateFor(profile.partner.id, input.year) : null
+    return { setTaxDeductionMethod: { __typename: 'SetTaxDeductionMethodPayload', profile, affectedProfiles: partner ? [setDeductionMethod(partner, input.method)] : [] } }
   })),
   api.mutation('CreateTaxPayStub', ({ variables }) => withErrors(() => {
     const input = variables.input as CreateTaxPayStubInput
@@ -216,5 +243,29 @@ export const taxHandlers = [
     rows.splice(index, 1)
     touch(estimate)
     return { deleteTaxItem: { __typename: 'DeleteTaxItemPayload', success: true } }
+  })),
+  api.mutation('CreateTaxDeduction', ({ variables }) => withErrors(() => {
+    const input = variables.input as CreateTaxDeductionInput
+    if (input.amount < 0) throw new Error('amounts must not be negative')
+    if (input.amount > MAX_AMOUNT) throw new Error('amounts must not exceed $1,000,000,000')
+    const estimate = requireEstimate(input.ownerId, input.year)
+    const deduction: TaxDeduction = { __typename: 'TaxDeduction', id: `tax-deduction-${nextId++}`, owner: estimate.profile.owner, group: input.group, name: input.name, amount: input.amount, updatedAt: NOW }
+    estimate.deductions.push(deduction)
+    return { createTaxDeduction: { __typename: 'CreateTaxDeductionPayload', deduction } }
+  })),
+  api.mutation('UpdateTaxDeduction', ({ variables }) => withErrors(() => {
+    const input = variables.input as UpdateTaxDeductionInput
+    const found = findDeduction(input.id)
+    if (!found) throw new Error(`tax deduction ${input.id} not found`)
+    const deduction = { ...found.deductions[found.index], ...definedFields(input), updatedAt: NOW } as TaxDeduction
+    if (deduction.amount < 0) throw new Error('amounts must not be negative')
+    if (deduction.amount > MAX_AMOUNT) throw new Error('amounts must not exceed $1,000,000,000')
+    found.deductions[found.index] = deduction
+    return { updateTaxDeduction: { __typename: 'UpdateTaxDeductionPayload', deduction } }
+  })),
+  api.mutation('DeleteTaxDeduction', ({ variables }) => withErrors(() => {
+    const found = findDeduction((variables.input as DeleteTaxDeductionInput).id)
+    found?.deductions.splice(found.index, 1)
+    return { deleteTaxDeduction: { __typename: 'DeleteTaxDeductionPayload', success: found !== null } }
   })),
 ]

@@ -2,15 +2,16 @@ use std::iter;
 
 use anyhow::{Context, Result};
 use chrono::{Datelike, Utc};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
 
-use super::not_found;
+use super::{mirror_profile, not_found, profile_for};
 use crate::{
     accounts::{self, store::owner_by_id},
     apierror::ApiError,
     database,
     schema::{
-        DeleteTaxProfilePayload, FilingStatus, SetTaxProfileInput, SetTaxProfilePayload, TaxProfile, TaxProfileList,
+        DeductionMethod, DeleteTaxProfilePayload, FilingStatus, SetTaxDeductionMethodInput,
+        SetTaxDeductionMethodPayload, SetTaxProfileInput, SetTaxProfilePayload, TaxProfile, TaxProfileList,
     },
     taxes::{
         normalize_state,
@@ -69,6 +70,19 @@ async fn profiles_by_ids(
     Ok(profiles)
 }
 
+async fn stored_method(
+    executor: impl Executor<'_, Database = Sqlite>,
+    owner_id: Option<i64>,
+    year: i32,
+) -> Result<Option<DeductionMethod>> {
+    let Some(owner_id) = owner_id else {
+        return Ok(None);
+    };
+    Ok(store::profile_by_owner_year(executor, owner_id, year)
+        .await?
+        .map(|profile| profile.deduction_method))
+}
+
 pub async fn set_tax_profile(
     pool: &SqlitePool,
     owner_id: i64,
@@ -85,6 +99,8 @@ pub async fn set_tax_profile(
                     .await?
                     .ok_or_else(|| not_found("owner", id))?;
             }
+            let own_method = stored_method(&mut **tx, Some(owner_id), input.year).await?;
+            let partner_method = stored_method(&mut **tx, partner_owner_id, input.year).await?;
             let former_partners =
                 store::unpair_partners(&mut **tx, owner_id, partner_owner_id, Some(input.year)).await?;
             let filing = Filing {
@@ -108,11 +124,42 @@ pub async fn set_tax_profile(
                 ),
                 None => None,
             };
+            let method_to_write = match (own_method, partner_method, mirror_id) {
+                (None, Some(partner_method), _) => Some((id, partner_method)),
+                (Some(own_method), _, Some(mirror_id)) => Some((mirror_id, own_method)),
+                _ => None,
+            };
+            if let Some((profile_id, method)) = method_to_write {
+                store::set_deduction_method(&mut **tx, profile_id, method).await?;
+            }
             Ok(SetTaxProfilePayload {
                 profile: store::profile_by_id(&mut **tx, id)
                     .await?
                     .context("tax profile vanished")?,
                 affected_profiles: profiles_by_ids(tx, mirror_id.into_iter().chain(former_partners)).await?,
+            })
+        })
+    })
+    .await
+}
+
+pub async fn set_tax_deduction_method(
+    pool: &SqlitePool,
+    owner_id: i64,
+    input: SetTaxDeductionMethodInput,
+) -> Result<SetTaxDeductionMethodPayload> {
+    database::with_tx(pool, |tx| {
+        Box::pin(async move {
+            let profile = profile_for(&mut **tx, owner_id, input.year).await?;
+            let partner_profile_id = mirror_profile(&mut **tx, &profile).await?.map(|mirror| mirror.id);
+            for id in iter::once(profile.id).chain(partner_profile_id) {
+                store::set_deduction_method(&mut **tx, id, input.method).await?;
+            }
+            Ok(SetTaxDeductionMethodPayload {
+                profile: store::profile_by_id(&mut **tx, profile.id)
+                    .await?
+                    .context("tax profile vanished")?,
+                affected_profiles: profiles_by_ids(tx, partner_profile_id).await?,
             })
         })
     })

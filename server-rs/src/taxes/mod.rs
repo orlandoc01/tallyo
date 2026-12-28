@@ -1,4 +1,5 @@
 mod calc;
+mod itemized;
 mod rates;
 mod service;
 pub mod store;
@@ -11,6 +12,10 @@ use types::*;
 pub(crate) use rates::INVALID_STATE;
 
 use rates::{federal_rates, normalize_state, rates, state_rates};
+
+use crate::money::Cents;
+
+const ZERO: Cents = Cents(0);
 
 #[cfg(test)]
 mod tests;

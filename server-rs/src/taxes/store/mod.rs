@@ -1,3 +1,4 @@
+mod deductions;
 mod dividends;
 mod items;
 mod pay_stubs;
@@ -7,6 +8,7 @@ use anyhow::Context;
 
 use crate::schema::FilingStatus;
 
+pub use deductions::*;
 pub use dividends::*;
 pub use items::*;
 pub(in crate::taxes) use pay_stubs::*;

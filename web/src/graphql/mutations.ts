@@ -1,5 +1,5 @@
 import { gql } from 'urql'
-import { ACCOUNT_FIELDS, ACCOUNT_WITH_SNAPSHOT_FIELDS, ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS, ASSET_FIELDS, CATEGORY_FIELDS, CONFIGURATION_FIELDS, CONNECTION_PROVIDER_FIELDS, OWNER_FIELDS, PLAID_CREDENTIAL_FIELDS, PLAID_ITEM_SUMMARY_FIELDS, RULE_FIELDS, TAG_FIELDS, TAX_DIVIDEND_FIELDS, TAX_ITEM_FIELDS, TAX_PAY_STUB_FIELDS, TAX_PROFILE_FIELDS, TRANSACTION_FIELDS } from './queries'
+import { ACCOUNT_FIELDS, ACCOUNT_WITH_SNAPSHOT_FIELDS, ACCOUNT_WITH_SNAPSHOT_SUMMARY_FIELDS, ASSET_FIELDS, CATEGORY_FIELDS, CONFIGURATION_FIELDS, CONNECTION_PROVIDER_FIELDS, OWNER_FIELDS, PLAID_CREDENTIAL_FIELDS, PLAID_ITEM_SUMMARY_FIELDS, RULE_FIELDS, TAG_FIELDS, TAX_DEDUCTION_FIELDS, TAX_DIVIDEND_FIELDS, TAX_ITEM_FIELDS, TAX_PAY_STUB_FIELDS, TAX_PROFILE_FIELDS, TRANSACTION_FIELDS } from './queries'
 
 const CATEGORY_GROUP_FIELDS = gql`
   ${CATEGORY_FIELDS}
@@ -700,6 +700,20 @@ export const SET_TAX_PROFILE_MUTATION = gql`
   }
 `
 
+export const SET_TAX_DEDUCTION_METHOD_MUTATION = gql`
+  ${TAX_PROFILE_FIELDS}
+  mutation SetTaxDeductionMethod($input: SetTaxDeductionMethodInput!) {
+    setTaxDeductionMethod(input: $input) {
+      profile {
+        ...TaxProfileFields
+      }
+      affectedProfiles {
+        ...TaxProfileFields
+      }
+    }
+  }
+`
+
 export const CREATE_TAX_PAY_STUB_MUTATION = gql`
   ${TAX_PAY_STUB_FIELDS}
   mutation CreateTaxPayStub($input: CreateTaxPayStubInput!) {
@@ -785,6 +799,36 @@ export const UPDATE_TAX_ITEM_MUTATION = gql`
 export const DELETE_TAX_ITEM_MUTATION = gql`
   mutation DeleteTaxItem($input: DeleteTaxItemInput!) {
     deleteTaxItem(input: $input) {
+      success
+    }
+  }
+`
+
+export const CREATE_TAX_DEDUCTION_MUTATION = gql`
+  ${TAX_DEDUCTION_FIELDS}
+  mutation CreateTaxDeduction($input: CreateTaxDeductionInput!) {
+    createTaxDeduction(input: $input) {
+      deduction {
+        ...TaxDeductionFields
+      }
+    }
+  }
+`
+
+export const UPDATE_TAX_DEDUCTION_MUTATION = gql`
+  ${TAX_DEDUCTION_FIELDS}
+  mutation UpdateTaxDeduction($input: UpdateTaxDeductionInput!) {
+    updateTaxDeduction(input: $input) {
+      deduction {
+        ...TaxDeductionFields
+      }
+    }
+  }
+`
+
+export const DELETE_TAX_DEDUCTION_MUTATION = gql`
+  mutation DeleteTaxDeduction($input: DeleteTaxDeductionInput!) {
+    deleteTaxDeduction(input: $input) {
       success
     }
   }

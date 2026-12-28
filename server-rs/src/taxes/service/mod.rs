@@ -1,3 +1,4 @@
+mod deductions;
 mod dividends;
 mod estimate;
 mod items;
@@ -7,6 +8,7 @@ mod profiles;
 use anyhow::Result;
 use sqlx::{Executor, Sqlite};
 
+pub use deductions::*;
 pub use dividends::*;
 pub use estimate::*;
 pub use items::*;
@@ -17,8 +19,8 @@ use super::store;
 use crate::{apierror::ApiError, money::Cents, schema::TaxProfile};
 
 pub(crate) const NO_PROFILE: &str = "set up a tax profile first";
-pub(in crate::taxes) const NEGATIVE_AMOUNT: &str = "amounts must not be negative";
-pub(in crate::taxes) const AMOUNT_TOO_LARGE: &str = "amounts must not exceed $1,000,000,000";
+pub(crate) const NEGATIVE_AMOUNT: &str = "amounts must not be negative";
+pub(crate) const AMOUNT_TOO_LARGE: &str = "amounts must not exceed $1,000,000,000";
 const MAX_AMOUNT: Cents = Cents(100_000_000_000);
 
 fn not_found(what: &str, id: i64) -> ApiError {
@@ -39,6 +41,18 @@ fn not_too_large(amounts: &[Cents]) -> Result<()> {
         ApiError::bad_input(AMOUNT_TOO_LARGE)
     );
     Ok(())
+}
+
+async fn mirror_profile(
+    executor: impl Executor<'_, Database = Sqlite>,
+    profile: &TaxProfile,
+) -> Result<Option<TaxProfile>> {
+    let Some(partner) = &profile.partner else {
+        return Ok(None);
+    };
+    Ok(store::profile_by_owner_year(executor, partner.id, profile.year)
+        .await?
+        .filter(|mirror| mirror.partner.as_ref().map(|owner| owner.id) == Some(profile.owner.id)))
 }
 
 async fn profile_for(executor: impl Executor<'_, Database = Sqlite>, owner_id: i64, year: i32) -> Result<TaxProfile> {

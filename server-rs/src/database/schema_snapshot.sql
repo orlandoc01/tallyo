@@ -584,6 +584,18 @@ CREATE TABLE tags (
     updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 
+CREATE TABLE tax_deductions (
+    id INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL REFERENCES tax_profiles(id) ON DELETE CASCADE,
+    deduction_group TEXT NOT NULL,
+    name TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE INDEX idx_tax_deductions_profile ON tax_deductions(profile_id);
+
 CREATE TABLE tax_dividends (
     id INTEGER PRIMARY KEY,
     profile_id INTEGER NOT NULL REFERENCES tax_profiles(id) ON DELETE CASCADE,
@@ -637,7 +649,7 @@ CREATE TABLE tax_profiles (
     filing_status TEXT NOT NULL,
     resident_state TEXT NOT NULL,
     created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
-    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')), partner_owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+    updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')), partner_owner_id INTEGER REFERENCES owners(id) ON DELETE SET NULL, deduction_method TEXT NOT NULL DEFAULT 'STANDARD',
     UNIQUE (owner_id, year)
 );
 

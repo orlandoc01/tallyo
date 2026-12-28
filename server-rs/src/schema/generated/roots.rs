@@ -831,6 +831,11 @@ pub trait MutationResolvers {
         ctx: &async_graphql::Context<'_>,
         input: SetTaxProfileInput,
     ) -> impl std::future::Future<Output = async_graphql::Result<SetTaxProfilePayload>> + Send;
+    fn set_tax_deduction_method(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: SetTaxDeductionMethodInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<SetTaxDeductionMethodPayload>> + Send;
     fn delete_tax_profile(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -881,6 +886,21 @@ pub trait MutationResolvers {
         ctx: &async_graphql::Context<'_>,
         input: DeleteTaxItemInput,
     ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTaxItemPayload>> + Send;
+    fn create_tax_deduction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: CreateTaxDeductionInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<CreateTaxDeductionPayload>> + Send;
+    fn update_tax_deduction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: UpdateTaxDeductionInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<UpdateTaxDeductionPayload>> + Send;
+    fn delete_tax_deduction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        input: DeleteTaxDeductionInput,
+    ) -> impl std::future::Future<Output = async_graphql::Result<DeleteTaxDeductionPayload>> + Send;
     fn create_category_group(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -1352,6 +1372,17 @@ impl Mutation {
         MutationResolvers::set_tax_profile(self, ctx, input).await
     }
 
+    /// Errors when the owner has no profile for the year.
+    #[graphql(name = "setTaxDeductionMethod")]
+    async fn set_tax_deduction_method(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: SetTaxDeductionMethodInput,
+    ) -> async_graphql::Result<SetTaxDeductionMethodPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::set_tax_deduction_method(self, ctx, input).await
+    }
+
     #[graphql(name = "deleteTaxProfile")]
     async fn delete_tax_profile(
         &self,
@@ -1450,6 +1481,36 @@ impl Mutation {
     ) -> async_graphql::Result<DeleteTaxItemPayload> {
         async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
         MutationResolvers::delete_tax_item(self, ctx, input).await
+    }
+
+    #[graphql(name = "createTaxDeduction")]
+    async fn create_tax_deduction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: CreateTaxDeductionInput,
+    ) -> async_graphql::Result<CreateTaxDeductionPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::create_tax_deduction(self, ctx, input).await
+    }
+
+    #[graphql(name = "updateTaxDeduction")]
+    async fn update_tax_deduction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: UpdateTaxDeductionInput,
+    ) -> async_graphql::Result<UpdateTaxDeductionPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::update_tax_deduction(self, ctx, input).await
+    }
+
+    #[graphql(name = "deleteTaxDeduction")]
+    async fn delete_tax_deduction(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        #[graphql(name = "input")] input: DeleteTaxDeductionInput,
+    ) -> async_graphql::Result<DeleteTaxDeductionPayload> {
+        async_graphql::Guard::check(&crate::graph::ScopeGuard::new("write:taxes"), ctx).await?;
+        MutationResolvers::delete_tax_deduction(self, ctx, input).await
     }
 
     #[graphql(name = "createCategoryGroup")]
