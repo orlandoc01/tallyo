@@ -66,17 +66,20 @@ const UNGATED_TOOLS: [&str; 33] = [
     "copy_snapshot",
     "delete_snapshot",
 ];
-const TAX_TOOLS: [&str; 11] = [
+const TAX_TOOLS: [&str; 14] = [
     "tax_estimate",
     "list_tax_profiles",
     "tax_rates",
     "set_tax_profile",
+    "set_tax_deduction_method",
     "create_tax_pay_stub",
     "update_tax_pay_stub",
     "create_tax_dividend",
     "update_tax_dividend",
     "create_tax_item",
     "update_tax_item",
+    "create_tax_deduction",
+    "update_tax_deduction",
     "delete_tax_entry",
 ];
 const CARD_TOOLS: [&str; 1] = ["credit_card_stats"];
@@ -172,7 +175,7 @@ async fn disabled_tools_look_unknown_to_every_caller() -> Result<()> {
         .filter(|spec| spec.feature.is_some())
         .map(|spec| spec.name)
         .collect::<Vec<_>>();
-    assert_eq!(gated.len(), 12);
+    assert_eq!(gated.len(), 15);
 
     for caller in [Some(all_scopes()), Some(identity(&[Scope::ReadOwners])), None] {
         let client = Client::connect(server.clone(), caller).await?;

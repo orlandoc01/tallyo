@@ -1,5 +1,5 @@
 import type { MutationResult } from '../../hooks/useSaveAction'
-import type { TaxBracket, TaxComputation, TaxRates } from '../../types/graphql'
+import type { DeductionMethod, TaxBracket, TaxComputation, TaxRates } from '../../types/graphql'
 import { formatCurrency } from '../../utils/currency'
 import { FILING_STATUS_SHORT_LABELS, money, owedCell, percent, wholeDollars, type LedgerCell } from './taxFormat'
 
@@ -7,15 +7,22 @@ export type MutationPromise = Promise<MutationResult>
 
 export const TAX_CARD_GRID = 'grid grid-cols-[repeat(auto-fit,minmax(360px,1fr))] gap-3'
 
-export interface InlineField {
+export interface SelectChoice {
+  label: string
+  value: string
+}
+
+interface InlineFieldBase {
   key: string
   label: string
-  kind: 'text' | 'amount'
   /** Header of the numeric column the input sits under; unknown or absent columns render in a labelled detail row. */
   column?: string
   placeholder?: string
   optional?: boolean
 }
+
+/** A select starts on its first option; the chosen option's value arrives in `InlineFormValues.text`. */
+export type InlineField = (InlineFieldBase & { kind: 'text' }) | (InlineFieldBase & { kind: 'amount'; min?: number }) | (InlineFieldBase & { kind: 'select'; options: SelectChoice[] })
 
 export interface InlineFormValues {
   text: Record<string, string>
@@ -30,12 +37,14 @@ export interface InlineFormSpec {
 
 export interface InlineEditChanges {
   label?: string
+  select?: string
   cells: Array<number | undefined>
 }
 
 export interface InlineEditSpec {
   /** Present when the row's label is editable. */
   label?: string
+  select?: { label: string; value: string; options: SelectChoice[] }
   /** Plain-number prefill per column; null leaves that cell as text. */
   cells: Array<string | null>
   /** Receives only the fields changed to a valid value; returns null when nothing needs saving. */
@@ -51,6 +60,9 @@ export interface LedgerLineRow {
   indent?: boolean
   tag?: 'manual'
   owner?: string
+  chip?: string
+  note?: string
+  muted?: boolean
   onRemove?: () => MutationPromise
   edit?: InlineEditSpec
 }
@@ -77,7 +89,20 @@ interface LedgerAddRow {
   form: InlineFormSpec
 }
 
-export type LedgerRow = LedgerLineRow | LedgerHeadingRow | LedgerGroupRow | LedgerAddRow
+export interface LedgerDeductionRow {
+  kind: 'deduction'
+  key: string
+  label: string
+  method: DeductionMethod
+  value: string
+  hint?: { text: string; tone: 'neutral' | 'muted' | 'warning' }
+  /** Absent for a read-only session, which gets no switch. */
+  onMethodChange?: (method: DeductionMethod) => MutationPromise
+  children: LedgerLineRow[]
+  add?: InlineFormSpec
+}
+
+export type LedgerRow = LedgerLineRow | LedgerHeadingRow | LedgerGroupRow | LedgerAddRow | LedgerDeductionRow
 
 type StaticLineRow = LedgerLineRow & { edit?: undefined }
 
@@ -160,11 +185,11 @@ export function incomeRows({ computation, code }: TaxRowContext): StaticLedgerRo
   ]
 }
 
-export function federalRows({ computation, rates }: TaxRowContext): StaticLedgerRow[] {
+export function federalRows({ computation, rates }: TaxRowContext, deduction: LedgerDeductionRow): LedgerRow[] {
   const { federal, income } = computation
   return [
     line('agi', 'AGI', [money(federal.agi)]),
-    line('std', 'Standard deduction', [money(-federal.standardDeduction)]),
+    deduction,
     line('taxable', 'Taxable income', [money(federal.taxableIncome)], { total: true }),
     line('preferential', 'Preferential income (QD + LTCG)', [money(income.preferentialIncome)]),
     line('ordinary-taxable', 'Ordinary taxable income', [money(federal.ordinaryTaxableIncome)]),
@@ -227,6 +252,12 @@ export function federalConstantRows({ federal, filingStatus }: TaxRates): Static
     constant('cap-loss', 'Capital loss deduction cap', wholeDollars(federal.capitalLossDeductionCap)),
     constant('k401', '401(k) elective deferral limit', wholeDollars(federal.k401DeferralLimit)),
     constant('ftc-de-minimis', `Foreign tax credit de minimis (${status})`, wholeDollars(federal.foreignTaxCreditDeMinimis)),
+    constant('salt-cap', `SALT deduction cap (${status})`, wholeDollars(federal.saltDeductionCap)),
+    constant('salt-threshold', `SALT phase-down threshold (${status})`, wholeDollars(federal.saltPhaseDownThreshold)),
+    constant('salt-rate', `SALT phase-down rate (${status})`, percent(federal.saltPhaseDownRate)),
+    constant('salt-floor', `SALT deduction floor (${status})`, wholeDollars(federal.saltDeductionFloor)),
+    constant('charitable-floor', 'Charitable gift floor', `${percent(federal.charitableFloorRate)} of AGI`),
+    constant('medical-floor', 'Medical expense floor', `${percent(federal.medicalFloorRate)} of AGI`),
   ]
 }
 

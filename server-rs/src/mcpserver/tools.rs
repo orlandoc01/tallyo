@@ -42,11 +42,12 @@ use crate::{
     money::Cents,
     schema::{
         Account, AnalysisInput, BudgetReportInput, BulkDeleteTransactionsInput, BulkUpdateTransactionsInput,
-        CreateManualAccountInput, CreateRuleInput, CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput,
-        CreateTransactionInput, CreditCardStatsInput, NetWorthInput, PlaidItemsInput, RulesInput, SetBudgetInput,
-        SetTaxProfileInput, SpendingFilter, SplitTransactionInput, TaxEstimateInput, TaxProfilesInput, TaxRatesInput,
-        Transaction, TransactionsFilter, TransactionsInput, UpdateAccountInput, UpdateTaxDividendInput,
-        UpdateTaxItemInput, UpdateTaxPayStubInput, UpdateTransactionInput,
+        CreateManualAccountInput, CreateRuleInput, CreateTaxDeductionInput, CreateTaxDividendInput, CreateTaxItemInput,
+        CreateTaxPayStubInput, CreateTransactionInput, CreditCardStatsInput, NetWorthInput, PlaidItemsInput,
+        RulesInput, SetBudgetInput, SetTaxDeductionMethodInput, SetTaxProfileInput, SpendingFilter,
+        SplitTransactionInput, TaxEstimateInput, TaxProfilesInput, TaxRatesInput, Transaction, TransactionsFilter,
+        TransactionsInput, UpdateAccountInput, UpdateTaxDeductionInput, UpdateTaxDividendInput, UpdateTaxItemInput,
+        UpdateTaxPayStubInput, UpdateTransactionInput,
     },
     utils::future::BoxFuture,
 };
@@ -169,7 +170,7 @@ macro_rules! tool {
     };
 }
 
-pub(super) static TOOLS: [ToolSpec; 45] = [
+pub(super) static TOOLS: [ToolSpec; 48] = [
     tool!(
         "list_transactions",
         Query,
@@ -303,7 +304,7 @@ pub(super) static TOOLS: [ToolSpec; 45] = [
         Query,
         "taxEstimate",
         feature: Taxes,
-        "Federal + state tax estimate for one owner and year from the stored pay stubs, dividends, and line items, with the profile, inputs, rate tables, and a full computation breakdown. A MARRIED_FILING_JOINTLY profile with a partner gives the joint estimate: both owners' inputs (each with its owner) and one computation, identical for either spouse. Null estimate when the owner has no tax profile for the year; rates and computation are omitted when no rate table exists for the profile's year, filing status, and state.",
+        "Federal + state tax estimate for one owner and year from the stored pay stubs, dividends, and line items, with the profile, inputs (including the itemized-deduction lines), rate tables, and a full computation breakdown, including the federal deduction used (standard or itemized, per the profile's deductionMethod) and the Schedule A breakdown, which is computed for either method. A MARRIED_FILING_JOINTLY profile with a partner gives the joint estimate: both owners' inputs (each with its owner) and one computation, identical for either spouse. Null estimate when the owner has no tax profile for the year; rates and computation are omitted when no rate table exists for the profile's year, filing status, and state.",
         |server, _, input: TaxEstimateInput| server.tax_estimate(input)
     ),
     tool!(
@@ -311,7 +312,7 @@ pub(super) static TOOLS: [ToolSpec; 45] = [
         Query,
         "taxProfiles",
         feature: Taxes,
-        "List tax profiles (owner, year, filing status, resident state, partner), newest year first, optionally filtered by owner IDs.",
+        "List tax profiles (owner, year, filing status, resident state, partner, deduction method), newest year first, optionally filtered by owner IDs.",
         |server, _, input: TaxProfilesInput| server.list_tax_profiles(input)
     ),
     tool!(
@@ -441,8 +442,16 @@ pub(super) static TOOLS: [ToolSpec; 45] = [
         Mutation,
         "setTaxProfile",
         feature: Taxes,
-        "Create or replace an owner's tax profile for a year: filing status, two-letter resident state, and optionally the partner owner a married status files with. Required before adding pay stubs, dividends, or items. Every field is replaced: omitting partnerOwnerId un-pairs. Setting it writes the partner's profile for the year as the mirror (same filing status and state), and any former partner of either owner reverts to SINGLE; affectedProfiles lists those other profiles.",
+        "Create or replace an owner's tax profile for a year: filing status, two-letter resident state, and optionally the partner owner a married status files with. Required before adding pay stubs, dividends, items, or deductions. Filing status, state and partner are all replaced: omitting partnerOwnerId un-pairs. The deduction method is not an input: an existing profile keeps it, and set_tax_deduction_method changes it. Setting partnerOwnerId writes the partner's profile for the year as the mirror (same filing status and state; it also takes this profile's deduction method, unless this call created this profile and the partner already had one, in which case this profile takes the partner's), and any former partner of either owner reverts to SINGLE; affectedProfiles lists those other profiles.",
         |server, _, input: SetTaxProfileInput| server.set_tax_profile(input)
+    ),
+    tool!(
+        "set_tax_deduction_method",
+        Mutation,
+        "setTaxDeductionMethod",
+        feature: Taxes,
+        "Choose which federal deduction an owner's tax year uses: STANDARD or ITEMIZED. ITEMIZED is used even when it is smaller than the standard deduction. A profile with a partner shares one method: the partner's profile for the year is changed too and returned in affectedProfiles. Errors when the owner has no tax profile for the year.",
+        |server, _, input: SetTaxDeductionMethodInput| server.set_tax_deduction_method(input)
     ),
     tool!(
         "create_tax_pay_stub",
@@ -493,11 +502,27 @@ pub(super) static TOOLS: [ToolSpec; 45] = [
         |server, _, input: UpdateTaxItemInput| server.update_tax_item(input)
     ),
     tool!(
+        "create_tax_deduction",
+        Mutation,
+        "createTaxDeduction",
+        feature: Taxes,
+        "Add an itemized-deduction (Schedule A) line to an owner's tax year: STATE_LOCAL_TAX, MORTGAGE_INTEREST, CHARITABLE_GIFT, MEDICAL_EXPENSE, or OTHER. Amounts are amounts paid and never negative. State tax withheld, SDI and state estimated payments already count as state and local tax; STATE_LOCAL_TAX is for what they do not cover. Lines change the tax only while the method is ITEMIZED; the Schedule A breakdown reflects them under either method.",
+        |server, _, input: CreateTaxDeductionInput| server.create_tax_deduction(input)
+    ),
+    tool!(
+        "update_tax_deduction",
+        Mutation,
+        "updateTaxDeduction",
+        feature: Taxes,
+        "Change the group, name, or amount of an itemized-deduction line. Only supplied fields change.",
+        |server, _, input: UpdateTaxDeductionInput| server.update_tax_deduction(input)
+    ),
+    tool!(
         "delete_tax_entry",
         Destructive,
         "deleteTaxProfile",
         feature: Taxes,
-        "Delete a tax profile (with every pay stub, dividend, and item under it), or one pay stub, dividend, or item, by its ID. Deleting a paired profile un-pairs the partner's profile, which reverts to SINGLE and is returned in affectedProfiles. Requires confirm=true.",
+        "Delete a tax profile (with every pay stub, dividend, item, and deduction under it), or one pay stub, dividend, item, or deduction, by its ID. Deleting a paired profile un-pairs the partner's profile, which reverts to SINGLE and is returned in affectedProfiles. Requires confirm=true.",
         |server, _, input: DeleteTaxEntryInput| server.delete_tax_entry(input)
     ),
 ];

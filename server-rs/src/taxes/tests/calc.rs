@@ -1,7 +1,10 @@
 use super::{ZERO, ca_2026, dividend, item, rates, stub};
 use crate::{
     money::Cents,
-    schema::{FilingStatus, StateTaxRates, TaxComputation, TaxDividend, TaxItem, TaxItemGroup, TaxPayStub, TaxRates},
+    schema::{
+        DeductionMethod, FilingStatus, StateTaxRates, TaxComputation, TaxDividend, TaxItem, TaxItemGroup, TaxPayStub,
+        TaxRates,
+    },
     taxes::{TaxInputs, calc::compute},
 };
 
@@ -16,6 +19,8 @@ pub(super) fn compute_with(
             pay_stubs,
             dividends,
             items,
+            deductions: &[],
+            deduction_method: DeductionMethod::Standard,
         },
         rates,
     )

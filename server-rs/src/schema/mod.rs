@@ -43,6 +43,7 @@ mod tests {
             BalanceReviewDecision,
             CategoryKind,
             ConnectivityStatus,
+            DeductionMethod,
             FilingStatus,
             Granularity,
             LiabilityCategory,
@@ -54,6 +55,7 @@ mod tests {
             RecurringStreamStatus,
             Role,
             SortDirection,
+            TaxDeductionGroup,
             TaxItemGroup,
             TransactionSortField,
         );

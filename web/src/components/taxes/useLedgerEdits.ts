@@ -4,6 +4,7 @@ import type { MutationPromise } from './taxLedgerRows'
 /** Only the fields the user touched; untouched ones keep following the live data. */
 export interface EditDraft {
   label?: string
+  select?: string
   cells: Array<string | undefined>
 }
 
@@ -59,7 +60,7 @@ export function useLedgerEdits(editing: LedgerEditing | undefined) {
     forget(key)
   }
 
-  function commit(row: { key: string; label: string }, draft: EditDraft, mutation: MutationPromise, onFailed: () => void) {
+  function commit(row: { key: string; label: string }, mutation: MutationPromise, failed?: { draft: EditDraft; reopen: () => void }) {
     forget(row.key)
     inFlight.current.add(row.key)
     setCommits((current) => ({ ...current, [row.key]: {} }))
@@ -74,9 +75,10 @@ export function useLedgerEdits(editing: LedgerEditing | undefined) {
         }
         setCommits((current) => without(current, row.key))
         if (removed) return
-        setFailedDrafts((current) => ({ ...current, [row.key]: draft }))
         reportError(row.key, `${row.label}: ${message}`)
-        onFailed()
+        if (!failed) return
+        setFailedDrafts((current) => ({ ...current, [row.key]: failed.draft }))
+        failed.reopen()
       })
   }
 

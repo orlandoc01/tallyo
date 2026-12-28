@@ -305,6 +305,7 @@ async fn tax_mutations_and_estimate_round_trip() -> Result<()> {
         GlobalIdType::TaxPayStub,
         GlobalIdType::TaxDividend,
         GlobalIdType::TaxItem,
+        GlobalIdType::TaxDeduction,
     ]
     .map(|typ| global_id(typ, 999_999));
     let (data, errors) = fixture
@@ -315,7 +316,7 @@ async fn tax_mutations_and_estimate_round_trip() -> Result<()> {
         )
         .await?;
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(data["nodes"], json!([null, null, null, null]));
+    assert_eq!(data["nodes"], json!([null, null, null, null, null]));
     let (_, errors) = fixture
         .execute_with(
             update_item,

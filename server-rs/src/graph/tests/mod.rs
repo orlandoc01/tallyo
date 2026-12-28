@@ -12,6 +12,8 @@ mod real_estate;
 mod rule_splits;
 mod splits;
 mod taxes;
+mod taxes_deductions;
+mod taxes_itemized;
 mod taxes_pairing;
 mod transactions;
 mod wealth;

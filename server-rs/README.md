@@ -87,7 +87,7 @@ server-rs/
     │   └── balancesync/    #   scheduled balance snapshot loop
     ├── budgets/            # budget CRUD + reports
     ├── credit_cards/       # per-owner credit card statistics over CREDIT accounts
-    ├── taxes/              # per-owner tax estimate: rate tables, calculator, manual sources
+    ├── taxes/              # per-owner tax estimate: rate tables, calculator (standard or itemized federal deduction), manual sources
     ├── portfolio/          # analysis reports (composition/Morningstar/sectors)
     ├── admin/              # user management, Plaid credentials, runtime configuration
     ├── mcpserver/          # MCP tool registrations, delegates to graph::Resolver
@@ -110,14 +110,14 @@ Table groups at a glance:
 | Accounts & connections | `accounts`, `owners`, `plaid_credentials`, `plaid_items`, `simplefin_*`, EVM wallet tables |
 | Wealth & portfolio | `assets`, holdings, balance/valuation snapshots, `analysis_reports` |
 | Budgets | budgets + monthly report data |
-| Taxes | `tax_profiles`, `tax_pay_stubs`, `tax_dividends`, `tax_items` |
+| Taxes | `tax_profiles`, `tax_pay_stubs`, `tax_dividends`, `tax_items`, `tax_deductions` |
 | Auth & config | `users`, `login_sessions`, `oauth_clients`, `oauth_refresh_tokens`, `signing_keys`, `configurations` |
 
 [Full Production Schema](./src/database/schema_snapshot.sql)
 
 Conventions that matter when touching data:
 
-- `transactions.amount` keeps Plaid's sign convention: positive = spent, negative = refund/credit. Never flip it.
+- `transactions.amount` keeps Plaid's sign convention: positive = spent, negative = refund/credit. Never flip it. The one exception is the Plaid investment sync, which negates `buy`/`contribution` and `sell`/`distribution` so the amount follows the money crossing the account boundary; `raw_provider_json` keeps Plaid's value.
 - `transactions.category_id` is NOT NULL; `0` is the uncategorized sentinel.
 - `category_groups.kind` (EXPENSE/INCOME/TRANSFER) is authoritative; categories have no `kind` column — always join `category_groups`.
 - Reviewed transactions keep their user-assigned category through sync updates; only Plaid-sourced fields are overwritten.

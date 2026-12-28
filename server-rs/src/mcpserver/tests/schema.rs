@@ -5,10 +5,10 @@ use super::{Client, all_scopes, server};
 use crate::{
     admin::ExperimentalConfig,
     mcpserver::tools::{TOOLS, ToolSpec, input_schema},
-    schema::TransactionsInput,
+    schema::{CreateTaxDeductionInput, CreateTaxItemInput, SetTaxDeductionMethodInput, TransactionsInput},
 };
 
-const GO_TOOL_NAMES: [&str; 45] = [
+const GO_TOOL_NAMES: [&str; 48] = [
     "list_transactions",
     "get_transaction",
     "spending_by_category",
@@ -47,12 +47,15 @@ const GO_TOOL_NAMES: [&str; 45] = [
     "copy_snapshot",
     "delete_snapshot",
     "set_tax_profile",
+    "set_tax_deduction_method",
     "create_tax_pay_stub",
     "update_tax_pay_stub",
     "create_tax_dividend",
     "update_tax_dividend",
     "create_tax_item",
     "update_tax_item",
+    "create_tax_deduction",
+    "update_tax_deduction",
     "delete_tax_entry",
 ];
 
@@ -162,4 +165,18 @@ fn tool_spec_operations_follow_their_kind() {
     assert_eq!(ToolSpec::operation(by_name("list_rules")), "Query");
     assert_eq!(ToolSpec::operation(by_name("create_rule")), "Mutation");
     assert_eq!(ToolSpec::operation(by_name("delete_rule")), "Mutation");
+}
+
+#[test]
+fn tax_enum_inputs_are_flat_string_enums() {
+    for (schema, field, values) in [
+        (input_schema::<CreateTaxItemInput>(), "group", 6),
+        (input_schema::<CreateTaxDeductionInput>(), "group", 5),
+        (input_schema::<SetTaxDeductionMethodInput>(), "method", 2),
+    ] {
+        let schema = Value::Object(schema);
+        let property = prop(&schema, field);
+        assert_eq!(property["type"], "string", "{property}");
+        assert_eq!(property["enum"].as_array().map(Vec::len), Some(values), "{property}");
+    }
 }

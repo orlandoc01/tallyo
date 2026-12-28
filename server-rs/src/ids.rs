@@ -33,6 +33,7 @@ pub enum GlobalIdType {
     TaxPayStub,
     TaxDividend,
     TaxItem,
+    TaxDeduction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -90,6 +90,13 @@ struct FederalTable {
     surtax_threshold: i64,
     capital_loss_deduction_cap: i64,
     foreign_tax_credit_de_minimis: i64,
+    // 26 U.S.C. 164(b)(6)-(7) (Pub. L. 119-21) and the Schedule A line 5e worksheet: for 2026 a $40,400 limit, less
+    // 30% of modified AGI over $505,000, not below $10,000. Married filing separately halves the threshold and then
+    // the result, so its figures are half and its rate is 0.15. This model uses AGI for modified AGI.
+    salt_deduction_cap: i64,
+    salt_phase_down_threshold: i64,
+    salt_phase_down_rate: f64,
+    salt_deduction_floor: i64,
     income: BracketTable,
     preferential: BracketTable,
 }
@@ -108,6 +115,10 @@ const FEDERAL_2026_TABLE_SINGLE: FederalTable = FederalTable {
     surtax_threshold: 200_000,
     capital_loss_deduction_cap: 3_000,
     foreign_tax_credit_de_minimis: 300,
+    salt_deduction_cap: 40_400,
+    salt_phase_down_threshold: 505_000,
+    salt_phase_down_rate: 0.30,
+    salt_deduction_floor: 10_000,
     income: FEDERAL_2026_SINGLE,
     preferential: &[(0, 0.0), (49_450, 0.15), (545_500, 0.20)],
 };
@@ -116,6 +127,10 @@ const FEDERAL_2026_TABLE_MARRIED_JOINTLY: FederalTable = FederalTable {
     surtax_threshold: 250_000,
     capital_loss_deduction_cap: 3_000,
     foreign_tax_credit_de_minimis: 600,
+    salt_deduction_cap: 40_400,
+    salt_phase_down_threshold: 505_000,
+    salt_phase_down_rate: 0.30,
+    salt_deduction_floor: 10_000,
     income: FEDERAL_2026_MARRIED_JOINTLY,
     preferential: &[(0, 0.0), (98_900, 0.15), (613_700, 0.20)],
 };
@@ -124,6 +139,10 @@ const FEDERAL_2026_TABLE_MARRIED_SEPARATELY: FederalTable = FederalTable {
     surtax_threshold: 125_000,
     capital_loss_deduction_cap: 1_500,
     foreign_tax_credit_de_minimis: 300,
+    salt_deduction_cap: 20_200,
+    salt_phase_down_threshold: 252_500,
+    salt_phase_down_rate: 0.15,
+    salt_deduction_floor: 5_000,
     income: FEDERAL_2026_MARRIED_SEPARATELY,
     preferential: &[(0, 0.0), (49_450, 0.15), (306_850, 0.20)],
 };
@@ -132,6 +151,10 @@ const FEDERAL_2026_TABLE_HEAD_OF_HOUSEHOLD: FederalTable = FederalTable {
     surtax_threshold: 200_000,
     capital_loss_deduction_cap: 3_000,
     foreign_tax_credit_de_minimis: 300,
+    salt_deduction_cap: 40_400,
+    salt_phase_down_threshold: 505_000,
+    salt_phase_down_rate: 0.30,
+    salt_deduction_floor: 10_000,
     income: FEDERAL_2026_HEAD_OF_HOUSEHOLD,
     preferential: &[(0, 0.0), (66_200, 0.15), (579_600, 0.20)],
 };
@@ -164,6 +187,11 @@ const CA_2026_TABLE_HEAD_OF_HOUSEHOLD: StateTable = StateTable {
     note: CA_HEAD_OF_HOUSEHOLD_NOTE,
 };
 
+// 26 U.S.C. 170(b)(1)(I), for tax years beginning after 2025, on the contribution base; this model uses AGI.
+const CHARITABLE_FLOOR_RATE: f64 = 0.005;
+// 26 U.S.C. 213(a).
+const MEDICAL_FLOOR_RATE: f64 = 0.075;
+
 impl From<&FederalTable> for FederalTaxRates {
     fn from(table: &FederalTable) -> Self {
         Self {
@@ -180,6 +208,12 @@ impl From<&FederalTable> for FederalTaxRates {
             foreign_tax_credit_de_minimis: dollars(table.foreign_tax_credit_de_minimis),
             income_brackets: brackets(table.income),
             preferential_brackets: brackets(table.preferential),
+            salt_deduction_cap: dollars(table.salt_deduction_cap),
+            salt_phase_down_threshold: dollars(table.salt_phase_down_threshold),
+            salt_phase_down_rate: table.salt_phase_down_rate,
+            salt_deduction_floor: dollars(table.salt_deduction_floor),
+            charitable_floor_rate: CHARITABLE_FLOOR_RATE,
+            medical_floor_rate: MEDICAL_FLOOR_RATE,
         }
     }
 }

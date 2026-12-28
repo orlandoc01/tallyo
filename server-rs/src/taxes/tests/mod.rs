@@ -1,7 +1,12 @@
 mod calc;
+mod deduction_method;
+mod deductions;
 mod dividends;
 mod estimate;
 mod filing_status;
+mod itemized;
+mod itemized_credit;
+mod itemized_estimate;
 mod items;
 mod pairing;
 mod pay_stubs;
@@ -13,19 +18,19 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sqlx::SqlitePool;
 
-use super::{rates, set_tax_profile, tax_estimate};
+use super::{ZERO, rates, set_tax_profile, tax_estimate};
 use crate::{
     accounts::Owner,
     database::dbtest,
     money::Cents,
     schema::{
-        CreateTaxPayStubInput, FilingStatus, SetTaxProfileInput, TaxDividend, TaxEstimate, TaxItem, TaxItemGroup,
+        CreateTaxDeductionInput, CreateTaxPayStubInput, DeductionMethod, FilingStatus, SetTaxDeductionMethodInput,
+        SetTaxProfileInput, TaxDeduction, TaxDeductionGroup, TaxDividend, TaxEstimate, TaxItem, TaxItemGroup,
         TaxPayStub, TaxProfile, TaxRates,
     },
     testutil::store::create_owner,
 };
 
-const ZERO: Cents = Cents(0);
 const BACKDATED: &str = "2020-01-01T00:00:00Z";
 
 fn stub(medicare_wages: i64, k401: i64, withheld: [i64; 5]) -> TaxPayStub {
@@ -75,6 +80,17 @@ fn item(group: TaxItemGroup, amount: i64) -> TaxItem {
     }
 }
 
+fn deduction(group: TaxDeductionGroup, amount: i64) -> TaxDeduction {
+    TaxDeduction {
+        id: 0,
+        owner: Owner::default(),
+        group,
+        name: String::new(),
+        amount: Cents(amount),
+        updated_at: DateTime::<Utc>::default(),
+    }
+}
+
 fn ca_2026() -> TaxRates {
     rates(2026, FilingStatus::Single, "CA").unwrap()
 }
@@ -105,6 +121,24 @@ async fn profile(pool: &SqlitePool, owner: &Owner, filing_status: FilingStatus, 
 
 async fn ca_profile(pool: &SqlitePool, owner: &Owner) -> Result<TaxProfile> {
     profile(pool, owner, FilingStatus::Single, "CA").await
+}
+
+fn method_input(year: i32, method: DeductionMethod) -> SetTaxDeductionMethodInput {
+    SetTaxDeductionMethodInput {
+        owner_id: String::new().into(),
+        year,
+        method,
+    }
+}
+
+fn deduction_input(group: TaxDeductionGroup, name: &str, amount: i64) -> CreateTaxDeductionInput {
+    CreateTaxDeductionInput {
+        owner_id: String::new().into(),
+        year: 2026,
+        group,
+        name: name.to_owned(),
+        amount: Cents(amount),
+    }
 }
 
 fn pay_stub_input(year: i32) -> CreateTaxPayStubInput {

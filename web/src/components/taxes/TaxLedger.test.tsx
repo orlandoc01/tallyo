@@ -1,28 +1,13 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
-import type { TaxMutations } from '../../hooks/useTaxMutations'
+import { describe, expect, it } from 'vitest'
 import { sampleEstimate } from '../../mocks/taxFixtures'
+import { fakeTaxContext as fakeContext, heldMutation } from '../../test/taxContext'
 import type { TaxDividend, TaxItem } from '../../types/graphql'
 import { TaxLedger } from './TaxLedger'
 import { TaxesSourcesTab } from './TaxesSourcesTab'
 import { LEDGER_TEMPLATES } from './taxLedgerRows'
-import { dividendCells, dividendRows, dividendUpdate, itemGroupRows, type TaxSourceContext } from './taxSourceRows'
-
-const MUTATION_NAMES = ['setTaxProfile', 'createTaxPayStub', 'updateTaxPayStub', 'deleteTaxPayStub', 'createTaxDividend', 'updateTaxDividend', 'deleteTaxDividend', 'createTaxItem', 'updateTaxItem', 'deleteTaxItem'] as const
-type FakeMutations = Record<(typeof MUTATION_NAMES)[number], ReturnType<typeof vi.fn>>
-
-function fakeContext(writable = true): TaxSourceContext & { mutations: FakeMutations; errors: Record<string, string>; onEditError: ReturnType<typeof vi.fn<TaxSourceContext['onEditError']>> } {
-  const mutations = Object.fromEntries(MUTATION_NAMES.map((name) => [name, vi.fn(async () => ({}))])) as FakeMutations
-  const errors: Record<string, string> = {}
-  const onEditError = vi.fn((source: string, message: string | null) => {
-    if (message === null) delete errors[source]
-    else errors[source] = message
-  })
-  return { ownerId: 'owner-1', year: 2026, code: 'CA', writable, errors, onEditError, mutations: mutations as unknown as TaxMutations & FakeMutations }
-}
-
-type FakeContext = ReturnType<typeof fakeContext>
+import { dividendCells, dividendRows, dividendUpdate, itemGroupRows } from './taxSourceRows'
 
 function renderItems(ctx = fakeContext(), masked = false) {
   const ledger = (items: TaxItem[]) => <TaxLedger columns={['Amount']} editing={{ dataVersion: items, scope: 'items', onError: ctx.onEditError }} gridTemplate={LEDGER_TEMPLATES.single} labelColumn="Line item" masked={masked} rows={itemGroupRows(['INTEREST', 'OTHER_WAGES'], items, ctx)} title="Other income" />
@@ -38,12 +23,6 @@ function renderDividends(ctx = fakeContext()) {
 
 function itemsWith(changes: Partial<TaxItem>) {
   return sampleEstimate().items.map((item) => item.id === 'tax-item-1' ? { ...item, ...changes } : item)
-}
-
-function heldMutation(mock: FakeContext['mutations'][keyof FakeContext['mutations']]) {
-  let settle!: (result: { error?: { message: string } }) => void
-  mock.mockReturnValueOnce(new Promise((resolve) => { settle = resolve }))
-  return (result: { error?: { message: string } } = {}) => act(async () => { settle(result) })
 }
 
 describe('TaxLedger', () => {

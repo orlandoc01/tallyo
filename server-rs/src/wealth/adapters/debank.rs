@@ -747,7 +747,7 @@ mod tests {
             .await;
         let pool = dbtest::open().await?;
         let mut adapter = DebankSyncAdapter::with_client(pool, Debank::with_base_url(server.uri())?);
-        assert_eq!(adapter.fetch_retry_pause, Duration::from_secs(5));
+        assert_eq!(adapter.fetch_retry_pause, Duration::from_secs(35));
         adapter.fetch_retry_pause = Duration::ZERO;
         let wallet = wallet(&["eth"]);
         let wallet_tokens = adapter.wallet_tokens(&wallet).await?;

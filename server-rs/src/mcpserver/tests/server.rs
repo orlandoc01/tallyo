@@ -24,7 +24,7 @@ async fn router_serves_mcp() -> Result<()> {
     let (_, server) = experimental_server().await?;
     let client = Client::connect(server, Some(all_scopes())).await?;
     let tools = client.request("tools/list", serde_json::json!({})).await?;
-    assert_eq!(tools["tools"].as_array().map(Vec::len), Some(45));
+    assert_eq!(tools["tools"].as_array().map(Vec::len), Some(48));
     Ok(())
 }
 

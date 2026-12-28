@@ -2,6 +2,7 @@ import { invalidateRootVariants, TAX_ROOTS, type MutationUpdaters } from './shar
 
 const TAX_MUTATIONS = [
   'setTaxProfile',
+  'setTaxDeductionMethod',
   'createTaxPayStub',
   'updateTaxPayStub',
   'deleteTaxPayStub',
@@ -11,6 +12,9 @@ const TAX_MUTATIONS = [
   'createTaxItem',
   'updateTaxItem',
   'deleteTaxItem',
+  'createTaxDeduction',
+  'updateTaxDeduction',
+  'deleteTaxDeduction',
 ] as const
 
 export const taxMutationUpdaters: MutationUpdaters = Object.fromEntries(

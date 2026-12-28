@@ -46,6 +46,7 @@ type SelectFieldProps<T extends string> = Omit<SelectHTMLAttributes<HTMLSelectEl
   labelSuffix?: ReactNode
   options: readonly SelectOption<T>[]
   onChange: (value: T) => void
+  variant?: FieldVariant
 }
 
 export function TextField({ ariaLabel, className, controlClassName, hideLabel = false, label, labelClassName, labelSuffix, mono = false, onChange, variant = 'default', ...props }: TextFieldProps) {
@@ -85,11 +86,11 @@ export function SelectTriggerButton({ className, disabled = false, label, onClic
   )
 }
 
-export function SelectField<T extends string>({ ariaLabel, className, controlClassName, hideLabel = false, label, labelClassName, labelSuffix, onChange, options, ...props }: SelectFieldProps<T>) {
+export function SelectField<T extends string>({ ariaLabel, className, controlClassName, hideLabel = false, label, labelClassName, labelSuffix, onChange, options, variant = 'default', ...props }: SelectFieldProps<T>) {
   return (
     <label className={clsx('block', className)}>
       <span className={hideLabel ? 'sr-only' : clsx(labelClass, labelClassName)}>{label}{labelSuffix}</span>
-      <select aria-label={ariaLabel ?? label} className={clsx(controlClass, inputHeightClass, fieldVariantClass.default, hideLabel && 'mt-0', controlClassName)} onChange={(event) => onChange(event.target.value as T)} {...props}>
+      <select aria-label={ariaLabel ?? label} className={clsx(controlClass, inputVariantHeightClass[variant], fieldVariantClass[variant], hideLabel && 'mt-0', controlClassName)} onChange={(event) => onChange(event.target.value as T)} {...props}>
         {options.map((option) => {
           const value = typeof option === 'string' ? option : option.value
           const disabled = typeof option === 'string' ? false : option.disabled

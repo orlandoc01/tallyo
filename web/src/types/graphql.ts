@@ -1102,6 +1102,8 @@ export interface Mutation {
   /** Copy all category budgets from one month to another, skipping existing rows. */
   copyBudgets: CopyBudgetsPayload;
   setTaxProfile: SetTaxProfilePayload;
+  /** Errors when the owner has no profile for the year. */
+  setTaxDeductionMethod: SetTaxDeductionMethodPayload;
   deleteTaxProfile: DeleteTaxProfilePayload;
   createTaxPayStub: CreateTaxPayStubPayload;
   updateTaxPayStub: UpdateTaxPayStubPayload;
@@ -1112,6 +1114,9 @@ export interface Mutation {
   createTaxItem: CreateTaxItemPayload;
   updateTaxItem: UpdateTaxItemPayload;
   deleteTaxItem: DeleteTaxItemPayload;
+  createTaxDeduction: CreateTaxDeductionPayload;
+  updateTaxDeduction: UpdateTaxDeductionPayload;
+  deleteTaxDeduction: DeleteTaxDeductionPayload;
   createCategoryGroup: CreateCategoryGroupPayload;
   updateCategoryGroup: UpdateCategoryGroupPayload;
   deleteCategoryGroup: DeleteCategoryGroupPayload;
@@ -1310,6 +1315,11 @@ export interface MutationsetTaxProfileArgs {
 }
 
 
+export interface MutationsetTaxDeductionMethodArgs {
+  input: SetTaxDeductionMethodInput;
+}
+
+
 export interface MutationdeleteTaxProfileArgs {
   input: DeleteTaxProfileInput;
 }
@@ -1357,6 +1367,21 @@ export interface MutationupdateTaxItemArgs {
 
 export interface MutationdeleteTaxItemArgs {
   input: DeleteTaxItemInput;
+}
+
+
+export interface MutationcreateTaxDeductionArgs {
+  input: CreateTaxDeductionInput;
+}
+
+
+export interface MutationupdateTaxDeductionArgs {
+  input: UpdateTaxDeductionInput;
+}
+
+
+export interface MutationdeleteTaxDeductionArgs {
+  input: DeleteTaxDeductionInput;
 }
 
 
@@ -1683,6 +1708,17 @@ export type TaxItemGroup =
   | 'FEDERAL_ESTIMATED_PAYMENT'
   | 'STATE_ESTIMATED_PAYMENT';
 
+export type DeductionMethod =
+  | 'STANDARD'
+  | 'ITEMIZED';
+
+export type TaxDeductionGroup =
+  | 'STATE_LOCAL_TAX'
+  | 'MORTGAGE_INTEREST'
+  | 'CHARITABLE_GIFT'
+  | 'MEDICAL_EXPENSE'
+  | 'OTHER';
+
 /** One owner's filing choices for one tax year. Required before any estimate. */
 export interface TaxProfile extends Node {
   __typename?: 'TaxProfile';
@@ -1697,11 +1733,22 @@ export interface TaxProfile extends Node {
    * MARRIED_FILING_JOINTLY or MARRIED_FILING_SEPARATELY, and optional even then.
    * The partner's profile for the same year always mirrors it: same
    * filingStatus and residentState, with its partner pointing back at this
-   * profile's owner. Deleting the partner's profile (deleteTaxProfile) or the
-   * partner owner (deleteOwner) un-pairs this profile: partner is cleared and
-   * filingStatus is reset to SINGLE; residentState is kept.
+   * profile's owner. A mirror created or re-pointed by setTaxProfile also takes
+   * the deductionMethod of the profile being set; a profile created by the call
+   * takes an existing partner's method instead. Deleting the partner's profile
+   * (deleteTaxProfile) or the partner owner (deleteOwner) un-pairs this profile:
+   * partner is cleared and filingStatus is reset to SINGLE; residentState and
+   * deductionMethod are kept.
    */
   partner?: Maybe<Owner>;
+  /**
+   * Which federal deduction the estimate uses. STANDARD on a new profile, unless
+   * setTaxProfile creates it with an existing partner, whose method it takes;
+   * changed by setTaxDeductionMethod, or by setTaxProfile when it makes this
+   * profile the mirror of one with another method. Paired profiles always hold
+   * the same method.
+   */
+  deductionMethod: DeductionMethod;
   updatedAt: Scalars['DateTime']['output'];
 }
 
@@ -1784,6 +1831,22 @@ export interface TaxItem extends Node {
   updatedAt: Scalars['DateTime']['output'];
 }
 
+/**
+ * A manual itemized-deduction (Schedule A) line: an amount paid, never negative.
+ * STATE_LOCAL_TAX lines hold state and local income, property and other taxes
+ * paid beyond what pay stubs and state estimated payments already supply.
+ */
+export interface TaxDeduction extends Node {
+  __typename?: 'TaxDeduction';
+  id: Scalars['ID']['output'];
+  /** The owner whose profile the line was entered under. */
+  owner: Owner;
+  group: TaxDeductionGroup;
+  name: Scalars['String']['output'];
+  amount: Scalars['Money']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+}
+
 export interface TaxBracket {
   __typename?: 'TaxBracket';
   from: Scalars['Money']['output'];
@@ -1811,6 +1874,18 @@ export interface FederalTaxRates {
   incomeBrackets: Array<TaxBracket>;
   /** Qualified dividend / long-term capital gain brackets, stacked on ordinary income. */
   preferentialBrackets: Array<TaxBracket>;
+  /** Most state and local tax that can be deducted, before the phase-down. */
+  saltDeductionCap: Scalars['Money']['output'];
+  /** AGI above which the cap shrinks. */
+  saltPhaseDownThreshold: Scalars['Money']['output'];
+  /** Cap lost per dollar of AGI over the threshold: the effective rate for the filing status, half the statutory 30% for married filing separately. */
+  saltPhaseDownRate: Scalars['Float']['output'];
+  /** The cap never shrinks below this. */
+  saltDeductionFloor: Scalars['Money']['output'];
+  /** Charitable gifts count only above this fraction of AGI. */
+  charitableFloorRate: Scalars['Float']['output'];
+  /** Medical expenses count only above this fraction of AGI. */
+  medicalFloorRate: Scalars['Float']['output'];
 }
 
 export interface StateTaxRates {
@@ -1886,10 +1961,46 @@ export interface TaxIncomeComputation {
   grossIncome: Scalars['Money']['output'];
 }
 
+export interface ItemizedDeductionCategory {
+  __typename?: 'ItemizedDeductionCategory';
+  group: TaxDeductionGroup;
+  /** Lines in the group, plus the three derived amounts for STATE_LOCAL_TAX. */
+  entered: Scalars['Money']['output'];
+  /** Zero or negative: what the cap or floor takes away. */
+  limitAdjustment: Scalars['Money']['output'];
+  /** entered + limitAdjustment. */
+  allowed: Scalars['Money']['output'];
+}
+
+/**
+ * Schedule A as the server reads it. Computed whichever method is selected, so
+ * a client can compare total with the standard deduction.
+ */
+export interface ItemizedDeductionComputation {
+  __typename?: 'ItemizedDeductionComputation';
+  /** State income tax withheld on pay stubs, counted as state and local tax. */
+  stateWithheld: Scalars['Money']['output'];
+  /** State disability insurance withheld on pay stubs, counted as state and local tax. */
+  stateDisabilityInsurance: Scalars['Money']['output'];
+  /** Sum of STATE_ESTIMATED_PAYMENT items, floored at 0, counted as state and local tax. */
+  stateEstimatedPayments: Scalars['Money']['output'];
+  /** Always all five groups, in the order STATE_LOCAL_TAX, MORTGAGE_INTEREST, CHARITABLE_GIFT, MEDICAL_EXPENSE, OTHER. */
+  categories: Array<ItemizedDeductionCategory>;
+  /** saltDeductionCap after the phase-down for this AGI. */
+  saltCap: Scalars['Money']['output'];
+  /** Sum of the categories' allowed amounts. */
+  total: Scalars['Money']['output'];
+}
+
 export interface FederalTaxComputation {
   __typename?: 'FederalTaxComputation';
   agi: Scalars['Money']['output'];
   standardDeduction: Scalars['Money']['output'];
+  /** The profile's method, or both owners' shared method on a joint estimate. */
+  deductionMethod: DeductionMethod;
+  /** What was subtracted from agi: standardDeduction, or itemized.total when deductionMethod is ITEMIZED. */
+  deduction: Scalars['Money']['output'];
+  itemized: ItemizedDeductionComputation;
   taxableIncome: Scalars['Money']['output'];
   ordinaryTaxableIncome: Scalars['Money']['output'];
   preferentialTaxableIncome: Scalars['Money']['output'];
@@ -1989,12 +2100,12 @@ export interface TaxComputation {
  * Everything the Taxes page needs for one owner and year.
  *
  * When the profile is MARRIED_FILING_JOINTLY with a partner, the estimate is
- * joint: payStubs, dividends and items hold both owners' sources (each record's
- * owner says whose it is) and computation is the single joint computation over
- * all of them. The Social Security wage base still applies per owner and the
- * elective deferral limit per pay stub. Because paired profiles share filingStatus
- * and residentState, supported, rates and computation are identical whichever
- * of the two owners is requested.
+ * joint: payStubs, dividends, items and deductions hold both owners' sources
+ * (each record's owner says whose it is) and computation is the single joint
+ * computation over all of them. The Social Security wage base still applies per
+ * owner and the elective deferral limit per pay stub. Because paired profiles
+ * share filingStatus, residentState and deductionMethod, supported, rates and
+ * computation are identical whichever of the two owners is requested.
  *
  * Every other case, including MARRIED_FILING_SEPARATELY with a partner and
  * MARRIED_FILING_JOINTLY without one, covers only the requested owner's sources.
@@ -2009,6 +2120,8 @@ export interface TaxEstimate {
   dividends: Array<TaxDividend>;
   /** In insertion order; on a joint estimate the profile owner's first, then the partner's. */
   items: Array<TaxItem>;
+  /** In insertion order; on a joint estimate the profile owner's first, then the partner's. */
+  deductions: Array<TaxDeduction>;
   /**
    * False when no rate table exists for the profile's year, filing status and
    * resident state. rates and computation are then null.
@@ -2038,7 +2151,10 @@ export interface TaxRatesInput {
 
 /**
  * Creates or replaces the profile for the owner and year. Every field is
- * replaced, the partner link included; pay stubs, dividends and items are kept.
+ * replaced, the partner link included; pay stubs, dividends, items and
+ * deductions are kept. deductionMethod is not part of this input and is kept on
+ * an existing profile; see partnerOwnerId for a created profile and for the
+ * mirror.
  */
 export interface SetTaxProfileInput {
   ownerId: Scalars['ID']['input'];
@@ -2054,11 +2170,14 @@ export interface SetTaxProfileInput {
    *
    * When set, the partner's profile for the same year is created or updated to
    * mirror this one: same filingStatus, same residentState, partner = ownerId.
+   * A mirror that is created or re-pointed also takes this profile's
+   * deductionMethod; a profile created by the call takes an existing partner's
+   * method instead.
    *
    * When omitted or null, the profile has no partner. In either case, any owner
    * who was partnered with ownerId or with partnerOwnerId for the year and is
    * not part of the new pairing has its partner cleared and its filingStatus
-   * reset to SINGLE; its residentState is kept.
+   * reset to SINGLE; its residentState and deductionMethod are kept.
    */
   partnerOwnerId?: InputMaybe<Scalars['ID']['input']>;
 }
@@ -2073,10 +2192,23 @@ export interface SetTaxProfilePayload {
   affectedProfiles: Array<TaxProfile>;
 }
 
+export interface SetTaxDeductionMethodInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+  method: DeductionMethod;
+}
+
+export interface SetTaxDeductionMethodPayload {
+  __typename?: 'SetTaxDeductionMethodPayload';
+  profile: TaxProfile;
+  /** The partner's profile when the profile has one; empty otherwise. */
+  affectedProfiles: Array<TaxProfile>;
+}
+
 /**
- * Deletes the profile and every pay stub, dividend, and item under it. A
+ * Deletes the profile and every pay stub, dividend, item and deduction under it. A
  * partner's profile is kept, with its partner cleared and its filingStatus
- * reset to SINGLE; its residentState is kept.
+ * reset to SINGLE; its residentState and deductionMethod are kept.
  */
 export interface DeleteTaxProfileInput {
   id: Scalars['ID']['input'];
@@ -2228,6 +2360,41 @@ export interface DeleteTaxItemInput {
 
 export interface DeleteTaxItemPayload {
   __typename?: 'DeleteTaxItemPayload';
+  success: Scalars['Boolean']['output'];
+}
+
+export interface CreateTaxDeductionInput {
+  ownerId: Scalars['ID']['input'];
+  year: Scalars['Int']['input'];
+  group: TaxDeductionGroup;
+  name: Scalars['String']['input'];
+  amount: Scalars['Money']['input'];
+}
+
+export interface CreateTaxDeductionPayload {
+  __typename?: 'CreateTaxDeductionPayload';
+  deduction: TaxDeduction;
+}
+
+/** Only supplied fields change. */
+export interface UpdateTaxDeductionInput {
+  id: Scalars['ID']['input'];
+  group?: InputMaybe<TaxDeductionGroup>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  amount?: InputMaybe<Scalars['Money']['input']>;
+}
+
+export interface UpdateTaxDeductionPayload {
+  __typename?: 'UpdateTaxDeductionPayload';
+  deduction: TaxDeduction;
+}
+
+export interface DeleteTaxDeductionInput {
+  id: Scalars['ID']['input'];
+}
+
+export interface DeleteTaxDeductionPayload {
+  __typename?: 'DeleteTaxDeductionPayload';
   success: Scalars['Boolean']['output'];
 }
 

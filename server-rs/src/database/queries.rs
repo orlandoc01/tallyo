@@ -135,6 +135,15 @@ pub struct Tags {
     pub transaction_count: i64,
     pub updated_at: crate::database::Timestamp,
 }
+pub struct TaxDeductions {
+    pub id: i64,
+    pub profile_id: i64,
+    pub deduction_group: String,
+    pub name: String,
+    pub amount_cents: crate::money::Cents,
+    pub created_at: crate::database::Timestamp,
+    pub updated_at: crate::database::Timestamp,
+}
 pub struct TaxDividends {
     pub id: i64,
     pub profile_id: i64,
@@ -182,6 +191,7 @@ pub struct TaxProfiles {
     pub created_at: crate::database::Timestamp,
     pub updated_at: crate::database::Timestamp,
     pub partner_owner_id: Option<i64>,
+    pub deduction_method: String,
 }
 pub mod dynfilter {
     use std::collections::{HashMap, HashSet};
@@ -16605,7 +16615,7 @@ pub async fn upsert_tax_profile_opt<'e>(
     let q = q.bind(params.partner_owner_id);
     q.fetch_optional(executor).await
 }
-pub const TAX_PROFILE_BY_ID: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, o.name AS owner_name, partner.name AS partner_name
+pub const TAX_PROFILE_BY_ID: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, p.deduction_method, o.name AS owner_name, partner.name AS partner_name
 FROM tax_profiles p
 JOIN owners o ON o.id = p.owner_id
 LEFT JOIN owners partner ON partner.id = p.partner_owner_id
@@ -16631,9 +16641,10 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxProfileByIdRow {
                 created_at: sqlx::Row::try_get(row, 5)?,
                 updated_at: sqlx::Row::try_get(row, 6)?,
                 partner_owner_id: sqlx::Row::try_get(row, 7)?,
+                deduction_method: sqlx::Row::try_get(row, 8)?,
             },
-            owner_name: sqlx::Row::try_get(row, 8)?,
-            partner_name: sqlx::Row::try_get(row, 9)?,
+            owner_name: sqlx::Row::try_get(row, 9)?,
+            partner_name: sqlx::Row::try_get(row, 10)?,
         })
     }
 }
@@ -16653,7 +16664,7 @@ pub async fn tax_profile_by_id_opt<'e>(
     let q = q.bind(params.id);
     q.fetch_optional(executor).await
 }
-pub const TAX_PROFILE_BY_OWNER_YEAR: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, o.name AS owner_name, partner.name AS partner_name
+pub const TAX_PROFILE_BY_OWNER_YEAR: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, p.deduction_method, o.name AS owner_name, partner.name AS partner_name
 FROM tax_profiles p
 JOIN owners o ON o.id = p.owner_id
 LEFT JOIN owners partner ON partner.id = p.partner_owner_id
@@ -16680,9 +16691,10 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxProfileByOwnerYearRow
                 created_at: sqlx::Row::try_get(row, 5)?,
                 updated_at: sqlx::Row::try_get(row, 6)?,
                 partner_owner_id: sqlx::Row::try_get(row, 7)?,
+                deduction_method: sqlx::Row::try_get(row, 8)?,
             },
-            owner_name: sqlx::Row::try_get(row, 8)?,
-            partner_name: sqlx::Row::try_get(row, 9)?,
+            owner_name: sqlx::Row::try_get(row, 9)?,
+            partner_name: sqlx::Row::try_get(row, 10)?,
         })
     }
 }
@@ -16704,7 +16716,7 @@ pub async fn tax_profile_by_owner_year_opt<'e>(
     let q = q.bind(params.year);
     q.fetch_optional(executor).await
 }
-pub const LIST_TAX_PROFILES: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, o.name AS owner_name, partner.name AS partner_name
+pub const LIST_TAX_PROFILES: &str = r"SELECT p.id, p.owner_id, p.year, p.filing_status, p.resident_state, p.created_at, p.updated_at, p.partner_owner_id, p.deduction_method, o.name AS owner_name, partner.name AS partner_name
 FROM tax_profiles p
 JOIN owners o ON o.id = p.owner_id
 LEFT JOIN owners partner ON partner.id = p.partner_owner_id
@@ -16745,9 +16757,10 @@ impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListTaxProfilesRow {
                 created_at: sqlx::Row::try_get(row, 5)?,
                 updated_at: sqlx::Row::try_get(row, 6)?,
                 partner_owner_id: sqlx::Row::try_get(row, 7)?,
+                deduction_method: sqlx::Row::try_get(row, 8)?,
             },
-            owner_name: sqlx::Row::try_get(row, 8)?,
-            partner_name: sqlx::Row::try_get(row, 9)?,
+            owner_name: sqlx::Row::try_get(row, 9)?,
+            partner_name: sqlx::Row::try_get(row, 10)?,
         })
     }
 }
@@ -16769,6 +16782,24 @@ pub async fn list_tax_profiles<'e>(
     }
     let q = q.persistent(false);
     q.fetch_all(executor).await
+}
+pub const SET_TAX_PROFILE_DEDUCTION_METHOD: &str = r"UPDATE tax_profiles
+SET deduction_method = ?1,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?2";
+#[derive(Debug, Clone, Default)]
+pub struct SetTaxProfileDeductionMethodParams<'a> {
+    pub deduction_method: &'a str,
+    pub id: i64,
+}
+pub async fn set_tax_profile_deduction_method<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: SetTaxProfileDeductionMethodParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(SET_TAX_PROFILE_DEDUCTION_METHOD);
+    let q = q.bind(params.deduction_method);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
 }
 pub const DELETE_TAX_PROFILE: &str = r"DELETE FROM tax_profiles WHERE id = ?1";
 #[derive(Debug, Clone, Default)]
@@ -17395,6 +17426,166 @@ pub async fn delete_tax_item<'e>(
     params: DeleteTaxItemParams,
 ) -> Result<u64, sqlx::Error> {
     let q = sqlx::query(DELETE_TAX_ITEM);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|result| result.rows_affected())
+}
+pub const CREATE_TAX_DEDUCTION: &str = r"INSERT INTO tax_deductions (profile_id, deduction_group, name, amount_cents)
+VALUES (?1, ?2, ?3, ?4)
+RETURNING id";
+#[derive(Debug, Clone, Default)]
+pub struct CreateTaxDeductionParams<'a> {
+    pub profile_id: i64,
+    pub deduction_group: &'a str,
+    pub name: &'a str,
+    pub amount_cents: crate::money::Cents,
+}
+pub struct CreateTaxDeductionRow {
+    pub id: i64,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for CreateTaxDeductionRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: sqlx::Row::try_get(row, 0)?,
+        })
+    }
+}
+pub async fn create_tax_deduction<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxDeductionParams<'_>,
+) -> Result<CreateTaxDeductionRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxDeductionRow>(CREATE_TAX_DEDUCTION);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.deduction_group);
+    let q = q.bind(params.name);
+    let q = q.bind(params.amount_cents);
+    q.fetch_one(executor).await
+}
+pub async fn create_tax_deduction_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: CreateTaxDeductionParams<'_>,
+) -> Result<Option<CreateTaxDeductionRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, CreateTaxDeductionRow>(CREATE_TAX_DEDUCTION);
+    let q = q.bind(params.profile_id);
+    let q = q.bind(params.deduction_group);
+    let q = q.bind(params.name);
+    let q = q.bind(params.amount_cents);
+    q.fetch_optional(executor).await
+}
+pub const UPDATE_TAX_DEDUCTION: &str = r"UPDATE tax_deductions
+SET deduction_group = ?1,
+    name = ?2,
+    amount_cents = ?3,
+    updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE id = ?4";
+#[derive(Debug, Clone, Default)]
+pub struct UpdateTaxDeductionParams<'a> {
+    pub deduction_group: &'a str,
+    pub name: &'a str,
+    pub amount_cents: crate::money::Cents,
+    pub id: i64,
+}
+pub async fn update_tax_deduction<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: UpdateTaxDeductionParams<'_>,
+) -> Result<(), sqlx::Error> {
+    let q = sqlx::query(UPDATE_TAX_DEDUCTION);
+    let q = q.bind(params.deduction_group);
+    let q = q.bind(params.name);
+    let q = q.bind(params.amount_cents);
+    let q = q.bind(params.id);
+    q.execute(executor).await.map(|_| ())
+}
+pub const TAX_DEDUCTION_BY_ID: &str = r"SELECT d.id, d.profile_id, d.deduction_group, d.name, d.amount_cents, d.created_at, d.updated_at, p.owner_id, o.name AS owner_name
+FROM tax_deductions d
+JOIN tax_profiles p ON p.id = d.profile_id
+JOIN owners o ON o.id = p.owner_id
+WHERE d.id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct TaxDeductionByIdParams {
+    pub id: i64,
+}
+pub struct TaxDeductionByIdRow {
+    pub tax_deductions: TaxDeductions,
+    pub owner_id: i64,
+    pub owner_name: String,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for TaxDeductionByIdRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_deductions: TaxDeductions {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                deduction_group: sqlx::Row::try_get(row, 2)?,
+                name: sqlx::Row::try_get(row, 3)?,
+                amount_cents: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+            },
+            owner_id: sqlx::Row::try_get(row, 7)?,
+            owner_name: sqlx::Row::try_get(row, 8)?,
+        })
+    }
+}
+pub async fn tax_deduction_by_id<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxDeductionByIdParams,
+) -> Result<TaxDeductionByIdRow, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxDeductionByIdRow>(TAX_DEDUCTION_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_one(executor).await
+}
+pub async fn tax_deduction_by_id_opt<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: TaxDeductionByIdParams,
+) -> Result<Option<TaxDeductionByIdRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, TaxDeductionByIdRow>(TAX_DEDUCTION_BY_ID);
+    let q = q.bind(params.id);
+    q.fetch_optional(executor).await
+}
+pub const LIST_TAX_DEDUCTIONS: &str = r"SELECT d.id, d.profile_id, d.deduction_group, d.name, d.amount_cents, d.created_at, d.updated_at
+FROM tax_deductions d
+WHERE d.profile_id = ?1
+ORDER BY d.id";
+#[derive(Debug, Clone, Default)]
+pub struct ListTaxDeductionsParams {
+    pub profile_id: i64,
+}
+pub struct ListTaxDeductionsRow {
+    pub tax_deductions: TaxDeductions,
+}
+impl<'r> sqlx::FromRow<'r, sqlx::sqlite::SqliteRow> for ListTaxDeductionsRow {
+    fn from_row(row: &'r sqlx::sqlite::SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            tax_deductions: TaxDeductions {
+                id: sqlx::Row::try_get(row, 0)?,
+                profile_id: sqlx::Row::try_get(row, 1)?,
+                deduction_group: sqlx::Row::try_get(row, 2)?,
+                name: sqlx::Row::try_get(row, 3)?,
+                amount_cents: sqlx::Row::try_get(row, 4)?,
+                created_at: sqlx::Row::try_get(row, 5)?,
+                updated_at: sqlx::Row::try_get(row, 6)?,
+            },
+        })
+    }
+}
+pub async fn list_tax_deductions<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: ListTaxDeductionsParams,
+) -> Result<Vec<ListTaxDeductionsRow>, sqlx::Error> {
+    let q = sqlx::query_as::<_, ListTaxDeductionsRow>(LIST_TAX_DEDUCTIONS);
+    let q = q.bind(params.profile_id);
+    q.fetch_all(executor).await
+}
+pub const DELETE_TAX_DEDUCTION: &str = r"DELETE FROM tax_deductions WHERE id = ?1";
+#[derive(Debug, Clone, Default)]
+pub struct DeleteTaxDeductionParams {
+    pub id: i64,
+}
+pub async fn delete_tax_deduction<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    params: DeleteTaxDeductionParams,
+) -> Result<u64, sqlx::Error> {
+    let q = sqlx::query(DELETE_TAX_DEDUCTION);
     let q = q.bind(params.id);
     q.execute(executor).await.map(|result| result.rows_affected())
 }
@@ -19191,6 +19382,7 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("TaxProfileByID", TAX_PROFILE_BY_ID),
     ("TaxProfileByOwnerYear", TAX_PROFILE_BY_OWNER_YEAR),
     ("ListTaxProfiles", LIST_TAX_PROFILES),
+    ("SetTaxProfileDeductionMethod", SET_TAX_PROFILE_DEDUCTION_METHOD),
     ("DeleteTaxProfile", DELETE_TAX_PROFILE),
     ("UnpairTaxProfiles", UNPAIR_TAX_PROFILES),
     ("CreateTaxPayStub", CREATE_TAX_PAY_STUB),
@@ -19208,6 +19400,11 @@ pub const QUERIES: &[(&str, &str)] = &[
     ("TaxItemByID", TAX_ITEM_BY_ID),
     ("ListTaxItems", LIST_TAX_ITEMS),
     ("DeleteTaxItem", DELETE_TAX_ITEM),
+    ("CreateTaxDeduction", CREATE_TAX_DEDUCTION),
+    ("UpdateTaxDeduction", UPDATE_TAX_DEDUCTION),
+    ("TaxDeductionByID", TAX_DEDUCTION_BY_ID),
+    ("ListTaxDeductions", LIST_TAX_DEDUCTIONS),
+    ("DeleteTaxDeduction", DELETE_TAX_DEDUCTION),
     ("DeleteSyncedTransaction", DELETE_SYNCED_TRANSACTION),
     ("DeleteTransactionsByIDs", DELETE_TRANSACTIONS_BY_IDS),
     ("UpdateTransactionFieldsByIDs", UPDATE_TRANSACTION_FIELDS_BY_IDS),

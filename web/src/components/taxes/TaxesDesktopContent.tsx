@@ -9,7 +9,9 @@ import { TaxSummaryTree } from './TaxSummaryTree'
 import { TaxesEmptyState } from './TaxesEmptyState'
 import { TaxesRatesTab } from './TaxesRatesTab'
 import { TaxesSourcesTab } from './TaxesSourcesTab'
+import { deductionRow } from './taxDeductionRows'
 import { federalRows, incomeRows, LEDGER_TEMPLATES, payrollRows, settlementRows, stateRows, type TaxRowContext } from './taxLedgerRows'
+import type { TaxSourceContext } from './taxSourceRows'
 import { without } from './useLedgerEdits'
 import { RATE_SUBS, SOURCE_SUBS, SOURCE_SUB_LABELS, taxPath, type TaxRoute } from './taxTabs'
 
@@ -61,8 +63,10 @@ function TabContent({ currentYear, estimate, masked, mutations, onEditError, onE
   const code = profile.residentState
   const pills = subTabs(route, code, search)
 
+  const sourceCtx: TaxSourceContext = { ownerId: profile.owner.id, year: profile.year, code, mutations, writable, onEditError }
+
   if (route.tab === 'sources') {
-    return <>{pills}<TaxesSourcesTab ctx={{ ownerId: profile.owner.id, year: profile.year, code, mutations, writable, onEditError }} estimate={estimate} masked={masked} sub={route.sub} /></>
+    return <>{pills}<TaxesSourcesTab ctx={sourceCtx} estimate={estimate} masked={masked} sub={route.sub} /></>
   }
   if (!estimate.hasSourceData || !estimate.computation || !estimate.rates) {
     return <>{pills}<TaxesEmptyState currentYear={currentYear} onEditFilingStatus={onEditFilingStatus} onEditProfile={onEditProfile} owner={profile.owner.name} search={search} variant="no-sources" writable={writable} year={profile.year} /></>
@@ -81,7 +85,7 @@ function TabContent({ currentYear, estimate, masked, mutations, onEditError, onE
     case 'federal':
       return (
         <>
-          <TaxLedger columns={['Amount']} gridTemplate={LEDGER_TEMPLATES.single} labelColumn="Line" masked={masked} rows={federalRows(ctx)} />
+          <TaxLedger columns={['Amount']} editing={{ dataVersion: estimate, scope: 'federal', onError: onEditError }} gridTemplate={LEDGER_TEMPLATES.single} labelColumn="Line" masked={masked} rows={federalRows(ctx, deductionRow({ federal: estimate.computation.federal, rates: estimate.rates.federal, deductions: estimate.deductions }, sourceCtx))} />
           <TaxLedger columns={['Liability', 'Withheld', 'Owed / (excess)']} gridTemplate={LEDGER_TEMPLATES.payroll} labelColumn="Line" masked={masked} rows={payrollRows(ctx)} title="Federal payroll tax" />
         </>
       )

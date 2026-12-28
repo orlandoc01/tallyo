@@ -1,4 +1,4 @@
-import type { FilingStatus, TaxBracket, TaxComputation, TaxDividend, TaxEstimate, TaxItem, TaxItemGroup, TaxPayStub, TaxRates } from '../types/graphql'
+import type { FilingStatus, ItemizedDeductionCategory, ItemizedDeductionComputation, TaxBracket, TaxComputation, TaxDeduction, TaxDeductionGroup, TaxDividend, TaxEstimate, TaxItem, TaxItemGroup, TaxPayStub, TaxRates } from '../types/graphql'
 import { owners } from './fixtures'
 
 const UPDATED_AT = '2026-10-01T00:00:00Z'
@@ -25,6 +25,7 @@ export const sampleRates: TaxRates = {
     capitalLossDeductionCap: 3000,
     k401DeferralLimit: 24500,
     foreignTaxCreditDeMinimis: 300,
+    saltDeductionCap: 40400, saltPhaseDownThreshold: 505000, saltPhaseDownRate: 0.3, saltDeductionFloor: 10000, charitableFloorRate: 0.005, medicalFloorRate: 0.075,
     incomeBrackets: [
       [0, 12400, 0.1, 0], [12400, 50400, 0.12, 1240], [50400, 105700, 0.22, 5800], [105700, 201775, 0.24, 17966],
       [201775, 256225, 0.32, 41024], [256225, 640600, 0.35, 58448], [640600, null, 0.37, 192979],
@@ -58,21 +59,25 @@ interface StatusConstants {
   personalExemptionCredit: number
   exemptionPhaseOutThreshold: number
   exemptionPhaseOutReduction: number
+  saltDeductionCap: number
+  saltPhaseDownThreshold: number
+  saltPhaseDownRate: number
+  saltDeductionFloor: number
 }
 
 const STATUS_CONSTANTS: Record<FilingStatus, StatusConstants> = {
-  SINGLE: { standardDeduction: 16100, stateStandardDeduction: 5900, threshold: 200000, capitalLossDeductionCap: 3000, foreignTaxCreditDeMinimis: 300, personalExemptionCredit: 158, exemptionPhaseOutThreshold: 244857, exemptionPhaseOutReduction: 6 },
-  MARRIED_FILING_JOINTLY: { standardDeduction: 32200, stateStandardDeduction: 11800, threshold: 250000, capitalLossDeductionCap: 3000, foreignTaxCreditDeMinimis: 600, personalExemptionCredit: 316, exemptionPhaseOutThreshold: 489719, exemptionPhaseOutReduction: 12 },
-  MARRIED_FILING_SEPARATELY: { standardDeduction: 16100, stateStandardDeduction: 5900, threshold: 125000, capitalLossDeductionCap: 1500, foreignTaxCreditDeMinimis: 300, personalExemptionCredit: 158, exemptionPhaseOutThreshold: 244857, exemptionPhaseOutReduction: 6 },
-  HEAD_OF_HOUSEHOLD: { standardDeduction: 24150, stateStandardDeduction: 11800, threshold: 200000, capitalLossDeductionCap: 3000, foreignTaxCreditDeMinimis: 300, personalExemptionCredit: 158, exemptionPhaseOutThreshold: 367291, exemptionPhaseOutReduction: 6 },
+  SINGLE: { standardDeduction: 16100, stateStandardDeduction: 5900, threshold: 200000, capitalLossDeductionCap: 3000, foreignTaxCreditDeMinimis: 300, personalExemptionCredit: 158, exemptionPhaseOutThreshold: 244857, exemptionPhaseOutReduction: 6, saltDeductionCap: 40400, saltPhaseDownThreshold: 505000, saltPhaseDownRate: 0.3, saltDeductionFloor: 10000 },
+  MARRIED_FILING_JOINTLY: { standardDeduction: 32200, stateStandardDeduction: 11800, threshold: 250000, capitalLossDeductionCap: 3000, foreignTaxCreditDeMinimis: 600, personalExemptionCredit: 316, exemptionPhaseOutThreshold: 489719, exemptionPhaseOutReduction: 12, saltDeductionCap: 40400, saltPhaseDownThreshold: 505000, saltPhaseDownRate: 0.3, saltDeductionFloor: 10000 },
+  MARRIED_FILING_SEPARATELY: { standardDeduction: 16100, stateStandardDeduction: 5900, threshold: 125000, capitalLossDeductionCap: 1500, foreignTaxCreditDeMinimis: 300, personalExemptionCredit: 158, exemptionPhaseOutThreshold: 244857, exemptionPhaseOutReduction: 6, saltDeductionCap: 20200, saltPhaseDownThreshold: 252500, saltPhaseDownRate: 0.15, saltDeductionFloor: 5000 },
+  HEAD_OF_HOUSEHOLD: { standardDeduction: 24150, stateStandardDeduction: 11800, threshold: 200000, capitalLossDeductionCap: 3000, foreignTaxCreditDeMinimis: 300, personalExemptionCredit: 158, exemptionPhaseOutThreshold: 367291, exemptionPhaseOutReduction: 6, saltDeductionCap: 40400, saltPhaseDownThreshold: 505000, saltPhaseDownRate: 0.3, saltDeductionFloor: 10000 },
 }
 
 export function ratesFor(filingStatus: FilingStatus): TaxRates {
-  const { standardDeduction, stateStandardDeduction, threshold, capitalLossDeductionCap, foreignTaxCreditDeMinimis, personalExemptionCredit, exemptionPhaseOutThreshold, exemptionPhaseOutReduction } = STATUS_CONSTANTS[filingStatus]
+  const { standardDeduction, stateStandardDeduction, threshold, capitalLossDeductionCap, foreignTaxCreditDeMinimis, personalExemptionCredit, exemptionPhaseOutThreshold, exemptionPhaseOutReduction, saltDeductionCap, saltPhaseDownThreshold, saltPhaseDownRate, saltDeductionFloor } = STATUS_CONSTANTS[filingStatus]
   return {
     ...sampleRates,
     filingStatus,
-    federal: { ...sampleRates.federal, standardDeduction, additionalMedicareThreshold: threshold, netInvestmentIncomeThreshold: threshold, capitalLossDeductionCap, foreignTaxCreditDeMinimis },
+    federal: { ...sampleRates.federal, standardDeduction, additionalMedicareThreshold: threshold, netInvestmentIncomeThreshold: threshold, capitalLossDeductionCap, foreignTaxCreditDeMinimis, saltDeductionCap, saltPhaseDownThreshold, saltPhaseDownRate, saltDeductionFloor },
     state: { ...sampleRates.state, standardDeduction: stateStandardDeduction, personalExemptionCredit, exemptionPhaseOutThreshold, exemptionPhaseOutReduction },
   }
 }
@@ -89,8 +94,43 @@ function item(id: string, group: TaxItemGroup, name: string, amount: number): Ta
   return { __typename: 'TaxItem', id, owner: owners[0], group, name, amount, updatedAt: UPDATED_AT }
 }
 
+function deduction(id: string, group: TaxDeductionGroup, name: string, amount: number): TaxDeduction {
+  return { __typename: 'TaxDeduction', id, owner: owners[0], group, name, amount, updatedAt: UPDATED_AT }
+}
+
 export function round2(value: number) {
   return Math.round(value * 100) / 100
+}
+
+function itemizedCategory(group: TaxDeductionGroup, entered = 0, limitAdjustment = 0): ItemizedDeductionCategory {
+  return { __typename: 'ItemizedDeductionCategory', group, entered, limitAdjustment, allowed: round2(entered + limitAdjustment) }
+}
+
+const emptyItemized: ItemizedDeductionComputation = {
+  __typename: 'ItemizedDeductionComputation',
+  stateWithheld: 0,
+  stateDisabilityInsurance: 0,
+  stateEstimatedPayments: 0,
+  categories: (['STATE_LOCAL_TAX', 'MORTGAGE_INTEREST', 'CHARITABLE_GIFT', 'MEDICAL_EXPENSE', 'OTHER'] as const).map((group) => itemizedCategory(group)),
+  saltCap: 0,
+  total: 0,
+}
+
+// Consistent with the sample pay stubs, deductions and AGI below: charity loses 0.5% of 178,100.
+const sampleItemized: ItemizedDeductionComputation = {
+  __typename: 'ItemizedDeductionComputation',
+  stateWithheld: 12000,
+  stateDisabilityInsurance: 2340,
+  stateEstimatedPayments: 0,
+  categories: [
+    itemizedCategory('STATE_LOCAL_TAX', 20340),
+    itemizedCategory('MORTGAGE_INTEREST', 11000),
+    itemizedCategory('CHARITABLE_GIFT', 1200, -890.5),
+    itemizedCategory('MEDICAL_EXPENSE'),
+    itemizedCategory('OTHER'),
+  ],
+  saltCap: 40400,
+  total: 31649.5,
 }
 
 const sampleComputation: TaxComputation = {
@@ -104,7 +144,7 @@ const sampleComputation: TaxComputation = {
   },
   federal: {
     __typename: 'FederalTaxComputation',
-    agi: 178100, standardDeduction: 16100, taxableIncome: 162000, ordinaryTaxableIncome: 154200, preferentialTaxableIncome: 7800,
+    agi: 178100, standardDeduction: 16100, deductionMethod: 'STANDARD', deduction: 16100, itemized: sampleItemized, taxableIncome: 162000, ordinaryTaxableIncome: 154200, preferentialTaxableIncome: 7800,
     ordinaryIncomeTax: 29606, preferentialTax: 1170, foreignTaxCredit: 300, foreignTaxCreditLimit: 300, netInvestmentIncomeTax: 0, totalIncomeTax: 30476,
     marginalRate: 0.24, preferentialMarginalRate: 0.15, effectiveRate: 0.1711, withheld: 33000, estimatedPayments: 0, owed: -2524,
     safeHarborLiability: 27428.4, safeHarborShortfall: 0,
@@ -127,7 +167,7 @@ export function emptyComputation(state: string): TaxComputation {
   return {
     __typename: 'TaxComputation',
     income: zero('TaxIncomeComputation', sampleComputation.income),
-    federal: zero('FederalTaxComputation', sampleComputation.federal),
+    federal: { ...zero('FederalTaxComputation', sampleComputation.federal), deductionMethod: 'STANDARD', itemized: structuredClone(emptyItemized) },
     payroll: zero('PayrollTaxComputation', sampleComputation.payroll),
     state: zero('StateTaxComputation', sampleComputation.state),
     totals: zero('TaxTotals', sampleComputation.totals),
@@ -141,7 +181,7 @@ export function isSupportedProfile(year: number, residentState: string) {
 export function sampleEstimate(): TaxEstimate {
   return {
     __typename: 'TaxEstimate',
-    profile: { __typename: 'TaxProfile', id: 'tax-profile-1', owner: owners[0], year: TAX_FIXTURE_YEAR, filingStatus: 'SINGLE', residentState: 'CA', partner: null, updatedAt: UPDATED_AT },
+    profile: { __typename: 'TaxProfile', id: 'tax-profile-1', owner: owners[0], year: TAX_FIXTURE_YEAR, filingStatus: 'SINGLE', residentState: 'CA', partner: null, deductionMethod: 'STANDARD', updatedAt: UPDATED_AT },
     payStubs: [
       payStub('tax-stub-1', 'Acme Corp', { medicareWages: 120000, taxableWages: 120000, k401Deferrals: 0, otherPreTax: 0, hsaContributions: 0, socialSecurityWages: 120000, federalWithheld: 24000, socialSecurityWithheld: 7440, medicareWithheld: 1740, stateWithheld: 9000, sdiWithheld: 1560 }),
       payStub('tax-stub-2', 'Globex', { medicareWages: 60000, taxableWages: 45000, k401Deferrals: 15000, otherPreTax: 0, hsaContributions: 0, socialSecurityWages: 60000, federalWithheld: 9000, socialSecurityWithheld: 3720, medicareWithheld: 870, stateWithheld: 3000, sdiWithheld: 780 }),
@@ -152,6 +192,11 @@ export function sampleEstimate(): TaxEstimate {
       dividend('tax-div-3', 'Total Market Index', 'Broker Two', 6000, 5400, 0),
       dividend('tax-div-4', 'International Index', 'Broker Two', 4000, 2400, 0, 300),
       dividend('tax-div-5', 'Short Treasury', 'Bank Three', 1000, 0, 1000),
+    ],
+    deductions: [
+      deduction('tax-deduction-1', 'STATE_LOCAL_TAX', 'County property tax', 6000),
+      deduction('tax-deduction-2', 'MORTGAGE_INTEREST', 'Home loan interest', 11000),
+      deduction('tax-deduction-3', 'CHARITABLE_GIFT', 'Food bank', 1200),
     ],
     items: [
       item('tax-item-1', 'INTEREST', 'Exchange', 100),

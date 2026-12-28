@@ -31,7 +31,7 @@ describe('invalidateRootVariants', () => {
   it('is wired for every tax mutation', () => {
     const { cache, invalidate } = fakeCache()
     const names = Object.keys(taxMutationUpdaters)
-    expect(names).toEqual(['setTaxProfile', 'createTaxPayStub', 'updateTaxPayStub', 'deleteTaxPayStub', 'createTaxDividend', 'updateTaxDividend', 'deleteTaxDividend', 'createTaxItem', 'updateTaxItem', 'deleteTaxItem'])
+    expect(names).toEqual(['setTaxProfile', 'setTaxDeductionMethod', 'createTaxPayStub', 'updateTaxPayStub', 'deleteTaxPayStub', 'createTaxDividend', 'updateTaxDividend', 'deleteTaxDividend', 'createTaxItem', 'updateTaxItem', 'deleteTaxItem', 'createTaxDeduction', 'updateTaxDeduction', 'deleteTaxDeduction'])
     for (const name of names) taxMutationUpdaters[name]({}, {}, cache as unknown as Cache)
     expect(invalidate).toHaveBeenCalledTimes(names.length * 2)
   })

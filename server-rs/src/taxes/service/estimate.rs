@@ -1,10 +1,13 @@
 use anyhow::Result;
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Executor, Sqlite, SqlitePool, Transaction};
 
+use super::mirror_profile;
 use crate::{
     apierror::ApiError,
     database,
-    schema::{FilingStatus, TaxDividend, TaxEstimate, TaxItem, TaxPayStub, TaxProfile, TaxRates, TaxRatesInput},
+    schema::{
+        FilingStatus, TaxDeduction, TaxDividend, TaxEstimate, TaxItem, TaxPayStub, TaxProfile, TaxRates, TaxRatesInput,
+    },
     taxes::{TaxInputs, calc, federal_rates, normalize_state, rates, store},
 };
 
@@ -23,6 +26,7 @@ struct Sources {
     pay_stubs: Vec<TaxPayStub>,
     dividends: Vec<TaxDividend>,
     items: Vec<TaxItem>,
+    deductions: Vec<TaxDeduction>,
 }
 
 impl Sources {
@@ -36,6 +40,7 @@ impl Sources {
                 .collect(),
             dividends: store::list_dividends(&mut **tx, profile.id, &profile.owner).await?,
             items: store::list_items(&mut **tx, profile.id, &profile.owner).await?,
+            deductions: store::list_deductions(&mut **tx, profile.id, &profile.owner).await?,
         })
     }
 
@@ -43,23 +48,21 @@ impl Sources {
         self.pay_stubs.extend(other.pay_stubs);
         self.dividends.extend(other.dividends);
         self.items.extend(other.items);
+        self.deductions.extend(other.deductions);
         self
     }
 }
 
-async fn joint_partner_profile(tx: &mut Transaction<'_, Sqlite>, profile: &TaxProfile) -> Result<Option<TaxProfile>> {
-    let Some(partner) = &profile.partner else {
-        return Ok(None);
-    };
+async fn joint_partner_profile(
+    executor: impl Executor<'_, Database = Sqlite>,
+    profile: &TaxProfile,
+) -> Result<Option<TaxProfile>> {
     if profile.filing_status != FilingStatus::MarriedFilingJointly {
         return Ok(None);
     }
-    Ok(store::profile_by_owner_year(&mut **tx, partner.id, profile.year)
+    Ok(mirror_profile(executor, profile)
         .await?
-        .filter(|mirror| {
-            mirror.filing_status == profile.filing_status
-                && mirror.partner.as_ref().map(|owner| owner.id) == Some(profile.owner.id)
-        }))
+        .filter(|mirror| mirror.filing_status == profile.filing_status))
 }
 
 pub async fn tax_estimate(pool: &SqlitePool, owner_id: i64, year: i32) -> Result<Option<TaxEstimate>> {
@@ -73,7 +76,8 @@ pub async fn tax_estimate(pool: &SqlitePool, owner_id: i64, year: i32) -> Result
                 pay_stubs,
                 dividends,
                 items,
-            } = match joint_partner_profile(tx, &profile).await? {
+                deductions,
+            } = match joint_partner_profile(&mut **tx, &profile).await? {
                 Some(partner_profile) => own.followed_by(Sources::load(tx, &partner_profile).await?),
                 None => own,
             };
@@ -84,6 +88,8 @@ pub async fn tax_estimate(pool: &SqlitePool, owner_id: i64, year: i32) -> Result
                         pay_stubs: &pay_stubs,
                         dividends: &dividends,
                         items: &items,
+                        deductions: &deductions,
+                        deduction_method: profile.deduction_method,
                     },
                     rates,
                 )
@@ -95,6 +101,7 @@ pub async fn tax_estimate(pool: &SqlitePool, owner_id: i64, year: i32) -> Result
                 pay_stubs,
                 dividends,
                 items,
+                deductions,
                 rates,
                 computation,
             }))

@@ -1244,6 +1244,20 @@ export const TAX_ITEM_FIELDS = gql`
   }
 `
 
+export const TAX_DEDUCTION_FIELDS = gql`
+  fragment TaxDeductionFields on TaxDeduction {
+    id
+    owner {
+      id
+      name
+    }
+    group
+    name
+    amount
+    updatedAt
+  }
+`
+
 export const TAX_PROFILE_FIELDS = gql`
   fragment TaxProfileFields on TaxProfile {
     id
@@ -1258,6 +1272,7 @@ export const TAX_PROFILE_FIELDS = gql`
       id
       name
     }
+    deductionMethod
     updatedAt
   }
 `
@@ -1267,6 +1282,7 @@ export const TAX_ESTIMATE_QUERY = gql`
   ${TAX_PAY_STUB_FIELDS}
   ${TAX_DIVIDEND_FIELDS}
   ${TAX_ITEM_FIELDS}
+  ${TAX_DEDUCTION_FIELDS}
   ${TAX_PROFILE_FIELDS}
   query TaxEstimate($input: TaxEstimateInput!) {
     taxEstimate(input: $input) {
@@ -1281,6 +1297,9 @@ export const TAX_ESTIMATE_QUERY = gql`
       }
       items {
         ...TaxItemFields
+      }
+      deductions {
+        ...TaxDeductionFields
       }
       supported
       hasSourceData
@@ -1299,6 +1318,12 @@ export const TAX_ESTIMATE_QUERY = gql`
           capitalLossDeductionCap
           k401DeferralLimit
           foreignTaxCreditDeMinimis
+          saltDeductionCap
+          saltPhaseDownThreshold
+          saltPhaseDownRate
+          saltDeductionFloor
+          charitableFloorRate
+          medicalFloorRate
           incomeBrackets {
             ...TaxBracketFields
           }
@@ -1350,6 +1375,21 @@ export const TAX_ESTIMATE_QUERY = gql`
         federal {
           agi
           standardDeduction
+          deductionMethod
+          deduction
+          itemized {
+            stateWithheld
+            stateDisabilityInsurance
+            stateEstimatedPayments
+            categories {
+              group
+              entered
+              limitAdjustment
+              allowed
+            }
+            saltCap
+            total
+          }
           taxableIncome
           ordinaryTaxableIncome
           preferentialTaxableIncome

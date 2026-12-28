@@ -9,7 +9,7 @@ use super::{
     projections_taxes::{
         LeanDeleteTaxEntry, LeanTaxDividendPayload, LeanTaxEstimatePayload, LeanTaxItemPayload, LeanTaxPayStubPayload,
         LeanTaxProfile, LeanTaxProfilePayload, LeanTaxRates, map_tax_dividend, map_tax_estimate, map_tax_item,
-        map_tax_pay_stub, map_tax_profile,
+        map_tax_pay_stub, map_tax_profile, map_tax_profile_payload, map_tax_profiles,
     },
     tools::{CONFIRM_REQUIRED, Output, dollars},
 };
@@ -18,10 +18,10 @@ use crate::{
     ids::{GlobalId, GlobalIdType},
     money::Cents,
     schema::{
-        CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput, DeleteTaxDividendInput, DeleteTaxItemInput,
-        DeleteTaxPayStubInput, DeleteTaxProfileInput, SetTaxProfileInput, SetTaxProfilePayload, TaxEstimate,
-        TaxEstimateInput, TaxProfile, TaxProfilesInput, TaxRatesInput, UpdateTaxDividendInput, UpdateTaxItemInput,
-        UpdateTaxPayStubInput,
+        CreateTaxDividendInput, CreateTaxItemInput, CreateTaxPayStubInput, DeleteTaxDeductionInput,
+        DeleteTaxDividendInput, DeleteTaxItemInput, DeleteTaxPayStubInput, DeleteTaxProfileInput, SetTaxProfileInput,
+        SetTaxProfilePayload, TaxEstimate, TaxEstimateInput, TaxProfile, TaxProfilesInput, TaxRatesInput,
+        UpdateTaxDividendInput, UpdateTaxItemInput, UpdateTaxPayStubInput,
     },
 };
 
@@ -125,10 +125,7 @@ impl Server {
                     .unwrap_or_default(),
                 also_changed(&affected_profiles)
             ),
-            value: LeanTaxProfilePayload {
-                profile: map_tax_profile(profile),
-                affected_profiles: affected_profiles.into_iter().map(map_tax_profile).collect(),
-            },
+            value: map_tax_profile_payload(profile, affected_profiles),
         })
     }
 
@@ -231,15 +228,22 @@ impl Server {
                 self.resolver.delete_tax_item(DeleteTaxItemInput { id }).await?.success,
                 Vec::new(),
             ),
+            GlobalIdType::TaxDeduction => (
+                self.resolver
+                    .delete_tax_deduction(DeleteTaxDeductionInput { id })
+                    .await?
+                    .success,
+                Vec::new(),
+            ),
             other => bail!(ApiError::bad_input(format!(
-                "id must be a TaxProfile, TaxPayStub, TaxDividend or TaxItem, not {other}"
+                "id must be a TaxProfile, TaxPayStub, TaxDividend, TaxItem or TaxDeduction, not {other}"
             ))),
         };
         Ok(Output {
             summary: format!("Deleted {typ}: {success}.{}", also_changed(&affected_profiles)),
             value: LeanDeleteTaxEntry {
                 success,
-                affected_profiles: affected_profiles.into_iter().map(map_tax_profile).collect(),
+                affected_profiles: map_tax_profiles(affected_profiles),
             },
         })
     }

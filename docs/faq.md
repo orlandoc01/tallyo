@@ -92,6 +92,8 @@ Tallyo keeps Plaid's transaction convention:
 
 The UI formats negative refunds/credits as positive-looking green credits, but stored/API/CSV amounts keep the original sign.
 
+One exception: Plaid reports a retirement contribution that buys a fund as a purchase (positive), and a distribution paid from a sale as a sale (negative). Tallyo stores those two the other way round, so a contribution is money in and a distribution is money out.
+
 ## What do categories change in reports?
 
 Every category belongs to a category group whose kind is `EXPENSE`, `INCOME`, or `TRANSFER`.

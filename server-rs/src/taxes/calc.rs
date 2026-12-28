@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::{
-    TaxInputs,
+    TaxInputs, ZERO,
     rates::{capped_k401, marginal_rate, tax_between},
 };
 use crate::{
@@ -12,7 +12,6 @@ use crate::{
     },
 };
 
-const ZERO: Cents = Cents(0);
 const SAFE_HARBOR_RATE: f64 = 0.9;
 const CA: &str = "CA";
 
@@ -45,19 +44,19 @@ pub(super) fn compute(inputs: TaxInputs<'_>, rates: &TaxRates) -> TaxComputation
 }
 
 /// The inputs and the income reconciliation every per-tax computation reads from.
-struct Context<'a> {
-    inputs: TaxInputs<'a>,
-    income: TaxIncomeComputation,
-    withheld: Withheld,
+pub(super) struct Context<'a> {
+    pub(super) inputs: TaxInputs<'a>,
+    pub(super) income: TaxIncomeComputation,
+    pub(super) withheld: Withheld,
 }
 
 #[derive(Default)]
-struct Withheld {
+pub(super) struct Withheld {
     federal: Cents,
     social_security: Cents,
     medicare: Cents,
-    state: Cents,
-    sdi: Cents,
+    pub(super) state: Cents,
+    pub(super) sdi: Cents,
 }
 
 impl Withheld {
@@ -75,7 +74,7 @@ impl Withheld {
     }
 }
 
-fn items_total(inputs: TaxInputs<'_>, group: TaxItemGroup) -> Cents {
+pub(super) fn items_total(inputs: TaxInputs<'_>, group: TaxItemGroup) -> Cents {
     inputs
         .items
         .iter()
@@ -165,7 +164,8 @@ fn income(inputs: TaxInputs<'_>, federal: &FederalTaxRates, state: &str) -> TaxI
 impl Context<'_> {
     fn federal(&self, rates: &FederalTaxRates) -> FederalTaxComputation {
         let agi = self.income.federal_agi;
-        let taxable_income = (agi - rates.standard_deduction).max(ZERO);
+        let deduction = self.deduction(rates);
+        let taxable_income = (agi - deduction.amount).max(ZERO);
         let preferential_taxable_income = self.income.preferential_income.min(taxable_income);
         let ordinary_taxable_income = taxable_income - preferential_taxable_income;
         let ordinary_income_tax = tax_between(ZERO, ordinary_taxable_income, &rates.income_brackets);
@@ -192,6 +192,9 @@ impl Context<'_> {
         FederalTaxComputation {
             agi,
             standard_deduction: rates.standard_deduction,
+            deduction_method: deduction.method,
+            deduction: deduction.amount,
+            itemized: deduction.itemized,
             taxable_income,
             ordinary_taxable_income,
             preferential_taxable_income,

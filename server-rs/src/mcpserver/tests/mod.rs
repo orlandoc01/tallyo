@@ -6,6 +6,7 @@ mod schema;
 mod server;
 mod snapshots;
 mod taxes;
+mod taxes_itemized;
 mod taxes_pairing;
 mod tools;
 

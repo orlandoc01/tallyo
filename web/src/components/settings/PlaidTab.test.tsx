@@ -1,12 +1,39 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { usePermissions } from '../../hooks/usePermissions'
+import { mockQuery } from '../../test/msw'
+import { allowAllPermissionResult } from '../../test/permissions'
 import { GraphqlTestProvider } from '../../test/renderWithProviders'
 import { PlaidTab } from './PlaidTab'
 
 vi.mock('../../hooks/usePermissions', async () => (await import('../../test/permissions')).allowAllPermissions())
 
+afterEach(() => {
+  vi.mocked(usePermissions).mockReturnValue(allowAllPermissionResult)
+})
+
 describe('PlaidTab', () => {
+  it('offers to store the first credential from the empty state', async () => {
+    const user = userEvent.setup()
+    mockQuery('PlaidCredentials', { plaidCredentials: { __typename: 'PlaidCredentialList', items: [] } })
+    render(<PlaidTab />, { wrapper: GraphqlTestProvider })
+
+    expect(await screen.findByText('No Plaid credentials')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /store credentials/i }))
+
+    expect(screen.getByRole('dialog', { name: 'Store Plaid credentials' })).toBeInTheDocument()
+  })
+
+  it('hides the store action in the empty state without settings write access', async () => {
+    vi.mocked(usePermissions).mockReturnValue({ canRead: () => true, canWrite: (resource) => resource !== 'settings', hasScope: () => true })
+    mockQuery('PlaidCredentials', { plaidCredentials: { __typename: 'PlaidCredentialList', items: [] } })
+    render(<PlaidTab />, { wrapper: GraphqlTestProvider })
+
+    expect(await screen.findByText('No Plaid credentials')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /store credentials/i })).not.toBeInTheDocument()
+  })
+
   it('renders credentials and expands Plaid items', async () => {
     const user = userEvent.setup()
     render(<PlaidTab />, { wrapper: GraphqlTestProvider })

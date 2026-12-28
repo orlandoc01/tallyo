@@ -62,11 +62,14 @@ export function SimpleFinTab() {
     }
   }
 
+  const createTokenButton = canWrite('accounts') ? <Button onClick={() => setShowCreateModal(true)}>+ Create access token</Button> : null
+
   return (
     <section className="space-y-3">
       {message ? <FormSuccess>{message}</FormSuccess> : null}
       <QueryGate
         empty={tokens.length === 0}
+        emptyAction={createTokenButton}
         emptyTitle="No SimpleFIN tokens"
         emptyDescription="Create an access token to link SimpleFIN institutions."
         error={combinedError}
@@ -74,7 +77,7 @@ export function SimpleFinTab() {
       >
         <Card>
           <ListCardHeader
-            actions={canWrite('accounts') ? <Button onClick={() => setShowCreateModal(true)}>+ Create access token</Button> : null}
+            actions={createTokenButton}
             description="Claim setup tokens from SimpleFIN Bridge. Access URLs are stored write-only and never displayed."
             title="Access Tokens"
           />
